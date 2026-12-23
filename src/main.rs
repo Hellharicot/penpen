@@ -37,8 +37,10 @@ use crate::infra::sys::{completion, first_run, model_picker};
 use crate::ui::cli::{Cli, Command, Completers, set_completers};
 use crate::ui::render::{print_markdown, render_stream};
 use crate::ui::terminal::Terminal;
+use crate::ui::tui::bridge::LaneProbe;
 use crate::ui::tui::runner::{
-    StoredUiPrefs, TabStatusFields, TuiContext, TuiFlow, TuiFuture, TuiQuitPlan, TuiServices,
+    HarnessStatus, StoredUiPrefs, TabStatusFields, TuiContext, TuiFlow, TuiFuture, TuiHarness,
+    TuiQuitPlan, TuiServices,
 };
 
 use anyhow::{Result, bail};
@@ -337,7 +339,7 @@ impl TuiContext for MainTuiContext {
         &self,
         line: &str,
         byte_pos: usize,
-    ) -> Option<Vec<crate::commands::CompletionCandidate>> {
+    ) -> Option<Vec<crate::domain::commands::completion::CompletionCandidate>> {
         let conv = self.0.conversation.try_read()?;
         Some(crate::commands::complete_line(&conv, line, byte_pos))
     }
@@ -397,6 +399,79 @@ pub(crate) fn tui_context(context: AppContext) -> Arc<dyn TuiContext> {
     Arc::new(MainTuiContext(context))
 }
 
+struct MainTuiHarness;
+
+impl LaneProbe for MainTuiHarness {
+    fn current_lane(&self) -> crate::domain::harness::lane::Lane {
+        crate::harness::lane::current()
+    }
+
+    fn build_in_review(&self) -> bool {
+        crate::harness::flow::lanes::build_in_review()
+    }
+
+    fn global_prompts(&self) -> bool {
+        crate::harness::flow::lanes::global_prompts()
+    }
+}
+
+impl TuiHarness for MainTuiHarness {
+    fn build_is_running(&self) -> bool {
+        crate::harness::flow::build::is_running()
+    }
+
+    fn phase_kickoff(&self, phase: &str) -> &'static str {
+        crate::harness::phase_kickoff(phase)
+    }
+
+    fn record_repo_state(&self) {
+        crate::harness::record_repo_state();
+    }
+
+    fn stop_lanes(&self) {
+        crate::harness::flow::plan::stop();
+        crate::harness::flow::build::stop();
+    }
+
+    fn trigger_global_abort(&self, abort: &crate::base::AbortSignal) {
+        crate::harness::flow::routing::trigger_global_abort(abort);
+    }
+
+    fn status_snapshot(&self, include_progress: bool) -> HarnessStatus {
+        let build_active = crate::harness::flow::build::is_running();
+        let in_review = build_active && crate::harness::flow::lanes::build_in_review();
+        HarnessStatus {
+            plan_running: crate::harness::flow::plan::is_running(),
+            build_running: build_active && !in_review,
+            review_running: in_review,
+            progress: include_progress
+                .then(crate::harness::flow::progress::current_snapshot)
+                .flatten(),
+        }
+    }
+
+    fn print_exit_summaries(
+        &self,
+        settings: &crate::domain::config::settings::Settings,
+        take_chat_log_dir: &dyn Fn() -> Option<std::path::PathBuf>,
+    ) {
+        let last_archive = crate::harness::logs::activity::take_last_log_dir();
+        let has_new_log = crate::harness::logs::activity::take_logged_this_run();
+        let code_enabled = crate::harness::logs::activity::activity_log_enabled(&settings.harness);
+        if let Some(dir) = crate::harness::logs::activity::resolve_exit_log_dir(
+            code_enabled,
+            has_new_log,
+            crate::harness::workspace::project::project_harness_dir().ok(),
+            last_archive,
+        ) {
+            crate::harness::logs::activity::print_and_save_summary(&dir);
+        }
+        if let Some(chat_dir) = take_chat_log_dir() {
+            crate::harness::logs::activity::print_and_save_summary(&chat_dir);
+        }
+    }
+}
+
 fn tui_services() -> TuiServices {
     TuiServices {
         history_file: paths::history_file(),
@@ -443,6 +518,9 @@ fn tui_services() -> TuiServices {
             Box::pin(async move { model_picker::sync_on_startup(&settings).await })
         }),
         extract_at_mentions: Arc::new(crate::infra::sys::files::extract_at_mention_paths),
+        complete_at_mention: Arc::new(crate::commands::complete_at_mention),
+        complete_inline_path: Arc::new(crate::commands::complete_inline_path),
+        harness: Arc::new(MainTuiHarness),
     }
 }
 

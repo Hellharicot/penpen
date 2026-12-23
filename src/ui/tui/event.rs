@@ -1,8 +1,8 @@
 //! Events and synchronous prompt requests exchanged between business logic and the Ratatui loop.
 use crate::base::style::Line;
 use crate::domain::config::settings::CodePane;
+use crate::domain::harness::lane::Lane;
 use crate::domain::ui_port::{Message, Pick};
-use crate::harness::lane::Lane;
 
 use std::sync::mpsc::{Receiver, SyncSender};
 

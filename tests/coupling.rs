@@ -140,7 +140,7 @@ fn layers_respect_hexagonal_boundaries() {
         } else if from.starts_with("infra/") {
             !to.starts_with("ui/")
         } else if from.starts_with("ui/") {
-            !to.starts_with("infra/")
+            to.starts_with("base/") || to.starts_with("domain/") || to.starts_with("ui/")
         } else {
             true
         };

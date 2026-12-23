@@ -7,7 +7,7 @@ use super::modal::{ActiveModal, ModalOutcome};
 use crate::base::style::Palette;
 use crate::domain::config::settings::{AutoMode, CodePane, StatusSegment};
 use crate::domain::conversation::state_flags::StateFlags;
-use crate::harness::flow::progress::HarnessProgress;
+use crate::domain::harness::progress::HarnessProgress;
 use crate::ui::mascot;
 use crate::ui::render::WrapJoin;
 
@@ -1496,7 +1496,7 @@ impl TuiApp {
             Some((c, r)) => (c, r.trim()),
             None => (trimmed, ""),
         };
-        let rest = match crate::commands::canonical_command(cmd) {
+        let rest = match crate::domain::commands::catalog::canonical_command(cmd) {
             ":tab" => rest,
             ":tab new" => {
                 if rest.is_empty() {

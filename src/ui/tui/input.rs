@@ -1,6 +1,7 @@
 //! Multi-line input box supporting Emacs and Vi (Normal/Insert) keybindings,
 //! history navigation, bracketed paste, and `:command` completion.
-use crate::commands::{CompletionCandidate, REPL_COMMANDS, active_at_token, complete_inline_path};
+use crate::domain::commands::catalog::COMMAND_SPECS;
+use crate::domain::commands::completion::{CompletionCandidate, active_at_token};
 use crate::domain::conversation::state_flags::StateFlags;
 
 use crate::base::ensure_parent_exists;
@@ -778,14 +779,18 @@ impl InputBox {
     }
 
     /// Fallback static completion (used by unit tests or when `Conversation` is busy).
-    pub fn fallback_completions(&self, flags: StateFlags) -> Vec<CompletionCandidate> {
+    pub fn fallback_completions(
+        &self,
+        flags: StateFlags,
+        complete_inline_path: &dyn Fn(&str, usize) -> Vec<CompletionCandidate>,
+    ) -> Vec<CompletionCandidate> {
         let Some((line, pos)) = self.completion_query() else {
             return vec![];
         };
         if (self.is_vi_command() || self.row == 0) && line.trim_start().starts_with(':') {
             let prefix = line[..pos].trim_start();
             let start = line.len() - line.trim_start().len();
-            let cmds: Vec<CompletionCandidate> = REPL_COMMANDS
+            let cmds: Vec<CompletionCandidate> = COMMAND_SPECS
                 .iter()
                 .filter(|cmd| cmd.is_valid(flags))
                 .filter(|cmd| cmd.name.starts_with(prefix) || cmd.shortcut.starts_with(prefix))
@@ -1384,13 +1389,14 @@ mod tests {
             input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
             InputAction::RequestCompletion
         );
-        let items = input.fallback_completions(StateFlags::empty());
+        let items =
+            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
         input.set_completions(items);
         assert_eq!(input.text(), ":stats ");
 
         // Span-preserving argument replacement (e.g. `:set r` -> `:set reasoning `)
         input.load_text(":set r");
-        input.set_completions(vec![crate::commands::CompletionCandidate {
+        input.set_completions(vec![super::CompletionCandidate {
             display: "reasoning".into(),
             value: "reasoning ".into(),
             description: "effort".into(),
@@ -1566,7 +1572,8 @@ mod tests {
             input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
             InputAction::RequestCompletion
         );
-        let cands = input.fallback_completions(StateFlags::empty());
+        let cands =
+            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
         assert_eq!(cands.len(), 1);
         input.set_completions(cands);
         assert_eq!(input.text(), "First line\nCheck src/main.rs ");
@@ -1625,7 +1632,8 @@ mod tests {
         assert_eq!(input.text(), "Explain @m");
 
         // Live completion does not auto-replace a single match until Tab/Enter
-        let cands = input.fallback_completions(StateFlags::empty());
+        let cands =
+            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
         assert!(!cands.is_empty());
         input.set_completions_live(vec![cands[0].clone()]);
         assert!(input.completion.is_some());
@@ -1636,7 +1644,8 @@ mod tests {
     fn at_mention_tab_funnels_step_by_step_like_zsh() {
         let mut input = InputBox::new(EditStyle::Emacs);
         let refresh = |input: &mut InputBox| {
-            let cands = input.fallback_completions(StateFlags::empty());
+            let cands = input
+                .fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
             input.set_completions_live(cands);
         };
 
@@ -1710,14 +1719,16 @@ mod tests {
                 input.handle_key(key(KeyCode::Char(ch)), StateFlags::empty()),
                 InputAction::LiveComplete
             );
-            let cands = input.fallback_completions(StateFlags::empty());
+            let cands = input
+                .fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
             input.set_completions_live(cands);
         }
         // `Cargo.lock` and `Cargo.toml` share `@Cargo.` -> first Tab extends to `@Cargo.`
         let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
         assert_eq!(action, InputAction::LiveComplete);
         assert_eq!(input.text(), "@Cargo.");
-        let cands = input.fallback_completions(StateFlags::empty());
+        let cands =
+            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
         input.set_completions_live(cands);
 
         // Typing `t` narrows to `Cargo.toml`, then Tab inserts `@Cargo.toml `
@@ -1725,7 +1736,8 @@ mod tests {
             input.handle_key(key(KeyCode::Char('t')), StateFlags::empty()),
             InputAction::LiveComplete
         );
-        let cands = input.fallback_completions(StateFlags::empty());
+        let cands =
+            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
         input.set_completions_live(cands);
         assert_eq!(
             input.handle_key(key(KeyCode::Tab), StateFlags::empty()),

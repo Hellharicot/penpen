@@ -1,6 +1,7 @@
 //! Shared types for REPL command handlers and the command table.
 use crate::base::AbortSignal;
-use crate::domain::conversation::state_flags::{AssertState, StateFlags};
+use crate::domain::commands::catalog::CommandSpec;
+use crate::domain::conversation::state_flags::StateFlags;
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::show;
 use crate::infra::chat::AppContext;
@@ -54,35 +55,16 @@ pub enum Handler {
 
 #[derive(Debug, Clone)]
 pub struct ReplCommand {
-    pub name: &'static str,
-    /// Another way to type it. Empty when there is none.
-    pub shortcut: &'static str,
-    pub description: &'static str,
-    pub state: AssertState,
+    pub spec: &'static CommandSpec,
     pub handler: Handler,
 }
 
 impl ReplCommand {
-    pub(super) fn new(
-        name: &'static str,
-        description: &'static str,
-        state: AssertState,
-        handler: Handler,
-    ) -> Self {
-        Self {
-            name,
-            shortcut: "",
-            description,
-            state,
-            handler,
-        }
-    }
-
-    pub(super) fn shortcut(self, shortcut: &'static str) -> Self {
-        Self { shortcut, ..self }
+    pub(super) fn new(spec: &'static CommandSpec, handler: Handler) -> Self {
+        Self { spec, handler }
     }
 
     pub fn is_valid(&self, flags: StateFlags) -> bool {
-        self.state.assert(flags)
+        self.spec.is_valid(flags)
     }
 }

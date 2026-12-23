@@ -1,8 +1,8 @@
 use super::types::{Flow, Handler, Invocation, ReplCommand, show_data_window};
 use super::{agent, dev, general, reply, send, session};
 use crate::base::AbortSignal;
-use crate::domain::commands::parse::{MULTILINE_RE, parse_command, split_first_arg};
-use crate::domain::conversation::state_flags::AssertState;
+use crate::domain::commands::catalog::{COMMAND_SPECS, find_command_spec};
+use crate::domain::commands::parse::{MULTILINE_RE, parse_command};
 use crate::domain::ui_port::show;
 use crate::infra::chat::AppContext;
 
@@ -17,17 +17,17 @@ use crate::domain::conversation::state_flags::StateFlags as S;
 fn help(_call: &Invocation) -> Result<Flow> {
     let mut out = String::from("command         shortcut  what it does\n");
     for command in REPL_COMMANDS.iter() {
-        let name = match command.name.split_once(' ') {
+        let name = match command.spec.name.split_once(' ') {
             // The actions are under their thing: `:session`, then `save`.
             Some((_, action)) => format!("    {action}"),
             // Nothing but a shortcut.
-            None if command.name == command.shortcut => String::new(),
-            None => command.name.to_string(),
+            None if command.spec.name == command.spec.shortcut => String::new(),
+            None => command.spec.name.to_string(),
         };
-        let shortcut = command.shortcut;
+        let shortcut = command.spec.shortcut;
         out.push_str(&format!(
             "{name:<15} {shortcut:<9} {}\n",
-            command.description
+            command.spec.description
         ));
     }
     out.push_str(
@@ -57,63 +57,54 @@ In the TUI:
 
 pub static REPL_COMMANDS: LazyLock<Vec<ReplCommand>> = LazyLock::new(commands);
 
-/// One line per command, in the order `:help` shows them.
-#[rustfmt::skip]
+fn handler_for(name: &str) -> Handler {
+    match name {
+        ":help" => Plain(help),
+        ":info" => Plain(general::info),
+        ":config" => Plain(general::config),
+        ":clients" => Plain(general::clients),
+        ":set" => Plain(general::set),
+        ":auto" => Plain(general::auto),
+        ":model" => Plain(general::model),
+        ":sync" => Async(general::sync),
+        ":stats" => Plain(session::stats),
+        ":files" => Async(send::file),
+        ":retry" => Async(reply::retry),
+        ":copy" => Plain(reply::copy),
+        ":agent" => Async(agent::agent),
+        ":agent show" => Plain(agent::show),
+        ":agent edit" => Plain(agent::edit),
+        ":agent save" => Plain(agent::save),
+        ":agent leave" => Plain(agent::leave),
+        ":agent delete" => Plain(agent::delete),
+        ":session" => Plain(session::session),
+        ":new" => Plain(session::new_session),
+        ":save" => Plain(session::save),
+        ":clear" => Plain(session::clear),
+        ":compress" => Async(session::compress),
+        ":session delete" => Plain(session::delete),
+        ":tab" | ":tab new" | ":tab close" | ":tab next" | ":tab prev" => Plain(session::tab),
+        ":code" => Async(dev::dev),
+        ":chat" => Plain(dev::chat),
+        ":plan" | ":plan skip-audit" => Async(dev::plan),
+        ":finish" => Async(dev::finish),
+        ":open" => Plain(dev::open),
+        ":answer" => Async(dev::answer),
+        ":stop" | ":stop plan" | ":stop build" => Plain(dev::stop),
+        ":resume" | ":resume plan" | ":resume build" => Plain(dev::resume),
+        ":archive delete" => Plain(dev::delete_archives),
+        ":exit" => Plain(general::exit),
+        ":wq" => Plain(session::save_and_exit),
+        other => panic!("missing handler for command spec {other}"),
+    }
+}
+
+/// Binds each pure `CommandSpec` in `COMMAND_SPECS` to its executable handler.
 fn commands() -> Vec<ReplCommand> {
-    let always = AssertState::pass();
-    let session = S::SESSION_EMPTY | S::SESSION;
-    let c = ReplCommand::new;
-    vec![
-        c(":help", "Show this help", always, Plain(help)).shortcut(":h"),
-        c(":info", "Show the settings and where things are", always, Plain(general::info)),
-        c(":config", "Edit config.yaml: how PenPen behaves", always, Plain(general::config)),
-        c(":clients", "Edit clients.yaml: your providers and models", always, Plain(general::clients)),
-        c(":set", "Show or change the settings, until you leave", always, Plain(general::set)),
-        c(":auto", "Show or switch auto-approval mode (Shift+Tab)", always, Plain(general::auto)),
-        c(":model", "Choose the model, or switch to one", always, Plain(general::model)).shortcut(":m"),
-        c(":sync", "Ask the providers for their models, and update clients.yaml", always, Async(general::sync)),
-        c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
-        // Messages
-        c(":files", "Show attached files, or attach files, dirs, URLs or `commands`", always, Async(send::file)).shortcut(":f"),
-        c(":retry", "Ask for the last reply again", False(S::DEV), Async(reply::retry)),
-        c(":copy", "Copy the last reply", always, Plain(reply::copy)).shortcut(":y"),
-        // Agents
-        c(":agent", "Choose an agent, switch to one, or ask it once", False(S::DEV), Async(agent::agent)).shortcut(":a"),
-        c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
-        c(":agent edit", "Edit the current agent", TrueFalse(S::AGENT, S::SESSION | S::DEV), Plain(agent::edit)),
-        c(":agent save", "Save it, under another name if given", TrueFalse(S::AGENT, S::DEV), Plain(agent::save)),
-        c(":agent leave", "Go on without it", TrueFalse(S::AGENT, S::SESSION | S::DEV), Plain(agent::leave)),
-        c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
-        // Sessions
-        c(":session", "Choose or switch to a saved session", False(S::DEV), Plain(session::session)).shortcut(":s"),
-        c(":new", "Start a fresh unnamed session", False(S::DEV), Plain(session::new_session)).shortcut(":n"),
-        c(":save", "Save the current session, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)).shortcut(":w"),
-        c(":clear", "Clear messages of the current session", TrueFalse(S::SESSION, S::DEV), Plain(session::clear)),
-        c(":compress", "Summarize older messages of the current session", TrueFalse(S::SESSION, S::DEV), Async(session::compress)),
-        c(":session delete", "Delete saved sessions", False(S::DEV), Plain(session::delete)),
-        c(":tab", "Open a new chat tab, or open a session in one", False(S::DEV), Plain(session::tab)).shortcut(":t"),
-        c(":tab new", "Open a fresh unnamed chat tab", False(S::DEV), Plain(session::tab)).shortcut(":to"),
-        c(":tab close", "Close the current chat tab", False(S::DEV), Plain(session::tab)).shortcut(":tc"),
-        c(":tab next", "Switch to the next chat tab", False(S::DEV), Plain(session::tab)).shortcut(":tn"),
-        c(":tab prev", "Switch to the previous chat tab", False(S::DEV), Plain(session::tab)).shortcut(":tp"),
-        // CODE mode: the orchestration harness
-        c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
-        c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
-        c(":plan", "Lock specs and send them to the Plan lane", True(S::DEV), Async(dev::plan)),
-        c(":plan skip-audit", "Lock specs and plan directly without auditing", True(S::DEV), Async(dev::plan)),
-        c(":finish", "Finish or merge the reviewed feature", True(S::DEV), Async(dev::finish)),
-        c(":open", "Open a blackboard file in $EDITOR", True(S::DEV), Plain(dev::open)).shortcut(":o"),
-        c(":answer", "Answer what the plan or build lane asks", True(S::DEV), Async(dev::answer)),
-        c(":stop", "Stop background lanes (plan and/or build)", True(S::DEV), Plain(dev::stop)),
-        c(":stop plan", "Stop the plan lane (audit/planner)", True(S::DEV), Plain(dev::stop)),
-        c(":stop build", "Stop the build lane", True(S::DEV), Plain(dev::stop)),
-        c(":resume", "Resume paused background lanes (plan and/or build)", True(S::DEV), Plain(dev::resume)),
-        c(":resume plan", "Resume the plan lane (audit/planner)", True(S::DEV), Plain(dev::resume)),
-        c(":resume build", "Resume the build lane", True(S::DEV), Plain(dev::resume)),
-        c(":archive delete", "Delete archived runs of this project", always, Plain(dev::delete_archives)),
-        c(":exit", "Leave PenPen", always, Plain(general::exit)).shortcut(":q"),
-        c(":wq", "Save the session, then leave PenPen", TrueFalse(session, S::DEV), Plain(session::save_and_exit)).shortcut(":wq"),
-    ]
+    COMMAND_SPECS
+        .iter()
+        .map(|spec| ReplCommand::new(spec, handler_for(spec.name)))
+        .collect()
 }
 
 /// Runs one line typed in the REPL and returns its explicit flow.
@@ -143,34 +134,6 @@ pub async fn run_repl_command_flow(
     Ok(flow)
 }
 
-/// Returns true when `line` is a `:command` that can safely run in parallel while an LLM
-/// turn is streaming (UI/inspection/config/control commands, `:exit`, or unknown commands
-/// which only report an error). Commands that mutate the active session or launch a new LLM
-/// turn return `false`.
-pub fn is_concurrent_plain_command(line: &str) -> bool {
-    let Some((cmd, args)) = parse_command(line) else {
-        return false;
-    };
-    let Some((command, _)) = find_command(cmd, args) else {
-        return true;
-    };
-    if !matches!(command.handler, Plain(_)) {
-        return false;
-    }
-    !matches!(
-        command.name,
-        ":new"
-            | ":clear"
-            | ":save"
-            | ":wq"
-            | ":session"
-            | ":agent edit"
-            | ":agent save"
-            | ":agent leave"
-            | ":chat"
-    )
-}
-
 /// Synchronously runs a `Handler::Plain` `:command` (or reports an unknown/invalid command)
 /// without needing an async turn runtime.
 pub fn run_plain_command(
@@ -191,12 +154,12 @@ pub fn run_plain_command(
     let invocation = Invocation {
         config: config.clone(),
         abort_signal,
-        name: command.name.to_string(),
+        name: command.spec.name.to_string(),
         args: args.map(|v| v.to_string()),
     };
     match command.handler {
         Plain(run) => run(&invocation),
-        Async(_) => bail!("{} requires the active turn runner.", command.name),
+        Async(_) => bail!("{} requires the active turn runner.", command.spec.name),
     }
 }
 
@@ -216,7 +179,7 @@ async fn run_command(
     let invocation = Invocation {
         config: config.clone(),
         abort_signal,
-        name: command.name.to_string(),
+        name: command.spec.name.to_string(),
         args: args.map(|v| v.to_string()),
     };
     match command.handler {
@@ -229,56 +192,22 @@ async fn run_command(
     }
 }
 
-/// Resolves a command shortcut (or backward-compatible alias like `:file`) to its canonical
-/// command name (e.g. `:s` -> `:session`, `:a` -> `:agent`, `:tc` -> `:tab close`).
-/// Returns `cmd` unchanged if it is already canonical or unknown.
-pub fn canonical_command(cmd: &str) -> &str {
-    if cmd == ":file" {
-        return ":files";
-    }
-    if let Some(command) = REPL_COMMANDS
-        .iter()
-        .find(|v| !v.shortcut.is_empty() && v.shortcut == cmd)
-    {
-        return command.name;
-    }
-    cmd
-}
-
 /// The command typed, with what follows it: `:save role x` is `:save role` with `x`,
 /// `:save x` would be `:save` with `x`.
 fn find_command<'a>(
     cmd: &str,
     args: Option<&'a str>,
 ) -> Option<(&'static ReplCommand, Option<&'a str>)> {
-    let cmd = canonical_command(cmd);
-    if let Some((subcommand, rest)) = split_first_arg(args) {
-        let full_name = format!("{cmd} {subcommand}");
-        if let Some(command) = REPL_COMMANDS.iter().find(|v| v.name == full_name) {
-            return Some((command, rest));
-        }
-        // Backward-compatible aliases for promoted session subcommands.
-        let alias = match full_name.as_str() {
-            ":session save" => Some(":save"),
-            ":session clear" => Some(":clear"),
-            ":session compress" => Some(":compress"),
-            _ => None,
-        };
-        if let Some(target) = alias
-            && let Some(command) = REPL_COMMANDS.iter().find(|v| v.name == target)
-        {
-            return Some((command, rest));
-        }
-    }
-    let command = REPL_COMMANDS.iter().find(|v| v.name == cmd)?;
-    Some((command, args))
+    let (spec, rest) = find_command_spec(cmd, args)?;
+    let command = REPL_COMMANDS.iter().find(|v| v.spec.name == spec.name)?;
+    Some((command, rest))
 }
 
 /// Why a command is not possible now.
 fn why_not(command: &ReplCommand, state: S) -> String {
-    let name = command.name;
+    let name = command.spec.name;
     let thing = name.split(' ').next().unwrap_or(name);
-    let (needed, refused) = match command.state {
+    let (needed, refused) = match command.spec.state {
         True(needed) => (needed, S::empty()),
         False(refused) => (S::empty(), refused),
         TrueFalse(needed, refused) => (needed, refused),
@@ -316,18 +245,42 @@ mod tests {
     use std::collections::HashSet;
 
     fn find(name: &str) -> &'static super::ReplCommand {
-        REPL_COMMANDS.iter().find(|c| c.name == name).unwrap()
+        REPL_COMMANDS.iter().find(|c| c.spec.name == name).unwrap()
     }
 
     #[test]
     fn command_names_are_unique() {
         let mut names = HashSet::new();
         for command in REPL_COMMANDS.iter() {
-            assert!(command.name.starts_with(':'), "{}", command.name);
+            assert!(command.spec.name.starts_with(':'), "{}", command.spec.name);
             assert!(
-                names.insert(command.name),
+                names.insert(command.spec.name),
                 "{} is listed twice",
-                command.name
+                command.spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn command_spec_concurrency_matches_handlers() {
+        for command in REPL_COMMANDS.iter() {
+            let expected = matches!(command.handler, super::Plain(_))
+                && !matches!(
+                    command.spec.name,
+                    ":new"
+                        | ":clear"
+                        | ":save"
+                        | ":wq"
+                        | ":session"
+                        | ":agent edit"
+                        | ":agent save"
+                        | ":agent leave"
+                        | ":chat"
+                );
+            assert_eq!(
+                command.spec.concurrent_plain, expected,
+                "concurrent_plain drift for {}",
+                command.spec.name
             );
         }
     }
@@ -335,7 +288,7 @@ mod tests {
     #[test]
     fn actions_are_found_before_names() {
         let found = |cmd: &str, args: Option<&'static str>| {
-            find_command(cmd, args).map(|(command, args)| (command.name, args))
+            find_command(cmd, args).map(|(command, args)| (command.spec.name, args))
         };
         assert_eq!(
             found(":agent", Some("save x")),
@@ -380,7 +333,7 @@ mod tests {
         find(":session delete");
         let count = REPL_COMMANDS
             .iter()
-            .filter(|v| !v.name.contains(' '))
+            .filter(|v| !v.spec.name.contains(' '))
             .count();
         assert_eq!(count, 29, "few enough to know them all");
     }
@@ -388,7 +341,7 @@ mod tests {
     #[test]
     fn shortcuts_run_like_their_command() {
         let found = |cmd, args: Option<&'static str>| {
-            find_command(cmd, args).map(|(command, args)| (command.name, args))
+            find_command(cmd, args).map(|(command, args)| (command.spec.name, args))
         };
         assert_eq!(found(":w", Some("x")), Some((":save", Some("x"))));
         assert_eq!(found(":q", Some("x")), Some((":exit", Some("x"))));
@@ -425,7 +378,7 @@ mod tests {
         assert_eq!(found(":t", Some("close")), Some((":tab close", None)));
         assert_eq!(found(":t", Some("next")), Some((":tab next", None)));
         assert_eq!(found(":h", None), Some((":help", None)));
-        let shortcuts = REPL_COMMANDS.iter().map(|v| v.shortcut);
+        let shortcuts = REPL_COMMANDS.iter().map(|v| v.spec.shortcut);
         let mut shortcuts: Vec<_> = shortcuts.filter(|v| !v.is_empty()).collect();
         let count = shortcuts.len();
         shortcuts.sort_unstable();

@@ -1,25 +1,81 @@
 //! Sync/async bridge between PenPen's `Ui` trait and the Ratatui event loop.
 use super::event::{ChatTabId, CircuitId, PromptRequest, StreamChunk, TuiEvent};
 use crate::base::style::Line;
+use crate::domain::harness::lane::Lane;
 use crate::domain::ui_port::{Eye, Message, Pick, Ui};
-use crate::harness::flow::lanes;
-use crate::harness::lane;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use std::cell::Cell;
+use std::fmt;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
+/// Read-only view of the active CODE-mode lane state, injected from the composition root so
+/// `ui/tui/bridge.rs` never imports `crate::harness`.
+pub trait LaneProbe: Send + Sync {
+    fn current_lane(&self) -> Lane;
+    fn build_in_review(&self) -> bool;
+    fn global_prompts(&self) -> bool;
+}
+
+#[cfg(test)]
+struct NoopLaneProbe;
+
+#[cfg(test)]
+impl LaneProbe for NoopLaneProbe {
+    fn current_lane(&self) -> Lane {
+        Lane::Design
+    }
+
+    fn build_in_review(&self) -> bool {
+        false
+    }
+
+    fn global_prompts(&self) -> bool {
+        false
+    }
+}
+
 /// Sender side of the TUI channel. Cheap to clone and safe to use from sync or async code.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TuiHandle {
     tx: UnboundedSender<TuiEvent>,
+    probe: Arc<dyn LaneProbe>,
+}
+
+impl fmt::Debug for TuiHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TuiHandle").finish_non_exhaustive()
+    }
 }
 
 impl TuiHandle {
+    #[cfg(test)]
     pub fn channel() -> (Self, UnboundedReceiver<TuiEvent>) {
+        Self::channel_with_probe(Arc::new(NoopLaneProbe))
+    }
+
+    pub fn channel_with_probe(probe: Arc<dyn LaneProbe>) -> (Self, UnboundedReceiver<TuiEvent>) {
         let (tx, rx) = unbounded_channel();
-        (Self { tx }, rx)
+        (Self { tx, probe }, rx)
+    }
+
+    pub fn current_circuit(&self) -> CircuitId {
+        match self.probe.current_lane() {
+            Lane::Plan => CircuitId::Plan,
+            Lane::Build => {
+                if self.probe.build_in_review() {
+                    CircuitId::Review
+                } else {
+                    CircuitId::Build
+                }
+            }
+            Lane::Design => match CHAT_TAB.with(Cell::get) {
+                Some(id) => CircuitId::Chat(id),
+                None => CircuitId::Design,
+            },
+        }
     }
 
     pub fn send(&self, event: TuiEvent) {
@@ -135,7 +191,7 @@ impl TuiHandle {
     ) -> Option<T> {
         let (reply_tx, reply_rx) = sync_channel(1);
         let request = make(reply_tx);
-        let global = lanes::global_prompts() || is_command_mode();
+        let global = self.probe.global_prompts() || is_command_mode();
         if self
             .tx
             .send(TuiEvent::Prompt {
@@ -226,23 +282,6 @@ pub fn with_chat_tab<R>(tab_id: ChatTabId, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-pub fn current_circuit() -> CircuitId {
-    match lane::current() {
-        lane::Lane::Plan => CircuitId::Plan,
-        lane::Lane::Build => {
-            if lanes::build_in_review() {
-                CircuitId::Review
-            } else {
-                CircuitId::Build
-            }
-        }
-        lane::Lane::Design => match CHAT_TAB.with(Cell::get) {
-            Some(id) => CircuitId::Chat(id),
-            None => CircuitId::Design,
-        },
-    }
-}
-
 /// `Ui` implementation that routes all messages, streams, spinners, editor handoffs and
 /// prompts to the Ratatui event loop, tagging each event with the calling thread's circuit.
 #[derive(Clone, Debug)]
@@ -285,19 +324,20 @@ impl Ui for TuiUi {
                 _ => {}
             }
         }
-        self.handle.show(current_circuit(), message);
+        self.handle.show(self.handle.current_circuit(), message);
     }
 
     fn choose(&self, title: &str, options: &[String]) -> Option<usize> {
         if options.is_empty() {
             return None;
         }
-        self.handle
-            .ask(current_circuit(), |reply| PromptRequest::Choose {
+        self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::Choose {
                 title: title.to_string(),
                 options: options.to_vec(),
                 reply,
-            })
+            }
+        })
     }
 
     fn choose_many(
@@ -307,67 +347,71 @@ impl Ui for TuiUi {
         chosen: &[usize],
         help: &str,
     ) -> Option<Vec<usize>> {
-        self.handle
-            .ask(current_circuit(), |reply| PromptRequest::ChooseMany {
+        self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::ChooseMany {
                 title: title.to_string(),
                 options: options.to_vec(),
                 chosen: chosen.to_vec(),
                 help: help.to_string(),
                 reply,
-            })
+            }
+        })
     }
 
     fn secret(&self, prompt: &str, help: &str) -> Option<String> {
-        self.handle
-            .ask(current_circuit(), |reply| PromptRequest::Secret {
+        self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::Secret {
                 prompt: prompt.to_string(),
                 help: help.to_string(),
                 reply,
-            })
+            }
+        })
     }
 
     fn pick(&self, pick: &Pick) -> Option<usize> {
         self.handle
-            .ask(current_circuit(), |reply| PromptRequest::Pick {
+            .ask(self.handle.current_circuit(), |reply| PromptRequest::Pick {
                 pick: pick.clone(),
                 reply,
             })
     }
 
     fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
-        self.handle
-            .ask(current_circuit(), |reply| PromptRequest::Confirm {
+        self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::Confirm {
                 prompt: prompt.to_string(),
                 default_yes,
                 reply,
-            })
+            }
+        })
     }
 
     fn edit_text(&self, prompt: &str, initial: &str) -> Option<String> {
-        let text = self
-            .handle
-            .ask(current_circuit(), |reply| PromptRequest::EditText {
+        let text = self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::EditText {
                 prompt: prompt.to_string(),
                 initial: initial.to_string(),
                 reply,
-            })?;
+            }
+        })?;
         let trimmed = text.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
     fn answer(&self, prompt: &str) -> Option<String> {
-        self.handle
-            .ask(current_circuit(), |reply| PromptRequest::Answer {
+        self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::Answer {
                 prompt: prompt.to_string(),
                 reply,
-            })
+            }
+        })
     }
 
     fn start_line(&self) {
         if is_command_mode() {
             return;
         }
-        self.handle.start_line(current_circuit());
+        self.handle.start_line(self.handle.current_circuit());
     }
 
     /// Both Design and Build stream into their own circuit buffers in TUI mode.
@@ -380,28 +424,33 @@ impl Ui for TuiUi {
     }
 
     fn styled_lines(&self, lines: &[Line]) -> bool {
-        self.handle.styled_lines(current_circuit(), lines.to_vec());
+        self.handle
+            .styled_lines(self.handle.current_circuit(), lines.to_vec());
         true
     }
 
     fn stream_start(&self) {
-        self.handle.stream_start(current_circuit());
+        self.handle.stream_start(self.handle.current_circuit());
     }
 
     fn stream_thinking(&self, text: &str) {
-        self.handle
-            .stream_chunk(current_circuit(), StreamChunk::Thinking(text.to_string()));
+        self.handle.stream_chunk(
+            self.handle.current_circuit(),
+            StreamChunk::Thinking(text.to_string()),
+        );
     }
 
     fn stream_text(&self, text: &str) {
-        self.handle
-            .stream_chunk(current_circuit(), StreamChunk::Text(text.to_string()));
+        self.handle.stream_chunk(
+            self.handle.current_circuit(),
+            StreamChunk::Text(text.to_string()),
+        );
     }
 
     fn stream_end(&self) {
         self.handle
-            .stream_chunk(current_circuit(), StreamChunk::Done);
-        self.handle.stream_end(current_circuit());
+            .stream_chunk(self.handle.current_circuit(), StreamChunk::Done);
+        self.handle.stream_end(self.handle.current_circuit());
     }
 
     fn error(&self, text: &str) -> bool {
@@ -413,18 +462,18 @@ impl Ui for TuiUi {
             self.handle.notice(format!("Error: {first_line}"));
             return true;
         }
-        self.handle.error(current_circuit(), text);
+        self.handle.error(self.handle.current_circuit(), text);
         true
     }
 
     fn spinner(&self, message: Option<&str>) -> bool {
         self.handle
-            .set_spinner(current_circuit(), message.map(str::to_string));
+            .set_spinner(self.handle.current_circuit(), message.map(str::to_string));
         true
     }
 
     fn step(&self, text: &str) -> bool {
-        self.handle.step(current_circuit(), text);
+        self.handle.step(self.handle.current_circuit(), text);
         true
     }
 
@@ -444,7 +493,7 @@ impl Ui for TuiUi {
     fn show_diff(&self, title: &str, lines: &[String]) -> bool {
         let _ = self
             .handle
-            .ask(current_circuit(), |reply| PromptRequest::Diff {
+            .ask(self.handle.current_circuit(), |reply| PromptRequest::Diff {
                 title: title.to_string(),
                 lines: lines.to_vec(),
                 reply,
@@ -453,13 +502,13 @@ impl Ui for TuiUi {
     }
 
     fn show_window(&self, title: &str, lines: &[String]) -> bool {
-        let _ = self
-            .handle
-            .ask(current_circuit(), |reply| PromptRequest::Viewer {
+        let _ = self.handle.ask(self.handle.current_circuit(), |reply| {
+            PromptRequest::Viewer {
                 title: title.to_string(),
                 lines: lines.to_vec(),
                 reply,
-            });
+            }
+        });
         true
     }
 
@@ -469,7 +518,7 @@ impl Ui for TuiUi {
     }
 
     fn tool_end(&self) {
-        self.handle.tool_end(current_circuit());
+        self.handle.tool_end(self.handle.current_circuit());
     }
 
     fn select_design(&self) {
@@ -493,7 +542,7 @@ impl Ui for TuiUi {
     }
 
     fn clear_history(&self) {
-        self.handle.clear(current_circuit());
+        self.handle.clear(self.handle.current_circuit());
     }
 }
 
@@ -507,18 +556,43 @@ impl Drop for ActiveGuard {
 }
 
 /// Installs `TuiUi` as the process UI and returns the channel + restoration guard.
-pub fn activate() -> (TuiHandle, UnboundedReceiver<TuiEvent>, ActiveGuard) {
-    let (handle, rx) = TuiHandle::channel();
+pub fn activate(
+    probe: Arc<dyn LaneProbe>,
+) -> (TuiHandle, UnboundedReceiver<TuiEvent>, ActiveGuard) {
+    let (handle, rx) = TuiHandle::channel_with_probe(probe);
     crate::domain::ui_port::set_ui(Box::new(TuiUi::new(handle.clone())));
     (handle, rx, ActiveGuard)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TuiHandle, TuiUi};
+    use super::{LaneProbe, TuiHandle, TuiUi};
+    use crate::domain::harness::lane::Lane;
     use crate::domain::ui_port::{Kind, Message, Ui};
     use crate::infra::chat::AppContext;
     use crate::ui::tui::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
+    use std::sync::Arc;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    struct HarnessLaneProbe;
+
+    impl LaneProbe for HarnessLaneProbe {
+        fn current_lane(&self) -> Lane {
+            crate::harness::lane::current()
+        }
+
+        fn build_in_review(&self) -> bool {
+            crate::harness::flow::lanes::build_in_review()
+        }
+
+        fn global_prompts(&self) -> bool {
+            crate::harness::flow::lanes::global_prompts()
+        }
+    }
+
+    fn harness_channel() -> (TuiHandle, UnboundedReceiver<TuiEvent>) {
+        TuiHandle::channel_with_probe(Arc::new(HarnessLaneProbe))
+    }
 
     #[test]
     fn tui_ui_routes_messages_and_prompts_with_circuit_tag() {
@@ -561,7 +635,7 @@ mod tests {
 
     #[test]
     fn tui_ui_tags_build_lane_events_as_build_circuit() {
-        let (handle, mut rx) = TuiHandle::channel();
+        let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let thread =
             crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
@@ -645,7 +719,7 @@ mod tests {
 
     #[test]
     fn tui_ui_tags_plan_lane_events_steps_and_prompt_cancellation() {
-        let (handle, mut rx) = TuiHandle::channel();
+        let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
         let thread =
@@ -684,17 +758,17 @@ mod tests {
         let (handle, mut rx) = TuiHandle::channel();
         let ui = TuiUi::new(handle);
 
-        assert_eq!(super::current_circuit(), CircuitId::Design);
+        assert_eq!(ui.handle.current_circuit(), CircuitId::Design);
         super::with_chat_tab(2, || {
-            assert_eq!(super::current_circuit(), CircuitId::Chat(2));
+            assert_eq!(ui.handle.current_circuit(), CircuitId::Chat(2));
             ui.show(Message::Text("hello tab 2".into()));
             super::with_chat_tab(5, || {
-                assert_eq!(super::current_circuit(), CircuitId::Chat(5));
+                assert_eq!(ui.handle.current_circuit(), CircuitId::Chat(5));
                 ui.stream_text("chunk 5");
             });
-            assert_eq!(super::current_circuit(), CircuitId::Chat(2));
+            assert_eq!(ui.handle.current_circuit(), CircuitId::Chat(2));
         });
-        assert_eq!(super::current_circuit(), CircuitId::Design);
+        assert_eq!(ui.handle.current_circuit(), CircuitId::Design);
 
         assert!(matches!(
             rx.try_recv().unwrap(),
@@ -714,7 +788,7 @@ mod tests {
 
     #[test]
     fn tui_ui_routes_build_lane_between_exec_and_review_by_pilot() {
-        let (handle, mut rx) = TuiHandle::channel();
+        let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
         let thread = crate::harness::flow::lanes::spawn_build(
@@ -770,7 +844,7 @@ mod tests {
 
     #[test]
     fn tui_ui_tags_global_prompts_across_spawn_blocking() {
-        let (handle, mut rx) = TuiHandle::channel();
+        let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let thread =
             crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {

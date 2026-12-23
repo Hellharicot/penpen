@@ -1,5 +1,6 @@
-use super::dispatch::{REPL_COMMANDS, canonical_command};
 use crate::base::{fuzzy_filter, resolve_home_dir};
+use crate::domain::commands::catalog::{COMMAND_SPECS, canonical_command};
+use crate::domain::commands::completion::{CompletionCandidate, active_at_token};
 use crate::domain::commands::parse::{last_word, quote_word};
 use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 use crate::infra::chat::Conversation;
@@ -8,22 +9,6 @@ use crate::infra::sys::files::list_workspace_files;
 
 use std::collections::HashMap;
 use std::path::Path;
-
-/// One completion candidate for interactive editors (used by the Ratatui TUI).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompletionCandidate {
-    /// Text shown in the completion menu.
-    pub display: String,
-    /// Value inserted into the input buffer.
-    pub value: String,
-    /// Optional short explanation shown next to `display`.
-    pub description: String,
-    /// Byte span in the input line to replace.
-    pub span_start: usize,
-    pub span_end: usize,
-    /// Append a trailing space after inserting `value` when it does not end with one.
-    pub append_whitespace: bool,
-}
 
 /// Computes full REPL completions (commands, subcommands, `:set` keys/values, `:model`/`:m`,
 /// `:files`/`:f` paths, `:session`/`:s`, `:tab`/`:t`, `:agent`/`:a`, `:open`/`:o`, `:auto`)
@@ -58,7 +43,7 @@ pub fn complete_line(
 
     let state = conversation.state();
     let mut groups: HashMap<&'static str, usize> = HashMap::new();
-    for c in REPL_COMMANDS.iter() {
+    for c in COMMAND_SPECS.iter() {
         *groups.entry(c.name).or_insert(0) += 1;
     }
 
@@ -68,7 +53,7 @@ pub fn complete_line(
         .map(|(v, _)| *v)
         .collect::<Vec<&str>>()
         .join(" ");
-    let commands: Vec<_> = REPL_COMMANDS
+    let commands: Vec<_> = COMMAND_SPECS
         .iter()
         .filter(|c| {
             let is_shown = parts.len() > 1 || !c.name.contains(' ');
@@ -85,7 +70,7 @@ pub fn complete_line(
         let args_line = &line[parts[1].1..];
         let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
         if args.len() == 1 {
-            for command in REPL_COMMANDS.iter() {
+            for command in COMMAND_SPECS.iter() {
                 if let Some(action) = command
                     .name
                     .strip_prefix(canonical_cmd)
@@ -233,45 +218,6 @@ fn format_at_value(path: &str, is_dir: bool) -> Option<String> {
     } else {
         Some(format!("@{quote}{path}{quote}"))
     }
-}
-
-/// Returns `(at_byte_start, query_after_at)` when the cursor at `pos` is inside an `@file`
-/// mention (preceded by start-of-line or whitespace, and not in a `:command` line).
-/// Supports unclosed quotes such as `@"my dir/fi` so paths with spaces can be navigated step by step.
-pub fn active_at_token(line: &str, pos: usize) -> Option<(usize, &str)> {
-    let pos = pos.min(line.len());
-    let prefix = &line[..pos];
-    if prefix.trim_start().starts_with(':') {
-        return None;
-    }
-    let mut token_start = 0;
-    let mut quote: Option<char> = None;
-    for (i, c) in prefix.char_indices() {
-        match quote {
-            Some(q) if q == c => quote = None,
-            Some(_) => {}
-            None if c.is_whitespace() => {
-                token_start = i + c.len_utf8();
-            }
-            None if matches!(c, '"' | '\'')
-                && (i == token_start
-                    || (i == token_start + 1 && prefix[token_start..].starts_with('@'))) =>
-            {
-                quote = Some(c);
-            }
-            None => {}
-        }
-    }
-    let token = &prefix[token_start..];
-    let after_at = token.strip_prefix('@')?;
-    if let Some(q) = after_at.chars().next().filter(|c| matches!(c, '"' | '\'')) {
-        let inner = &after_at[q.len_utf8()..];
-        if inner.contains(q) {
-            return None;
-        }
-        return Some((token_start, inner));
-    }
-    Some((token_start, after_at))
 }
 
 /// Completes `@path` mentions step-by-step like ZSH (one directory level at a time,

@@ -7,16 +7,15 @@ use super::input::EditStyle;
 use super::terminal::TuiTerminal;
 use super::view;
 use crate::base::{AbortSignal, NO_COLOR, create_abort_signal, temp_file};
-use crate::commands::{
-    CompletionCandidate, canonical_command, complete_at_mention, is_concurrent_plain_command,
-};
+use crate::domain::commands::catalog::{canonical_command, is_concurrent_plain_command};
+use crate::domain::commands::completion::CompletionCandidate;
 use crate::domain::commands::parse::parse_command;
 use crate::domain::config::settings::{Settings, StatusSegment, TuiSettings};
 use crate::domain::conversation::state_flags::StateFlags;
 use crate::domain::conversation::usage::TokenUsage;
+use crate::domain::harness::progress::HarnessProgress;
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::{self, render_error, say, show};
-use crate::harness;
 use crate::ui::mascot;
 
 use anyhow::Result;
@@ -45,6 +44,33 @@ type TextCopier = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
 type EditorFinder = Arc<dyn Fn(&TuiSettings) -> Result<String> + Send + Sync>;
 type ModelSyncer =
     Arc<dyn Fn(Settings) -> Pin<Box<dyn Future<Output = Result<()>> + Send>> + Send + Sync>;
+type AtMentionCompleter =
+    Arc<dyn Fn(&str, usize) -> Option<Vec<CompletionCandidate>> + Send + Sync>;
+type InlinePathCompleter = Arc<dyn Fn(&str, usize) -> Vec<CompletionCandidate> + Send + Sync>;
+
+/// Snapshot of background CODE-mode lane status shown in the TUI status bar and sidebar.
+#[derive(Debug, Clone, Default)]
+pub struct HarnessStatus {
+    pub plan_running: bool,
+    pub build_running: bool,
+    pub review_running: bool,
+    pub progress: Option<HarnessProgress>,
+}
+
+/// Host interface to the CODE-mode harness so `ui/tui/` never imports `crate::harness`.
+pub trait TuiHarness: bridge::LaneProbe {
+    fn build_is_running(&self) -> bool;
+    fn phase_kickoff(&self, phase: &str) -> &'static str;
+    fn record_repo_state(&self);
+    fn stop_lanes(&self);
+    fn trigger_global_abort(&self, abort: &AbortSignal);
+    fn status_snapshot(&self, include_progress: bool) -> HarnessStatus;
+    fn print_exit_summaries(
+        &self,
+        settings: &Settings,
+        take_chat_log_dir: &dyn Fn() -> Option<PathBuf>,
+    );
+}
 
 /// Host/infrastructure services injected into the TUI from the composition root (`main.rs`).
 #[derive(Clone)]
@@ -57,6 +83,9 @@ pub struct TuiServices {
     pub find_editor: EditorFinder,
     pub sync_models: ModelSyncer,
     pub extract_at_mentions: AtMentionExtractor,
+    pub complete_at_mention: AtMentionCompleter,
+    pub complete_inline_path: InlinePathCompleter,
+    pub harness: Arc<dyn TuiHarness>,
 }
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -349,6 +378,7 @@ impl CodeWorker {
         registry: Arc<RwLock<TabRegistry>>,
         handle: TuiHandle,
         action_tx: UnboundedSender<UserAction>,
+        harness: Arc<dyn TuiHarness>,
     ) -> Result<Self> {
         let (tx, mut rx) = unbounded_channel::<CodeWork>();
         let worker_abort = abort_signal.clone();
@@ -396,9 +426,8 @@ impl CodeWorker {
                                             if let Err(err) = config.resume_build_if_needed() {
                                                 render_error(err);
                                             }
-                                            if !plan_resumed && !harness::flow::build::is_running()
-                                            {
-                                                let kickoff = harness::phase_kickoff("specs");
+                                            if !plan_resumed && !harness.build_is_running() {
+                                                let kickoff = harness.phase_kickoff("specs");
                                                 if let Err(err) = config
                                                     .start_pilot_session(
                                                         worker_abort.clone(),
@@ -636,7 +665,7 @@ pub async fn run(
     let code_abort = create_abort_signal();
     let mut config_watcher = Some((services.start_watcher)(config.settings()));
 
-    let (handle, event_rx, _ui_guard) = activate();
+    let (handle, event_rx, _ui_guard) = activate(services.harness.clone());
     let (action_tx, mut action_rx) = unbounded_channel::<UserAction>();
 
     let (tab1_config, code_config, mut tab1_needs_start) = if enter_code {
@@ -667,12 +696,13 @@ pub async fn run(
         registry.clone(),
         handle.clone(),
         action_tx.clone(),
+        services.harness.clone(),
     )?;
     let mut next_tab_id: ChatTabId = FIRST_CHAT_TAB + 1;
 
     let initial_style = EditStyle::from_config(&config.settings().tui.read().keybindings);
     let initial_prefs = load_initial_display_prefs(&*config, &*services.load_ui_prefs);
-    let initial_status = read_status_snapshot(&registry.read());
+    let initial_status = read_status_snapshot(&registry.read(), &*services.harness);
 
     let thread_registry = registry.clone();
     let thread_code_abort = code_abort.clone();
@@ -994,7 +1024,7 @@ pub async fn run(
                             continue;
                         }
                         let usage = code_config.dev_usage_snapshot();
-                        harness::record_repo_state();
+                        services.harness.record_repo_state();
                         if let Err(err) = code_config.set_working_mode_repl() {
                             handle.notice(format!("{err}"));
                             continue;
@@ -1052,9 +1082,8 @@ pub async fn run(
     code_worker.stop(&handle).await;
     let used_harness = code_config.is_dev();
     if used_harness {
-        harness::flow::plan::stop();
-        harness::flow::build::stop();
-        harness::record_repo_state();
+        services.harness.stop_lanes();
+        services.harness.record_repo_state();
     }
     let mut exit_result: Result<()> = Ok(());
     if let Some(transaction) = quit_transaction {
@@ -1081,21 +1110,9 @@ pub async fn run(
     if let Some(watcher) = config_watcher.take() {
         drop(watcher);
     }
-    let last_archive = harness::logs::activity::take_last_log_dir();
-    let has_new_log = harness::logs::activity::take_logged_this_run();
-    let code_enabled =
-        harness::logs::activity::activity_log_enabled(&code_config.settings().harness);
-    if let Some(dir) = harness::logs::activity::resolve_exit_log_dir(
-        code_enabled,
-        has_new_log,
-        harness::workspace::project::project_harness_dir().ok(),
-        last_archive,
-    ) {
-        harness::logs::activity::print_and_save_summary(&dir);
-    }
-    if let Some(chat_dir) = code_config.take_chat_log_dir() {
-        harness::logs::activity::print_and_save_summary(&chat_dir);
-    }
+    services
+        .harness
+        .print_exit_summaries(code_config.settings(), &|| code_config.take_chat_log_dir());
     exit_result?;
     Ok(())
 }
@@ -1232,11 +1249,11 @@ fn run_ui_thread(
 
         if need_status_refresh || last_status.elapsed() >= STATUS_REFRESH {
             if let Some(reg) = registry.try_read() {
-                if let Some(snapshot) = try_read_status_snapshot(&reg) {
+                if let Some(snapshot) = try_read_status_snapshot(&reg, &*services.harness) {
                     app.set_status(snapshot);
                 } else {
                     let active = reg.active_config();
-                    refresh_settings_into_status(&*active, &mut app.status);
+                    refresh_settings_into_status(&*active, &*services.harness, &mut app.status);
                     app.status.is_dev = reg.is_dev;
                     app.status.chat_tab_titles = reg.chat_tab_titles();
                 }
@@ -1280,23 +1297,26 @@ fn run_ui_thread(
                             if let Some((line, byte_pos)) = app.input.completion_query() {
                                 let candidates =
                                     active_cfg.complete_line(line, byte_pos).unwrap_or_else(|| {
-                                        app.input.fallback_completions(app.status.flags)
+                                        app.input.fallback_completions(
+                                            app.status.flags,
+                                            &*services.complete_inline_path,
+                                        )
                                     });
                                 app.input.set_completions(candidates);
                                 if app.input.completion.is_none()
                                     && app.input.has_active_at_mention()
                                     && let Some((line, byte_pos)) = app.input.completion_query()
                                 {
-                                    let next =
-                                        complete_at_mention(line, byte_pos).unwrap_or_default();
+                                    let next = (services.complete_at_mention)(line, byte_pos)
+                                        .unwrap_or_default();
                                     app.input.set_completions_live(next);
                                 }
                             }
                         }
                         AppCommand::LiveComplete => {
                             if let Some((line, byte_pos)) = app.input.completion_query() {
-                                let candidates =
-                                    complete_at_mention(line, byte_pos).unwrap_or_default();
+                                let candidates = (services.complete_at_mention)(line, byte_pos)
+                                    .unwrap_or_default();
                                 app.input.set_completions_live(candidates);
                             } else {
                                 app.input.completion = None;
@@ -1312,7 +1332,7 @@ fn run_ui_thread(
                         }
                         AppCommand::Abort => {
                             if app.status.is_dev {
-                                harness::flow::routing::trigger_global_abort(&code_abort);
+                                services.harness.trigger_global_abort(&code_abort);
                             } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
                             {
                                 sig.set_ctrlc();
@@ -1343,7 +1363,9 @@ fn run_ui_thread(
                         }
                         AppCommand::SelectChatTab(id) => {
                             registry.write().active_chat_tab = id;
-                            if let Some(snapshot) = try_read_status_snapshot(&registry.read()) {
+                            if let Some(snapshot) =
+                                try_read_status_snapshot(&registry.read(), &*services.harness)
+                            {
                                 app.set_status(snapshot);
                                 last_status = Instant::now();
                             }
@@ -1377,7 +1399,7 @@ fn run_ui_thread(
                         }
                         AppCommand::Abort => {
                             if app.status.is_dev {
-                                harness::flow::routing::trigger_global_abort(&code_abort);
+                                services.harness.trigger_global_abort(&code_abort);
                             } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
                             {
                                 sig.set_ctrlc();
@@ -1399,7 +1421,9 @@ fn run_ui_thread(
                         }
                         AppCommand::SelectChatTab(id) => {
                             registry.write().active_chat_tab = id;
-                            if let Some(snapshot) = try_read_status_snapshot(&registry.read()) {
+                            if let Some(snapshot) =
+                                try_read_status_snapshot(&registry.read(), &*services.harness)
+                            {
                                 app.set_status(snapshot);
                                 last_status = Instant::now();
                             }
@@ -1436,7 +1460,7 @@ fn compact_attachment_names(sources: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
+fn read_status_snapshot(registry: &TabRegistry, harness: &dyn TuiHarness) -> StatusSnapshot {
     let config = registry.active_config();
     let fields = config.status_fields();
     let settings = config.settings();
@@ -1444,8 +1468,7 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
     let display = settings.display.read();
     let harness_cfg = settings.harness.read();
     let is_dev = registry.is_dev;
-    let build_active = harness::flow::build::is_running();
-    let in_review = build_active && harness::flow::lanes::build_in_review();
+    let lane_status = harness.status_snapshot(is_dev);
     StatusSnapshot {
         segments: fields.segments,
         style: tui.status_style.clone(),
@@ -1454,14 +1477,12 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
         color: display.highlight && !*NO_COLOR,
         flags: fields.flags,
         is_dev,
-        plan_running: harness::flow::plan::is_running(),
-        build_running: build_active && !in_review,
-        review_running: in_review,
+        plan_running: lane_status.plan_running,
+        build_running: lane_status.build_running,
+        review_running: lane_status.review_running,
         reviews_enabled: harness_cfg.reviews_enabled(),
         code_split: harness_cfg.split.clone(),
-        progress: is_dev
-            .then(harness::flow::progress::current_snapshot)
-            .flatten(),
+        progress: lane_status.progress,
         auto_mode: settings.auto_mode(),
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
@@ -1470,7 +1491,10 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
     }
 }
 
-fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
+fn try_read_status_snapshot(
+    registry: &TabRegistry,
+    harness: &dyn TuiHarness,
+) -> Option<StatusSnapshot> {
     let config = registry.active_config();
     let fields = config.try_status_fields()?;
     let settings = config.settings();
@@ -1479,8 +1503,7 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
     let auto_mode = settings.run.try_read()?.auto_mode;
     let harness_cfg = settings.harness.try_read()?;
     let is_dev = registry.is_dev;
-    let build_active = harness::flow::build::is_running();
-    let in_review = build_active && harness::flow::lanes::build_in_review();
+    let lane_status = harness.status_snapshot(is_dev);
     Some(StatusSnapshot {
         segments: fields.segments,
         style: tui.status_style.clone(),
@@ -1489,14 +1512,12 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
         color: display.highlight && !*NO_COLOR,
         flags: fields.flags,
         is_dev,
-        plan_running: harness::flow::plan::is_running(),
-        build_running: build_active && !in_review,
-        review_running: in_review,
+        plan_running: lane_status.plan_running,
+        build_running: lane_status.build_running,
+        review_running: lane_status.review_running,
         reviews_enabled: harness_cfg.reviews_enabled(),
         code_split: harness_cfg.split.clone(),
-        progress: is_dev
-            .then(harness::flow::progress::current_snapshot)
-            .flatten(),
+        progress: lane_status.progress,
         auto_mode,
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
@@ -1505,7 +1526,11 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
     })
 }
 
-fn refresh_settings_into_status(config: &dyn TuiContext, status: &mut StatusSnapshot) {
+fn refresh_settings_into_status(
+    config: &dyn TuiContext,
+    harness: &dyn TuiHarness,
+    status: &mut StatusSnapshot,
+) {
     let settings = config.settings();
     if let Some(display) = settings.display.try_read() {
         status.palette = display.palette.clone();
@@ -1524,16 +1549,11 @@ fn refresh_settings_into_status(config: &dyn TuiContext, status: &mut StatusSnap
         status.reviews_enabled = harness_cfg.reviews_enabled();
         status.code_split = harness_cfg.split.clone();
     }
-    let build_active = harness::flow::build::is_running();
-    let in_review = build_active && harness::flow::lanes::build_in_review();
-    status.plan_running = harness::flow::plan::is_running();
-    status.build_running = build_active && !in_review;
-    status.review_running = in_review;
-    if status.is_dev {
-        status.progress = harness::flow::progress::current_snapshot();
-    } else {
-        status.progress = None;
-    }
+    let lane_status = harness.status_snapshot(status.is_dev);
+    status.plan_running = lane_status.plan_running;
+    status.build_running = lane_status.build_running;
+    status.review_running = lane_status.review_running;
+    status.progress = lane_status.progress;
 }
 
 fn open_input_in_editor(

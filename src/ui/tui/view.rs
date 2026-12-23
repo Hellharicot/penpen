@@ -8,7 +8,7 @@ use super::style::to_ratatui_style;
 use crate::base::icons::{ATTACH, AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
 use crate::base::style::{Color, Role, Style};
 use crate::domain::config::settings::{AutoMode, StatusSegment};
-use crate::harness::flow::progress::{
+use crate::domain::harness::progress::{
     DeliverableStage, FinalReviewStage, HarnessProgress, IncrementStage, ObjectiveStage, TaskStage,
 };
 use crate::ui::mascot;
@@ -3213,7 +3213,7 @@ mod tests {
 
     #[test]
     fn code_mode_renders_macro_progress_sidebar_for_plan_and_build() {
-        use crate::harness::flow::progress::{
+        use crate::domain::harness::progress::{
             DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
             IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress,
             TaskStage,
@@ -3357,7 +3357,7 @@ mod tests {
 
     #[test]
     fn plan_overlay_renders_full_untruncated_objectives_deliverables_and_tasks() {
-        use crate::harness::flow::progress::{
+        use crate::domain::harness::progress::{
             DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
             IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress,
             TaskStage,
