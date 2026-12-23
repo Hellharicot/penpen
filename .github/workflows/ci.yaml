@@ -55,7 +55,7 @@ jobs:
 
     # Pinned: `rust-analyzer scip` may change from one release to the next.
     - name: Install Rust Toolchain Components
-      uses: dtolnay/rust-toolchain@1.99.1
+      uses: dtolnay/rust-toolchain@1.100.1
       with:
         components: rust-analyzer, rust-src
 
