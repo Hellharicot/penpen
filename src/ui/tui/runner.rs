@@ -582,7 +582,7 @@ fn create_chat_tab_context(base: &AppContext, session_name: Option<&str>) -> Res
     let mut loaded_existing = false;
     if let Some(name) = session_name {
         loaded_existing = tab_config.conversation.read().session_file(name).exists();
-        tab_config.conversation.write().use_session(Some(name))?;
+        tab_config.use_session(Some(name))?;
     }
     if !loaded_existing {
         tab_config.apply_start_agent()?;
@@ -979,11 +979,7 @@ pub async fn run(
                             harness::flow::dev_state::dev_state(&code_config.conversation.read())
                                 .usage_snapshot();
                         harness::record_repo_state();
-                        if let Err(err) = code_config
-                            .conversation
-                            .write()
-                            .set_working_mode(WorkingMode::Repl)
-                        {
+                        if let Err(err) = code_config.set_working_mode(WorkingMode::Repl) {
                             handle.notice(format!("{err}"));
                             continue;
                         }

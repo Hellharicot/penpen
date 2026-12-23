@@ -186,7 +186,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     if let Some(Some(name)) = &cli.session
         && name != "temp"
     {
-        config.conversation.write().use_session(Some(name))?;
+        config.use_session(Some(name))?;
     }
     let session_empty = config
         .conversation

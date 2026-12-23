@@ -1,5 +1,5 @@
-use crate::chat::LastMessage;
 use crate::chat::conversation::ContextSize;
+use crate::chat::{LastMessage, RoleLike};
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
@@ -375,6 +375,28 @@ impl Conversation {
         Session::new(role, save_session, name)
     }
 
+    pub(in crate::chat) fn new_session_with_model(
+        &self,
+        name: Option<&str>,
+        base_model: &Model,
+    ) -> Session {
+        let role = if let Some(session) = self.session.as_ref() {
+            session.to_role()
+        } else {
+            let mut role = crate::chat::Role::default();
+            role.batch_set(
+                base_model,
+                self.temperature,
+                self.top_p,
+                self.use_tools.clone(),
+            );
+            role
+        };
+        let save_session = self.settings.sessions.read().save_session;
+        Session::new(role, save_session, name)
+    }
+
+    #[cfg(test)]
     pub(crate) fn load_session(&self, name: &str, path: &std::path::Path) -> Result<Session> {
         let mut resolve_model = |model_id: &str| self.retrieve_model(model_id);
         let mut load_role = |role_name: &str| self.retrieve_agent(role_name).ok();
@@ -396,11 +418,14 @@ impl Conversation {
         "Chat".to_string()
     }
 
-    /// Switch the working mode of the current process only (never persisted on disk).
-    /// Leaving DEV mode also exits any active session cleanly.
-    pub fn set_working_mode(&mut self, mode: WorkingMode) -> Result<()> {
+    /// Transitions working mode and returns the base-model refresh to perform outside
+    /// any conversation lock, when one is needed.
+    pub(in crate::chat) fn begin_working_mode(
+        &mut self,
+        mode: WorkingMode,
+    ) -> Result<Option<(Arc<dyn ClientRuntime>, String, Model)>> {
         if self.working_mode == mode {
-            return Ok(());
+            return Ok(None);
         }
         if self.working_mode.is_dev() && !mode.is_dev() {
             if let Some(dev) = self.dev.as_mut() {
@@ -419,10 +444,23 @@ impl Conversation {
         if self.role_like_mut().is_none() {
             let model_id = self.base_model_id().to_string();
             if !model_id.is_empty() && (mode.is_dev() || self.model.id() != model_id) {
-                self.set_model(&model_id)?;
-            } else {
-                *self.base_model_cache.write().unwrap() = None;
+                return Ok(Some((
+                    self.client_runtime.clone(),
+                    model_id,
+                    self.model.clone(),
+                )));
             }
+            *self.base_model_cache.write().unwrap() = None;
+        }
+        Ok(None)
+    }
+
+    /// Switch the working mode of the current process only (never persisted on disk).
+    /// Leaving DEV mode also exits any active session cleanly.
+    #[cfg(test)]
+    pub fn set_working_mode(&mut self, mode: WorkingMode) -> Result<()> {
+        if let Some((_, model_id, _)) = self.begin_working_mode(mode)? {
+            self.set_model(&model_id)?;
         }
         Ok(())
     }

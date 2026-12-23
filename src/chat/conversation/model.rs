@@ -1,8 +1,10 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::domain::client::Model;
+use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 
 use anyhow::Result;
+
+use std::sync::Arc;
 
 impl Conversation {
     /// The active models, then the others.
@@ -48,27 +50,42 @@ impl Conversation {
         }
     }
 
+    /// Returns either the already-resolved base model or the handles needed to resolve it
+    /// outside any conversation lock.
+    pub(in crate::chat) fn base_model_plan(
+        &self,
+    ) -> Result<Model, (Arc<dyn ClientRuntime>, String, Model)> {
+        let id = self.base_model_id();
+        if id == self.model.id() {
+            return Ok(self.model.clone());
+        }
+        let cache = self.base_model_cache.read().unwrap();
+        if let Some(model) = cache.as_ref()
+            && model.id() == id
+        {
+            return Ok(model.clone());
+        }
+        Err((
+            self.client_runtime.clone(),
+            id.to_string(),
+            self.model.clone(),
+        ))
+    }
+
     /// Base `Model` for the current working mode (no role/session/agent override).
     /// Falls back on `self.model` when the id cannot be resolved to a known model.
     pub(in crate::chat) fn base_model(&self) -> Model {
-        let id = self.base_model_id();
-        if id == self.model.id() {
-            return self.model.clone();
-        }
-        {
-            let cache = self.base_model_cache.read().unwrap();
-            if let Some(model) = cache.as_ref()
-                && model.id() == id
-            {
-                return model.clone();
+        match self.base_model_plan() {
+            Ok(model) => model,
+            Err((runtime, id, fallback)) => {
+                match runtime.retrieve_model(&self.settings.providers.read(), &id) {
+                    Ok(model) if model.id() == id => {
+                        *self.base_model_cache.write().unwrap() = Some(model.clone());
+                        model
+                    }
+                    _ => fallback,
+                }
             }
-        }
-        match self.retrieve_model(id) {
-            Ok(model) if model.id() == id => {
-                *self.base_model_cache.write().unwrap() = Some(model.clone());
-                model
-            }
-            _ => self.model.clone(),
         }
     }
 

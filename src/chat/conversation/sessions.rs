@@ -1,6 +1,6 @@
 use crate::chat::Conversation;
 use crate::domain::conversation::usage::TokenUsage;
-use crate::domain::session::state::QuitKind;
+use crate::domain::session::state::{QuitKind, Session};
 use crate::domain::session::store::{QuitAction, SessionQuitPlan, check_session_name};
 use crate::domain::session::usage::SOME_WITHOUT_PRICE;
 
@@ -46,6 +46,13 @@ impl Conversation {
         }
     }
 
+    pub(in crate::chat) fn install_session(&mut self, session: Session) {
+        self.session = Some(session);
+        self.settings.apply_default_auto_mode(self.working_mode);
+        self.forget_turn();
+    }
+
+    #[cfg(test)]
     pub fn use_session(&mut self, session_name: Option<&str>) -> Result<()> {
         if let Some(name) = session_name {
             // First, or a wrong name would leave the current session.
@@ -65,9 +72,7 @@ impl Conversation {
                 }
             }
         };
-        self.session = Some(session);
-        self.settings.apply_default_auto_mode(self.working_mode);
-        self.forget_turn();
+        self.install_session(session);
         Ok(())
     }
 

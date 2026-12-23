@@ -42,10 +42,7 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
     let config = &call.config;
     let usage = dev_state(&config.conversation.read()).usage_snapshot();
     harness::record_repo_state();
-    config
-        .conversation
-        .write()
-        .set_working_mode(WorkingMode::Repl)?;
+    config.set_working_mode(WorkingMode::Repl)?;
     // `set_working_mode` has left the CODE session, so the start applies again.
     config.apply_start()?;
     ui::clear_history();

@@ -43,10 +43,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     }
     match outcome {
         BootstrapOutcome::Initialized => {
-            config
-                .conversation
-                .write()
-                .set_working_mode(WorkingMode::Dev)?;
+            config.set_working_mode(WorkingMode::Dev)?;
             // Only pilot sessions, which live in RAM, may exist in DEV mode.
             config.conversation.write().exit_session()?;
             start_afresh(config);
@@ -60,10 +57,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             }
         }
         BootstrapOutcome::Resumed => {
-            config
-                .conversation
-                .write()
-                .set_working_mode(WorkingMode::Dev)?;
+            config.set_working_mode(WorkingMode::Dev)?;
             config.conversation.write().exit_session()?;
             force_stream_in_dev(config);
             clear_role_for_dev(config);
@@ -76,10 +70,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             }
         }
         BootstrapOutcome::BackToChat => {
-            config
-                .conversation
-                .write()
-                .set_working_mode(WorkingMode::Repl)?;
+            config.set_working_mode(WorkingMode::Repl)?;
         }
     }
     Ok(())

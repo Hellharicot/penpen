@@ -1727,3 +1727,169 @@ fn app_context_apply_start_agent_ignores_load_error_if_ineligible() {
     ctx.apply_start_agent().unwrap();
     assert_eq!(ctx.conversation.read().agent_name(), Some("chosen"));
 }
+
+#[test]
+fn app_context_set_working_mode_releases_conversation_lock() {
+    use crate::domain::client::{Client, ClientRuntime};
+    use crate::domain::config::settings::{ProviderSettings, Shared};
+    use anyhow::Result;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct LockCheckingRuntime {
+        conversation: Shared<Conversation>,
+    }
+
+    impl ClientRuntime for LockCheckingRuntime {
+        fn list_models(&self, _config: &ProviderSettings) -> Vec<Model> {
+            vec![]
+        }
+
+        fn retrieve_model(&self, _config: &ProviderSettings, id: &str) -> Result<Model> {
+            let _guard = self
+                .conversation
+                .try_write()
+                .expect("conversation lock must not be held during retrieve_model");
+            let (client, name) = id.split_once(':').unwrap_or(("custom", id));
+            Ok(Model::new(client, name))
+        }
+
+        fn check_clients(&self, _config: &ProviderSettings) -> Result<()> {
+            Ok(())
+        }
+
+        fn init_client(
+            &self,
+            _settings: &Shared<ProviderSettings>,
+            _model: Model,
+        ) -> Result<Box<dyn Client>> {
+            anyhow::bail!("unused")
+        }
+
+        fn is_debug(&self) -> bool {
+            false
+        }
+    }
+
+    let ctx = AppContext::default();
+    let runtime = Arc::new(LockCheckingRuntime {
+        conversation: ctx.conversation.clone(),
+    });
+    {
+        let mut conv = ctx.conversation.write();
+        conv.client_runtime = runtime;
+        conv.chat_model = "custom:chat".into();
+        conv.code_model = Some("custom:code".into());
+        conv.model = Model::new("custom", "chat");
+    }
+
+    ctx.set_working_mode(WorkingMode::Dev).unwrap();
+    assert_eq!(ctx.conversation.read().current_model().id(), "custom:code");
+    ctx.set_working_mode(WorkingMode::Repl).unwrap();
+    assert_eq!(ctx.conversation.read().current_model().id(), "custom:chat");
+}
+
+#[test]
+fn app_context_use_session_and_apply_start_release_lock_for_existing_session() {
+    use crate::domain::client::{Client, ClientRuntime};
+    use crate::domain::config::settings::{ProviderSettings, Shared};
+    use crate::domain::conversation::agents::AgentStore;
+    use anyhow::Result;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct LockCheckingRuntime {
+        conversation: Shared<Conversation>,
+    }
+
+    impl ClientRuntime for LockCheckingRuntime {
+        fn list_models(&self, _config: &ProviderSettings) -> Vec<Model> {
+            vec![]
+        }
+
+        fn retrieve_model(&self, _config: &ProviderSettings, id: &str) -> Result<Model> {
+            let _guard = self
+                .conversation
+                .try_write()
+                .expect("conversation lock must not be held during retrieve_model");
+            let (client, name) = id.split_once(':').unwrap_or(("custom", id));
+            Ok(Model::new(client, name))
+        }
+
+        fn check_clients(&self, _config: &ProviderSettings) -> Result<()> {
+            Ok(())
+        }
+
+        fn init_client(
+            &self,
+            _settings: &Shared<ProviderSettings>,
+            _model: Model,
+        ) -> Result<Box<dyn Client>> {
+            anyhow::bail!("unused")
+        }
+
+        fn is_debug(&self) -> bool {
+            false
+        }
+    }
+
+    #[derive(Debug)]
+    struct LockCheckingAgentStore {
+        conversation: Shared<Conversation>,
+    }
+
+    impl AgentStore for LockCheckingAgentStore {
+        fn list_agents(&self) -> Vec<String> {
+            vec!["saved-agent".into()]
+        }
+
+        fn list_user_agents(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn agent_text(&self, name: &str) -> Option<String> {
+            let _guard = self
+                .conversation
+                .try_write()
+                .expect("conversation lock must not be held during AgentStore::agent_text");
+            (name == "saved-agent").then(|| "Saved prompt.".into())
+        }
+
+        fn agent_file(&self, name: &str) -> PathBuf {
+            PathBuf::from(format!("{name}.md"))
+        }
+
+        fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf> {
+            Ok(self.agent_file(name))
+        }
+    }
+
+    with_sessions("apply-start-unlocked", |dir, conv| {
+        let path = dir.join("saved.yaml");
+        std::fs::write(
+            &path,
+            "model: custom:saved\nrole_name: saved-agent\nmessages: []\n",
+        )
+        .unwrap();
+        conv.working_mode = WorkingMode::Repl;
+        let ctx = AppContext::new(conv.clone());
+        let runtime = Arc::new(LockCheckingRuntime {
+            conversation: ctx.conversation.clone(),
+        });
+        let agent_store = Arc::new(LockCheckingAgentStore {
+            conversation: ctx.conversation.clone(),
+        });
+        {
+            let mut conv = ctx.conversation.write();
+            conv.client_runtime = runtime;
+            conv.agent_store = agent_store;
+        }
+        ctx.settings.start.write().session = Some("saved".into());
+
+        ctx.apply_start().unwrap();
+        let conv = ctx.conversation.read();
+        assert_eq!(conv.session.as_ref().and_then(|s| s.name()), Some("saved"));
+        assert_eq!(conv.current_model().id(), "custom:saved");
+    });
+}

@@ -39,7 +39,7 @@ pub fn session(call: &Invocation) -> Result<Flow> {
         }
     };
     if let Some(name) = name {
-        call.config.conversation.write().use_session(Some(&name))?;
+        call.config.use_session(Some(&name))?;
         ui::clear_history();
         say!(Done, "Session: {name}.");
         let conv = call.config.conversation.read();
@@ -53,7 +53,7 @@ pub fn session(call: &Invocation) -> Result<Flow> {
 /// `:new`: exits the current session (offering to save if it has unsaved messages)
 /// and starts a fresh unnamed session.
 pub fn new_session(call: &Invocation) -> Result<Flow> {
-    call.config.conversation.write().use_session(None)?;
+    call.config.use_session(None)?;
     ui::clear_history();
     say!(Done, "New session.");
     Ok(Flow::Continue)

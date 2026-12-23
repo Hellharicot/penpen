@@ -192,6 +192,7 @@ impl Conversation {
     }
 
     /// With its model and reasoning, or else the current ones.
+    #[cfg(test)]
     pub fn retrieve_agent(&self, name: &str) -> Result<Role> {
         self.agent_loader().load(name)
     }
