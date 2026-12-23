@@ -46,7 +46,7 @@ feat(search): Staan is the default search
 
 The subject says what changes for the user, in plain words. The body lists the changes, one per line. Commit messages, code comments and documentation are written simply: short sentences, common words, no jargon when a plain word exists.
 
-Do not add AI contributors as co-signers in commit trailers (`Co-authored-by` or `Signed-off-by` with Claude, Anthropic, OpenAI, Codex, ChatGPT, Copilot, Gemini, Cursor, etc.). The CI job `no-ai-coauthor` rejects them. Mentioning in commit prose that a change was made with PenPen is fine.
+Do not add AI tools or assistants as contributors or co-signers in commit metadata (`Author`, `Committer`, `Co-authored-by`, or `Signed-off-by` with Claude, Anthropic, OpenAI, Codex, ChatGPT, Copilot, Gemini, Cursor, etc.). Contributors to PenPen are human. The CI job `no-ai-coauthor` rejects AI co-signers in trailers. Mentioning in commit prose that a change was made with an AI assistant (such as Claude or PenPen) is fine, and descriptive trailers like `Assisted-by:` are not contributor tags.
 
 ## SOLID Review Checklist
 
