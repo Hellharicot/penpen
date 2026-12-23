@@ -63,3 +63,73 @@ jobs:
 
     - name: Test
       run: cargo test --test coupling -- --ignored
+
+  no-ai-coauthor:
+    name: No AI Co-Author
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Check commit trailers and authors for AI attribution
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        PUSH_BEFORE: ${{ github.event.before }}
+        PUSH_AFTER: ${{ github.sha }}
+      run: |
+        python3 - <<'PY'
+        import os, re, subprocess, sys
+
+        event = os.environ["EVENT_NAME"]
+        if event == "pull_request":
+            rev_args = [f"{os.environ['PR_BASE']}..{os.environ['PR_HEAD']}"]
+        else:
+            before = os.environ["PUSH_BEFORE"]
+            after = os.environ["PUSH_AFTER"]
+            rev_args = ["-1", after] if not before or set(before) == {"0"} else [f"{before}..{after}"]
+
+        trailer_re = re.compile(
+            r"^\s*(?:co-authored-by|signed-off-by|generated-by|assisted-by)\s*:",
+            re.IGNORECASE,
+        )
+        ai_re = re.compile(
+            r"(?:"
+            r"noreply@anthropic\.com|noreply@openai\.com|copilot@github\.com|"
+            r"\b(?:anthropic|claude|openai|chatgpt|codex|copilot|gemini|cursor|"
+            r"windsurf|codeium|devin|aider|deepseek|swe-agent|ai[- ]bot)\b"
+            r")",
+            re.IGNORECASE,
+        )
+
+        out = subprocess.check_output(
+            ["git", "log", "--format=%x1e%H%n%an <%ae>%n%cn <%ce>%n%B", *rev_args],
+            text=True,
+        )
+
+        violations = []
+        for entry in out.split("\x1e"):
+            entry = entry.strip()
+            if not entry:
+                continue
+            lines = entry.splitlines()
+            sha, author, committer, *body = lines
+            for label, line in [("author", author), ("committer", committer)]:
+                if ai_re.search(line):
+                    violations.append(f"{sha[:12]} ({label}): {line}")
+            for line in body:
+                if trailer_re.search(line) and ai_re.search(line):
+                    violations.append(f"{sha[:12]} (trailer): {line}")
+
+        if violations:
+            print("AI attribution is forbidden in commit authors, committers, and trailers:")
+            for v in violations:
+                print(f"  {v}")
+            sys.exit(1)
+
+        print(f"OK: no AI co-author/attribution found in {' '.join(rev_args)}.")
+        PY
