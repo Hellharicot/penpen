@@ -909,6 +909,37 @@ fn domain_purity_scanner_handles_grouped_and_inline_paths() {
     assert!(find_forbidden_domain_imports(ok).is_empty());
 }
 
+/// `src/infra/commands/` stays decoupled from `infra::harness` and `infra::storage` via ports.
+#[test]
+fn infra_commands_does_not_import_harness_or_storage() {
+    let mut files = Vec::new();
+    rust_files(&src_dir().join("infra").join("commands"), &mut files);
+    files.sort();
+    let rules: [&[&str]; 4] = [
+        &["crate", "infra", "harness"],
+        &["crate", "infra", "storage"],
+        &["super", "harness"],
+        &["super", "storage"],
+    ];
+    let mut offenders = Vec::new();
+    for file in files {
+        let relative = file
+            .strip_prefix(src_dir())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let source = production_code(&fs::read_to_string(&file).unwrap());
+        for (line, path) in find_forbidden_paths(&source, &rules) {
+            offenders.push(format!("{relative}:{line}: {path}"));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "infra/commands/ must go through CommandHarness and ConfigStore instead of infra::harness/infra::storage:\n{}",
+        offenders.join("\n")
+    );
+}
+
 /// Top-level `src/` stays strictly locked to the four hexagonal layers plus `main.rs`.
 #[test]
 fn src_top_level_contains_only_four_layers_and_main() {

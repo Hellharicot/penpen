@@ -2,11 +2,10 @@
 use super::types::{Flow, Invocation, show_data_window};
 use crate::domain::commands::menu::choose_model;
 use crate::domain::config::settings::AutoMode;
+use crate::domain::config::store::AutoDefaultScope;
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
-use crate::infra::storage::paths;
-use crate::infra::storage::ui_state::UiState;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -124,25 +123,17 @@ fn format_auto_overview(config: &AppContext) -> String {
     out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AutoDefaultScope {
-    Chat,
-    Code,
-    All,
-}
-
-/// Applies `:auto default ...` arguments and persists the choice in `ui_state_path`.
+/// Applies `:auto default ...` arguments and persists the choice via the injected `ConfigStore`.
 /// Returns a human-readable confirmation message, or `None` if no arguments were given.
-fn apply_auto_default(
-    config: &AppContext,
-    rest: &str,
-    ui_state_path: &std::path::Path,
-) -> Result<Option<(bool, String)>> {
+fn apply_auto_default(config: &AppContext, rest: &str) -> Result<Option<(bool, String)>> {
     let parts: Vec<&str> = rest.split_whitespace().collect();
     if parts.is_empty() {
         return Ok(None);
     }
-    let is_dev = config.conversation.read().working_mode.is_dev();
+    let (is_dev, config_store) = {
+        let conv = config.conversation.read();
+        (conv.working_mode.is_dev(), conv.config_store.clone())
+    };
     let (scope, mode_arg) = match parts.as_slice() {
         [single] => {
             let scope = if is_dev {
@@ -172,14 +163,7 @@ fn apply_auto_default(
         "reset" | "default" | "null"
     );
     if is_reset {
-        UiState::update_file(ui_state_path, |state| match scope {
-            AutoDefaultScope::Chat => state.default_auto_mode.chat = None,
-            AutoDefaultScope::Code => state.default_auto_mode.code = None,
-            AutoDefaultScope::All => {
-                state.default_auto_mode.chat = None;
-                state.default_auto_mode.code = None;
-            }
-        })?;
+        config_store.set_default_auto_mode(scope, None)?;
         let restored = {
             let mut tui = settings.tui.write();
             let cfg = tui.config_default_auto_mode;
@@ -216,14 +200,7 @@ fn apply_auto_default(
     }
 
     let parsed = AutoMode::parse(mode_arg)?;
-    UiState::update_file(ui_state_path, |state| match scope {
-        AutoDefaultScope::Chat => state.default_auto_mode.chat = Some(parsed),
-        AutoDefaultScope::Code => state.default_auto_mode.code = Some(parsed),
-        AutoDefaultScope::All => {
-            state.default_auto_mode.chat = Some(parsed);
-            state.default_auto_mode.code = Some(parsed);
-        }
-    })?;
+    config_store.set_default_auto_mode(scope, Some(parsed))?;
     {
         let mut tui = settings.tui.write();
         match scope {
@@ -270,7 +247,7 @@ pub fn auto(call: &Invocation) -> Result<Flow> {
                 .strip_prefix("default")
                 .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
             {
-                match apply_auto_default(&call.config, rest.trim(), &paths::ui_state_file())? {
+                match apply_auto_default(&call.config, rest.trim())? {
                     None => {
                         let out = format_auto_overview(&call.config);
                         return Ok(show_data_window("Auto-approval modes", &out));
@@ -323,32 +300,60 @@ pub fn exit(call: &Invocation) -> Result<Flow> {
 mod tests {
     use super::apply_auto_default;
     use crate::domain::config::WorkingMode;
-    use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
+    use crate::domain::config::settings::{AutoMode, DefaultAutoMode, ModelDefaults, Settings};
+    use crate::domain::config::store::{AutoDefaultScope, ConfigStore, StoragePaths};
     use crate::infra::chat::AppContext;
-    use crate::infra::storage::ui_state::UiState;
 
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use anyhow::Result;
 
-    static SEQ: AtomicU64 = AtomicU64::new(0);
+    use std::sync::{Arc, Mutex};
 
-    fn temp_state_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "penpen-auto-default-test-{}-{}.yaml",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ))
+    #[derive(Debug, Default)]
+    struct RecordingConfigStore {
+        saved: Mutex<(Option<AutoMode>, Option<AutoMode>)>,
+    }
+
+    impl RecordingConfigStore {
+        fn snapshot(&self) -> (Option<AutoMode>, Option<AutoMode>) {
+            *self.saved.lock().unwrap()
+        }
+    }
+
+    impl ConfigStore for RecordingConfigStore {
+        fn load_settings(&self) -> Result<(Settings, ModelDefaults)> {
+            Ok((Settings::default(), ModelDefaults::default()))
+        }
+
+        fn apply_ui_state(&self, _settings: &Settings) {}
+
+        fn set_default_auto_mode(
+            &self,
+            scope: AutoDefaultScope,
+            mode: Option<AutoMode>,
+        ) -> Result<()> {
+            let mut guard = self.saved.lock().unwrap();
+            match scope {
+                AutoDefaultScope::Chat => guard.0 = mode,
+                AutoDefaultScope::Code => guard.1 = mode,
+                AutoDefaultScope::All => *guard = (mode, mode),
+            }
+            Ok(())
+        }
+
+        fn paths(&self) -> StoragePaths {
+            StoragePaths::default()
+        }
     }
 
     #[test]
     fn auto_default_sets_persists_and_resets_chat_and_code_independently() {
-        let path = temp_state_path();
+        let store = Arc::new(RecordingConfigStore::default());
         let ctx = AppContext::default();
+        ctx.conversation.write().config_store = store.clone();
         assert_eq!(ctx.settings.auto_mode(), AutoMode::Normal);
 
         // From CHAT mode, set CODE default to YES TEST without changing active CHAT auto-mode.
-        let (warn, msg) = apply_auto_default(&ctx, "code test", &path)
-            .unwrap()
-            .unwrap();
+        let (warn, msg) = apply_auto_default(&ctx, "code test").unwrap().unwrap();
         assert!(!warn);
         assert!(msg.contains("CODE") && msg.contains("YES TEST"), "{msg}");
         assert_eq!(ctx.settings.auto_mode(), AutoMode::Normal);
@@ -359,9 +364,7 @@ mod tests {
                 code: AutoMode::Test,
             }
         );
-        let saved = UiState::load(&path);
-        assert_eq!(saved.default_auto_mode.chat, None);
-        assert_eq!(saved.default_auto_mode.code, Some(AutoMode::Test));
+        assert_eq!(store.snapshot(), (None, Some(AutoMode::Test)));
 
         // Switching to CODE mode picks up YES TEST automatically.
         ctx.conversation
@@ -378,7 +381,7 @@ mod tests {
         assert_eq!(ctx.settings.auto_mode(), AutoMode::Normal);
 
         // Setting default without target applies to the current mode (CHAT) and activates immediately.
-        let (_, msg) = apply_auto_default(&ctx, "yes_man", &path).unwrap().unwrap();
+        let (_, msg) = apply_auto_default(&ctx, "yes_man").unwrap().unwrap();
         assert!(msg.contains("CHAT") && msg.contains("active now"), "{msg}");
         assert_eq!(ctx.settings.auto_mode(), AutoMode::YesMan);
         assert_eq!(
@@ -387,7 +390,7 @@ mod tests {
         );
 
         // Resetting restores config.yaml defaults (Normal).
-        apply_auto_default(&ctx, "all reset", &path).unwrap();
+        apply_auto_default(&ctx, "all reset").unwrap();
         assert_eq!(
             ctx.settings.default_auto_mode(WorkingMode::Repl),
             AutoMode::Normal
@@ -397,8 +400,6 @@ mod tests {
             AutoMode::Normal
         );
         assert_eq!(ctx.settings.auto_mode(), AutoMode::Normal);
-        assert!(UiState::load(&path).default_auto_mode.is_empty());
-
-        let _ = std::fs::remove_file(&path);
+        assert_eq!(store.snapshot(), (None, None));
     }
 }

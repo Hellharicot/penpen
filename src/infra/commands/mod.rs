@@ -12,6 +12,7 @@ mod completer;
 pub(crate) mod dev;
 mod dispatch;
 mod general;
+mod harness_port;
 mod reply;
 mod send;
 mod session;
@@ -19,6 +20,7 @@ mod types;
 
 pub use self::completer::{complete_at_mention, complete_inline_path, complete_line};
 pub use self::dispatch::{run_plain_command, run_repl_command_flow};
+pub use self::harness_port::{ArchiveEntry, CommandHarness};
 pub use self::reply::manage_attachments;
 pub use self::send::send_message;
 pub use self::types::Flow;

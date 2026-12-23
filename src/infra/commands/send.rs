@@ -1,4 +1,5 @@
 //! Sending messages (with inline `@path` attachments) and the `:files` command.
+use super::harness_port::CommandHarness;
 use super::types::{Flow, Invocation};
 use super::{dev, reply};
 use crate::base::AbortSignal;
@@ -16,6 +17,7 @@ use futures_util::future::LocalBoxFuture;
 pub async fn send_message(
     config: &AppContext,
     abort_signal: AbortSignal,
+    harness: &dyn CommandHarness,
     text: &str,
 ) -> Result<()> {
     if text.trim().is_empty() {
@@ -44,7 +46,7 @@ pub async fn send_message(
             None => text.to_string(),
         };
         config.conversation.write().attachments = None;
-        dev::free_message(config, abort_signal, &message).await;
+        dev::free_message(config, abort_signal, harness, &message).await;
         return Ok(());
     }
     let existing = config.conversation.write().attachments.take();
@@ -67,7 +69,15 @@ pub fn file(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         attach(config, files, call.abort_signal.clone()).await?;
         match text.trim() {
             "" => show!("It goes with your next message."),
-            text => send_message(config, call.abort_signal.clone(), text).await?,
+            text => {
+                send_message(
+                    config,
+                    call.abort_signal.clone(),
+                    call.harness.as_ref(),
+                    text,
+                )
+                .await?
+            }
         }
         Ok(Flow::Continue)
     })

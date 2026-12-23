@@ -1,13 +1,12 @@
 //! CODE mode: the orchestration harness, its three lanes (Design / Plan / Build), and
 //! messages to its Design pilot (`_specifier`).
+use super::harness_port::CommandHarness;
 use super::types::{Flow, Invocation};
 use crate::base::{AbortSignal, IS_STDIN_TERMINAL};
 use crate::domain::commands::menu::{Choice, choose};
 use crate::domain::config::WorkingMode;
 use crate::domain::ui_port::{self as ui, render_error, say, show};
 use crate::infra::chat::AppContext;
-use crate::infra::harness;
-use crate::infra::harness::flow::dev_state::dev_state;
 use crate::infra::sys::edit_file;
 
 use anyhow::{Result, bail};
@@ -18,21 +17,23 @@ use std::path::{Component, Path, PathBuf};
 pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let config = &call.config;
-        harness::enter_dev_mode(config).await?;
+        let harness = &call.harness;
+        harness.enter_dev_mode(config.clone()).await?;
         if !config.conversation.read().working_mode.is_dev() {
             return Ok(Flow::Continue);
         }
         ui::clear_history();
         // Design always talks to `_specifier`; Plan and Build resume in their own lanes.
-        harness::set_dev_pilot(config, "_specifier");
-        let plan_resumed = harness::flow::pipeline::resume_plan_if_needed(config)?;
-        harness::flow::pipeline::resume_build_if_needed(config)?;
-        if plan_resumed || harness::flow::build::is_running() {
+        harness.set_dev_pilot(config, "_specifier");
+        let plan_resumed = harness.resume_plan_if_needed(config)?;
+        harness.resume_build_if_needed(config)?;
+        if plan_resumed || harness.build_is_running() {
             return Ok(Flow::Continue);
         }
-        let kickoff = harness::phase_kickoff("specs");
+        let kickoff = harness.phase_kickoff("specs");
         let abort_signal = call.abort_signal.clone();
-        harness::flow::pipeline::start_pilot_session(config, abort_signal, "_specifier", kickoff)
+        harness
+            .start_pilot_session(config.clone(), abort_signal, "_specifier".into(), kickoff)
             .await?;
         Ok(Flow::Continue)
     })
@@ -40,8 +41,8 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 pub fn chat(call: &Invocation) -> Result<Flow> {
     let config = &call.config;
-    let usage = dev_state(&config.conversation.read()).usage_snapshot();
-    harness::record_repo_state();
+    let usage = call.harness.dev_usage_snapshot(config);
+    call.harness.record_repo_state();
     config.set_working_mode(WorkingMode::Repl)?;
     // `set_working_mode` has left the CODE session, so the start applies again.
     config.apply_start()?;
@@ -79,7 +80,8 @@ pub fn plan(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             Some("skip-audit" | "no-audit") => true,
             Some(other) => bail!("Unknown option `{other}` — use `:plan` or `:plan skip-audit`"),
         };
-        harness::flow::pipeline::plan_specs(&call.config, call.abort_signal.clone(), skip_audit)
+        call.harness
+            .plan_specs(call.config, call.abort_signal.clone(), skip_audit)
             .await?;
         Ok(Flow::Continue)
     })
@@ -88,14 +90,15 @@ pub fn plan(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 /// `:finish` opens the feature closing menu (merge, request changes, discard) once reviewed.
 pub fn finish(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        if harness::flow::build::is_running() {
+        if call.harness.build_is_running() {
             say!(
                 Paused,
                 "The build lane is still running — wait for it to finish or `:stop build` first."
             );
             return Ok(Flow::Continue);
         }
-        harness::flow::pipeline::close_pipeline_menu(&call.config, call.abort_signal.clone())
+        call.harness
+            .close_pipeline_menu(call.config, call.abort_signal.clone())
             .await?;
         Ok(Flow::Continue)
     })
@@ -226,7 +229,7 @@ pub(crate) fn resolve_blackboard_file(dir: &Path, raw: &str) -> Result<PathBuf> 
 
 /// `:open [file]`: opens a blackboard file in `$EDITOR` (or lets you pick one).
 pub fn open(call: &Invocation) -> Result<Flow> {
-    let dir = harness::workspace::project::project_harness_dir()?;
+    let dir = call.harness.project_harness_dir()?;
     let target = match call.args().map(str::trim).filter(|v| !v.is_empty()) {
         Some(arg) => arg.to_string(),
         None => {
@@ -252,10 +255,10 @@ pub fn open(call: &Invocation) -> Result<Flow> {
 
 /// Archives keep every conversation of a run, as long as the user does not delete them.
 pub fn delete_archives(call: &Invocation) -> Result<Flow> {
-    let archives = harness::workspace::archive::list_archives()?;
+    let archives = call.harness.list_archives()?;
     let chosen: Vec<_> = match call.args() {
         Some(name) => match archives.iter().find(|v| v.name == name) {
-            Some(archive) => vec![archive],
+            Some(archive) => vec![archive.clone()],
             None => bail!("Unknown archive `{name}`"),
         },
         None if archives.is_empty() => bail!("No archived run for this project"),
@@ -263,11 +266,11 @@ pub fn delete_archives(call: &Invocation) -> Result<Flow> {
         None => {
             let labels: Vec<_> = archives
                 .iter()
-                .map(|v| format!("{}  {}", v.name, v.description()))
+                .map(|v| format!("{}  {}", v.name, v.description))
                 .collect();
             let picked = ui::choose_many("Which archived runs to delete?", &labels);
             let picked = picked.unwrap_or_default().into_iter();
-            picked.map(|i| &archives[i]).collect()
+            picked.map(|i| archives[i].clone()).collect()
         }
     };
     if chosen.is_empty() {
@@ -285,18 +288,23 @@ pub fn delete_archives(call: &Invocation) -> Result<Flow> {
         show!("Nothing was deleted.");
         return Ok(Flow::Continue);
     }
-    harness::workspace::archive::delete_archives(&chosen)?;
+    call.harness.delete_archives(&chosen)?;
     say!(Done, "{} archived run(s) deleted.", chosen.len());
     Ok(Flow::Continue)
 }
 
 /// A message that is no command, in CODE mode, goes to the Design pilot (`_specifier`).
 /// Its errors are shown here, so the REPL goes on.
-pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) {
+pub async fn free_message(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    harness: &dyn CommandHarness,
+    line: &str,
+) {
     if line.trim().is_empty() {
         return;
     }
-    let routed = harness::flow::pipeline::route_and_run_free_message(config, abort_signal, line);
+    let routed = harness.route_and_run_free_message(config.clone(), abort_signal, line.to_string());
     if let Err(err) = routed.await {
         render_error(err);
     }
@@ -306,16 +314,17 @@ pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: 
 /// its question is answered.
 pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        let waiting = harness::flow::turns::waiting();
-        if waiting.is_empty() {
+        let waiting = call.harness.waiting_count();
+        if waiting == 0 {
             say!(Done, "Neither plan nor build asks anything.");
             return Ok(Flow::Continue);
         }
-        if waiting.len() > 1 {
-            say!(Dim, "{} questions wait: the first one now.", waiting.len());
+        if waiting > 1 {
+            say!(Dim, "{} questions wait: the first one now.", waiting);
         }
-        tokio::task::spawn_blocking(harness::flow::turns::answer).await?;
-        let _ = harness::flow::pipeline::sync_new_feature(&call.config);
+        let harness = call.harness.clone();
+        tokio::task::spawn_blocking(move || harness.answer_waiting()).await?;
+        let _ = call.harness.sync_new_feature(&call.config);
         Ok(Flow::Continue)
     })
 }
@@ -328,14 +337,14 @@ pub fn stop(call: &Invocation) -> Result<Flow> {
         .map(str::trim)
         .filter(|v| !v.is_empty());
     match target {
-        Some("plan") => match harness::flow::plan::stop() {
+        Some("plan") => match call.harness.stop_plan() {
             true => say!(
                 Paused,
                 "The plan lane stops where it is — `:resume plan` goes on."
             ),
             false => say!(Done, "The plan lane is not running."),
         },
-        Some("build") => match harness::flow::build::stop() {
+        Some("build") => match call.harness.stop_build() {
             true => say!(
                 Paused,
                 "The build lane stops where it is — `:resume build` goes on."
@@ -343,8 +352,8 @@ pub fn stop(call: &Invocation) -> Result<Flow> {
             false => say!(Done, "The build lane is not running."),
         },
         None | Some("all") => {
-            let stopped_plan = harness::flow::plan::stop();
-            let stopped_build = harness::flow::build::stop();
+            let stopped_plan = call.harness.stop_plan();
+            let stopped_build = call.harness.stop_build();
             match (stopped_plan, stopped_build) {
                 (true, true) => say!(Paused, "Plan and build lanes stopped — `:resume` goes on."),
                 (true, false) => say!(
@@ -372,39 +381,37 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
         .filter(|v| !v.is_empty());
     match target {
         Some("plan") => {
-            if harness::flow::plan::is_running() {
+            if call.harness.plan_is_running() {
                 say!(Done, "The plan lane runs already.");
                 return Ok(Flow::Continue);
             }
-            if !harness::flow::pipeline::resume_plan_if_needed(&call.config)? {
+            if !call.harness.resume_plan_if_needed(&call.config)? {
                 bail!("Nothing to plan: lock specs with `:plan` or `:plan skip-audit`.");
             }
         }
         Some("build") => {
-            if harness::flow::build::is_running() {
+            if call.harness.build_is_running() {
                 say!(Done, "The build lane runs already.");
                 return Ok(Flow::Continue);
             }
-            let dir = harness::workspace::project::project_harness_dir()?;
-            if harness::board::increments::last_planned(&dir)?.is_none() {
+            let dir = call.harness.project_harness_dir()?;
+            if !call.harness.has_last_planned(&dir)? {
                 bail!("Nothing to build yet: the build starts once a plan is approved.");
             }
-            harness::flow::pipeline::start_build(&call.config, None)?;
+            call.harness.start_build(&call.config)?;
         }
         None | Some("all") => {
             let mut resumed = false;
-            if harness::flow::pipeline::resume_plan_if_needed(&call.config)? {
+            if call.harness.resume_plan_if_needed(&call.config)? {
                 resumed = true;
             }
-            let dir = harness::workspace::project::project_harness_dir()?;
-            if !harness::flow::build::is_running()
-                && harness::board::increments::last_planned(&dir)?.is_some()
-            {
-                harness::flow::pipeline::start_build(&call.config, None)?;
+            let dir = call.harness.project_harness_dir()?;
+            if !call.harness.build_is_running() && call.harness.has_last_planned(&dir)? {
+                call.harness.start_build(&call.config)?;
                 resumed = true;
             }
             if !resumed {
-                if harness::flow::plan::is_running() || harness::flow::build::is_running() {
+                if call.harness.plan_is_running() || call.harness.build_is_running() {
                     say!(Done, "Background lanes are already running.");
                 } else {
                     bail!("Nothing to resume: lock specs with `:plan` to start planning.");

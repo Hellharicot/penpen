@@ -132,6 +132,23 @@ impl ConfigStore for InfraConfigStore {
         UiState::load(&paths::ui_state_file()).apply_to_settings(settings);
     }
 
+    fn set_default_auto_mode(
+        &self,
+        scope: crate::domain::config::store::AutoDefaultScope,
+        mode: Option<crate::domain::config::settings::AutoMode>,
+    ) -> Result<()> {
+        use crate::domain::config::store::AutoDefaultScope;
+        UiState::update_file(&paths::ui_state_file(), |state| match scope {
+            AutoDefaultScope::Chat => state.default_auto_mode.chat = mode,
+            AutoDefaultScope::Code => state.default_auto_mode.code = mode,
+            AutoDefaultScope::All => {
+                state.default_auto_mode.chat = mode;
+                state.default_auto_mode.code = mode;
+            }
+        })?;
+        Ok(())
+    }
+
     fn paths(&self) -> StoragePaths {
         StoragePaths {
             config_file: paths::config_file(),

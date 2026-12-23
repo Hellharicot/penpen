@@ -1,4 +1,5 @@
 //! Shared types for REPL command handlers and the command table.
+use super::harness_port::CommandHarness;
 use crate::base::AbortSignal;
 use crate::domain::commands::catalog::CommandSpec;
 use crate::domain::conversation::state_flags::StateFlags;
@@ -8,6 +9,8 @@ use crate::infra::chat::AppContext;
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
+
+use std::sync::Arc;
 
 /// What happens to the REPL after a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +38,7 @@ pub(super) fn show_data_window(title: &str, text: &str) -> Flow {
 pub struct Invocation {
     pub config: AppContext,
     pub abort_signal: AbortSignal,
+    pub harness: Arc<dyn CommandHarness>,
     /// Such as `:plan skip-audit`, for functions that serve several commands.
     pub name: String,
     /// What follows the command, or its subcommand.

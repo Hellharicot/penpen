@@ -217,6 +217,14 @@ impl ConfigStore for UnconfiguredConfigStore {
 
     fn apply_ui_state(&self, _settings: &Settings) {}
 
+    fn set_default_auto_mode(
+        &self,
+        _scope: crate::domain::config::store::AutoDefaultScope,
+        _mode: Option<crate::domain::config::settings::AutoMode>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     fn paths(&self) -> crate::domain::config::store::StoragePaths {
         crate::domain::config::store::StoragePaths::default()
     }

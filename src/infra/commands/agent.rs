@@ -191,6 +191,7 @@ mod tests {
         let call = super::Invocation {
             config: context.clone(),
             abort_signal: crate::base::create_abort_signal(),
+            harness: Arc::new(super::super::harness_port::NoCommandHarness),
             name: ":agent".to_string(),
             args: None,
         };

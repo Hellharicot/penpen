@@ -313,9 +313,14 @@ impl TuiContext for MainTuiContext {
     ) -> TuiFuture<'_, Result<TuiFlow>> {
         let line = line.to_string();
         Box::pin(async move {
-            crate::infra::commands::run_repl_command_flow(&self.0, abort_signal, &line)
-                .await
-                .map(to_tui_flow)
+            crate::infra::commands::run_repl_command_flow(
+                &self.0,
+                abort_signal,
+                Arc::new(MainCommandHarness),
+                &line,
+            )
+            .await
+            .map(to_tui_flow)
         })
     }
 
@@ -324,7 +329,13 @@ impl TuiContext for MainTuiContext {
         abort_signal: crate::base::AbortSignal,
         line: &str,
     ) -> Result<TuiFlow> {
-        crate::infra::commands::run_plain_command(&self.0, abort_signal, line).map(to_tui_flow)
+        crate::infra::commands::run_plain_command(
+            &self.0,
+            abort_signal,
+            Arc::new(MainCommandHarness),
+            line,
+        )
+        .map(to_tui_flow)
     }
 
     fn send_message(
@@ -333,9 +344,10 @@ impl TuiContext for MainTuiContext {
         text: &str,
     ) -> TuiFuture<'_, Result<()>> {
         let text = text.to_string();
-        Box::pin(
-            async move { crate::infra::commands::send_message(&self.0, abort_signal, &text).await },
-        )
+        Box::pin(async move {
+            crate::infra::commands::send_message(&self.0, abort_signal, &MainCommandHarness, &text)
+                .await
+        })
     }
 
     fn complete_line(
@@ -344,7 +356,12 @@ impl TuiContext for MainTuiContext {
         byte_pos: usize,
     ) -> Option<Vec<crate::domain::commands::completion::CompletionCandidate>> {
         let conv = self.0.conversation.try_read()?;
-        Some(crate::infra::commands::complete_line(&conv, line, byte_pos))
+        Some(crate::infra::commands::complete_line(
+            &conv,
+            line,
+            byte_pos,
+            &|| crate::infra::harness::workspace::project::project_harness_dir().ok(),
+        ))
     }
 
     fn enter_dev_mode(&self) -> TuiFuture<'_, Result<()>> {
@@ -400,6 +417,167 @@ impl TuiContext for MainTuiContext {
 
 pub(crate) fn tui_context(context: AppContext) -> Arc<dyn TuiContext> {
     Arc::new(MainTuiContext(context))
+}
+
+struct MainCommandHarness;
+
+impl crate::infra::commands::CommandHarness for MainCommandHarness {
+    fn enter_dev_mode(
+        &self,
+        config: AppContext,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move { crate::infra::harness::enter_dev_mode(&config).await })
+    }
+
+    fn set_dev_pilot(&self, config: &AppContext, pilot: &str) {
+        crate::infra::harness::set_dev_pilot(config, pilot);
+    }
+
+    fn resume_plan_if_needed(&self, config: &AppContext) -> Result<bool> {
+        crate::infra::harness::flow::pipeline::resume_plan_if_needed(config)
+    }
+
+    fn resume_build_if_needed(&self, config: &AppContext) -> Result<()> {
+        crate::infra::harness::flow::pipeline::resume_build_if_needed(config)
+    }
+
+    fn build_is_running(&self) -> bool {
+        crate::infra::harness::flow::build::is_running()
+    }
+
+    fn plan_is_running(&self) -> bool {
+        crate::infra::harness::flow::plan::is_running()
+    }
+
+    fn phase_kickoff(&self, phase: &str) -> String {
+        crate::infra::harness::phase_kickoff(phase).to_string()
+    }
+
+    fn start_pilot_session(
+        &self,
+        config: AppContext,
+        abort_signal: crate::base::AbortSignal,
+        pilot: String,
+        kickoff: String,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move {
+            crate::infra::harness::flow::pipeline::start_pilot_session(
+                &config,
+                abort_signal,
+                &pilot,
+                &kickoff,
+            )
+            .await
+        })
+    }
+
+    fn dev_usage_snapshot(
+        &self,
+        config: &AppContext,
+    ) -> crate::domain::conversation::usage::TokenUsage {
+        crate::infra::harness::flow::dev_state::dev_state(&config.conversation.read())
+            .usage_snapshot()
+    }
+
+    fn record_repo_state(&self) {
+        crate::infra::harness::record_repo_state();
+    }
+
+    fn plan_specs(
+        &self,
+        config: AppContext,
+        abort_signal: crate::base::AbortSignal,
+        skip_audit: bool,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move {
+            crate::infra::harness::flow::pipeline::plan_specs(&config, abort_signal, skip_audit)
+                .await
+        })
+    }
+
+    fn close_pipeline_menu(
+        &self,
+        config: AppContext,
+        abort_signal: crate::base::AbortSignal,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move {
+            crate::infra::harness::flow::pipeline::close_pipeline_menu(&config, abort_signal).await
+        })
+    }
+
+    fn project_harness_dir(&self) -> Result<std::path::PathBuf> {
+        crate::infra::harness::workspace::project::project_harness_dir()
+    }
+
+    fn list_archives(&self) -> Result<Vec<crate::infra::commands::ArchiveEntry>> {
+        Ok(crate::infra::harness::workspace::archive::list_archives()?
+            .into_iter()
+            .map(|a| {
+                let description = a.description();
+                crate::infra::commands::ArchiveEntry {
+                    name: a.name,
+                    path: a.path,
+                    description,
+                }
+            })
+            .collect())
+    }
+
+    fn delete_archives(&self, archives: &[crate::infra::commands::ArchiveEntry]) -> Result<()> {
+        let owned: Vec<crate::infra::harness::workspace::archive::Archive> = archives
+            .iter()
+            .map(|a| crate::infra::harness::workspace::archive::Archive {
+                name: a.name.clone(),
+                path: a.path.clone(),
+            })
+            .collect();
+        let refs: Vec<&_> = owned.iter().collect();
+        crate::infra::harness::workspace::archive::delete_archives(&refs)
+    }
+
+    fn route_and_run_free_message(
+        &self,
+        config: AppContext,
+        abort_signal: crate::base::AbortSignal,
+        line: String,
+    ) -> futures_util::future::LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move {
+            crate::infra::harness::flow::pipeline::route_and_run_free_message(
+                &config,
+                abort_signal,
+                &line,
+            )
+            .await
+        })
+    }
+
+    fn waiting_count(&self) -> usize {
+        crate::infra::harness::flow::turns::waiting().len()
+    }
+
+    fn answer_waiting(&self) {
+        crate::infra::harness::flow::turns::answer();
+    }
+
+    fn sync_new_feature(&self, config: &AppContext) -> Result<()> {
+        crate::infra::harness::flow::pipeline::sync_new_feature(config).map(|_| ())
+    }
+
+    fn stop_plan(&self) -> bool {
+        crate::infra::harness::flow::plan::stop()
+    }
+
+    fn stop_build(&self) -> bool {
+        crate::infra::harness::flow::build::stop()
+    }
+
+    fn has_last_planned(&self, dir: &std::path::Path) -> Result<bool> {
+        Ok(crate::infra::harness::board::increments::last_planned(dir)?.is_some())
+    }
+
+    fn start_build(&self, config: &AppContext) -> Result<()> {
+        crate::infra::harness::flow::pipeline::start_build(config, None)
+    }
 }
 
 struct MainTuiHarness;
@@ -604,8 +782,13 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     if let Some(text) = first_message {
         let input = Input::from_str(&config, &text, None);
         ui_port::say!(Dim, ">> {}", input.summary());
-        if let Err(err) =
-            crate::infra::commands::send_message(&config, create_abort_signal(), &text).await
+        if let Err(err) = crate::infra::commands::send_message(
+            &config,
+            create_abort_signal(),
+            &MainCommandHarness,
+            &text,
+        )
+        .await
         {
             render_error(err);
         }

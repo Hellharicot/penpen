@@ -1424,6 +1424,14 @@ fn config_store_paths_and_tool_store_reload_are_used() {
 
         fn apply_ui_state(&self, _settings: &Settings) {}
 
+        fn set_default_auto_mode(
+            &self,
+            _scope: crate::domain::config::store::AutoDefaultScope,
+            _mode: Option<crate::domain::config::settings::AutoMode>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+
         fn paths(&self) -> StoragePaths {
             StoragePaths {
                 config_file: PathBuf::from("/stub/config.yaml"),

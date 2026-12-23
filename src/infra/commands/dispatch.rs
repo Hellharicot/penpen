@@ -1,3 +1,4 @@
+use super::harness_port::CommandHarness;
 use super::types::{Flow, Handler, Invocation, ReplCommand, show_data_window};
 use super::{agent, dev, general, reply, send, session};
 use crate::base::AbortSignal;
@@ -8,7 +9,7 @@ use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use self::Handler::{Async, Plain};
 use crate::domain::conversation::state_flags::AssertState::{False, True, TrueFalse};
@@ -114,6 +115,7 @@ fn commands() -> Vec<ReplCommand> {
 pub async fn run_repl_command_flow(
     config: &AppContext,
     abort_signal: AbortSignal,
+    harness: Arc<dyn CommandHarness>,
     mut line: &str,
 ) -> Result<Flow> {
     if let Ok(Some(captures)) = MULTILINE_RE.captures(line)
@@ -122,9 +124,9 @@ pub async fn run_repl_command_flow(
         line = text_match.as_str();
     }
     let flow = match parse_command(line) {
-        Some((cmd, args)) => run_command(config, abort_signal, cmd, args).await?,
+        Some((cmd, args)) => run_command(config, abort_signal, harness, cmd, args).await?,
         None => {
-            send::send_message(config, abort_signal, line).await?;
+            send::send_message(config, abort_signal, harness.as_ref(), line).await?;
             Flow::Continue
         }
     };
@@ -139,6 +141,7 @@ pub async fn run_repl_command_flow(
 pub fn run_plain_command(
     config: &AppContext,
     abort_signal: AbortSignal,
+    harness: Arc<dyn CommandHarness>,
     line: &str,
 ) -> Result<Flow> {
     let Some((cmd, args)) = parse_command(line) else {
@@ -154,6 +157,7 @@ pub fn run_plain_command(
     let invocation = Invocation {
         config: config.clone(),
         abort_signal,
+        harness,
         name: command.spec.name.to_string(),
         args: args.map(|v| v.to_string()),
     };
@@ -166,6 +170,7 @@ pub fn run_plain_command(
 async fn run_command(
     config: &AppContext,
     abort_signal: AbortSignal,
+    harness: Arc<dyn CommandHarness>,
     cmd: &str,
     args: Option<&str>,
 ) -> Result<Flow> {
@@ -179,6 +184,7 @@ async fn run_command(
     let invocation = Invocation {
         config: config.clone(),
         abort_signal,
+        harness,
         name: command.spec.name.to_string(),
         args: args.map(|v| v.to_string()),
     };
@@ -454,15 +460,16 @@ mod tests {
     }
 
     async fn assert_wq_save_and_quit_flows(config: &AppContext) {
+        let harness = std::sync::Arc::new(crate::infra::commands::harness_port::NoCommandHarness);
         let expected = Flow::Quit(QuitKind::SaveAndQuit);
         assert_eq!(
-            run_repl_command_flow(config, create_abort_signal(), ":wq")
+            run_repl_command_flow(config, create_abort_signal(), harness.clone(), ":wq")
                 .await
                 .unwrap(),
             expected
         );
         assert_eq!(
-            run_plain_command(config, create_abort_signal(), ":wq").unwrap(),
+            run_plain_command(config, create_abort_signal(), harness, ":wq").unwrap(),
             expected
         );
     }
@@ -512,28 +519,34 @@ mod tests {
     #[tokio::test]
     async fn wq_missing_session_is_rejected_by_both_apis() {
         let config = AppContext::default();
-        let flow_error = run_repl_command_flow(&config, create_abort_signal(), ":wq")
-            .await
-            .unwrap_err();
+        let harness = std::sync::Arc::new(crate::infra::commands::harness_port::NoCommandHarness);
+        let flow_error =
+            run_repl_command_flow(&config, create_abort_signal(), harness.clone(), ":wq")
+                .await
+                .unwrap_err();
         assert_eq!(flow_error.to_string(), "There is no session to save");
-        let plain_error = run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
+        let plain_error =
+            run_plain_command(&config, create_abort_signal(), harness, ":wq").unwrap_err();
         assert_eq!(plain_error.to_string(), "There is no session to save");
     }
 
     #[tokio::test]
     async fn wq_dev_mode_with_session_is_rejected_by_both_apis() {
         let config = AppContext::default();
+        let harness = std::sync::Arc::new(crate::infra::commands::harness_port::NoCommandHarness);
         {
             let mut conversation = config.conversation.write();
             conversation.ensure_session();
             conversation.working_mode = crate::domain::config::WorkingMode::Dev;
         }
 
-        let flow_error = run_repl_command_flow(&config, create_abort_signal(), ":wq")
-            .await
-            .unwrap_err();
+        let flow_error =
+            run_repl_command_flow(&config, create_abort_signal(), harness.clone(), ":wq")
+                .await
+                .unwrap_err();
         assert_eq!(flow_error.to_string(), "`:wq` is not possible in CODE mode");
-        let plain_error = run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
+        let plain_error =
+            run_plain_command(&config, create_abort_signal(), harness, ":wq").unwrap_err();
         assert_eq!(
             plain_error.to_string(),
             "`:wq` is not possible in CODE mode"
@@ -543,13 +556,16 @@ mod tests {
     #[tokio::test]
     async fn quit_commands_return_ask_flow_through_flow_and_plain_apis() {
         let config = AppContext::default();
+        let harness = std::sync::Arc::new(crate::infra::commands::harness_port::NoCommandHarness);
         for command in [":exit", ":q"] {
-            let flow = run_repl_command_flow(&config, create_abort_signal(), command)
-                .await
-                .unwrap();
+            let flow =
+                run_repl_command_flow(&config, create_abort_signal(), harness.clone(), command)
+                    .await
+                    .unwrap();
             assert_eq!(flow, Flow::Quit(QuitKind::Ask));
             assert_eq!(
-                run_plain_command(&config, create_abort_signal(), command).unwrap(),
+                run_plain_command(&config, create_abort_signal(), harness.clone(), command)
+                    .unwrap(),
                 Flow::Quit(QuitKind::Ask)
             );
         }

@@ -17,6 +17,7 @@ pub fn complete_line(
     conversation: &Conversation,
     line: &str,
     pos: usize,
+    harness_dir: &dyn Fn() -> Option<std::path::PathBuf>,
 ) -> Vec<CompletionCandidate> {
     let pos = pos.min(line.len());
     let line = &line[..pos];
@@ -96,7 +97,7 @@ pub fn complete_line(
         if canonical_cmd == ":open"
             && args.len() == 1
             && conversation.working_mode.is_dev()
-            && let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir()
+            && let Some(dir) = harness_dir()
         {
             let entries = super::dev::blackboard_file_entries(&dir);
             let typed = args[0];
