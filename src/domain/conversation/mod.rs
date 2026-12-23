@@ -2,6 +2,7 @@ pub mod dev_mode;
 pub mod editor;
 pub mod input_data;
 pub mod message_display;
+pub mod model_choice;
 pub mod role;
 pub mod state_flags;
 pub mod system_prompt;

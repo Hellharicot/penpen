@@ -364,16 +364,6 @@ fn read_image(path: &str) -> Result<String> {
     ))
 }
 
-pub fn resolve_data_url(data_urls: &HashMap<String, String>, data_url: String) -> String {
-    if !data_url.starts_with("data:") {
-        return data_url;
-    }
-    data_urls
-        .get(&sha256(&data_url))
-        .cloned()
-        .unwrap_or(data_url)
-}
-
 #[cfg(test)]
 mod tests {
     use super::Attachments;

@@ -1,8 +1,8 @@
 //! Help, information, model and settings, and leaving the TUI.
-use super::menu::choose_model;
 use super::types::{Flow, Invocation, show_data_window};
 use crate::chat::AppContext;
 use crate::chat::session::QuitKind;
+use crate::domain::commands::menu::choose_model;
 use crate::domain::config::settings::AutoMode;
 use crate::domain::ui_port::say;
 use crate::infra::storage::paths;

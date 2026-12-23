@@ -2,11 +2,11 @@
 //! and every write also records its checksum in `state.yaml`, which `changed_files`
 //! compares. What happens to each task is in `run.yaml`, which only the harness writes.
 
+use crate::domain::harness::yaml_text::to_spaced_yaml;
 use crate::harness::board::copies::{self, write_document};
 use crate::harness::board::run;
 use crate::harness::board::run::{DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
 use crate::harness::board::state::record_checksum;
-use crate::harness::board::yaml_text::to_spaced_yaml;
 use crate::harness::lane::Actor;
 
 use anyhow::{Context, Result, bail};

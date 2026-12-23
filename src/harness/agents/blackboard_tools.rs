@@ -2092,10 +2092,10 @@ mod tests {
     #[test]
     fn read_activity_is_removed_from_blackboard_tools() {
         assert!(!super::is_blackboard_tool("read_activity"));
-        assert!(!crate::harness::agents::assets::HARNESS_TOOLS.contains(&"read_activity"));
-        for role in crate::harness::agents::assets::HARNESS_ROLES {
+        assert!(!crate::domain::harness::assets::HARNESS_TOOLS.contains(&"read_activity"));
+        for role in crate::domain::harness::assets::HARNESS_ROLES {
             assert!(
-                !crate::harness::agents::assets::harness_role_tool_cap(role)
+                !crate::domain::harness::assets::harness_role_tool_cap(role)
                     .contains(&"read_activity")
             );
         }

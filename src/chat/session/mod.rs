@@ -1,8 +1,6 @@
 //! A conversation kept across messages: its messages, role, usage, and how it is saved.
 //! Each file adds one concern to `Session`.
 
-mod display;
-
 pub(crate) use crate::domain::session::compress::{
     SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
 };

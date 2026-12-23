@@ -69,7 +69,7 @@ pub fn specs_path(dir: &Path) -> std::path::PathBuf {
 
 pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = crate::harness::board::yaml_text::to_spaced_yaml(specs, SPECS_FILE)?;
+    let text = crate::domain::harness::yaml_text::to_spaced_yaml(specs, SPECS_FILE)?;
     write_document(dir, SPECS_FILE, &text)?;
     record_checksum(dir, SPECS_FILE)?;
     Ok(())

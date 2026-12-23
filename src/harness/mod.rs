@@ -3,7 +3,6 @@
 
 pub mod agents;
 pub mod board;
-pub mod decision;
 pub mod flow;
 pub mod lane;
 pub mod logs;

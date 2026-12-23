@@ -1,11 +1,11 @@
 //! Agents: a model with a system prompt and, if it has them, its own settings, tools and agents
 //! to call.
-use super::menu::{Choice, choose};
 use super::reply::ask;
 use super::types::{Flow, Invocation, show_data_window};
 use crate::chat::{
     AppContext, Conversation, Input, Kind, agent_description, is_internal_agent_name, list_agents,
 };
+use crate::domain::commands::menu::{Choice, choose};
 use crate::domain::ui_port::say;
 
 use anyhow::{Result, bail};

@@ -1,9 +1,8 @@
-//! The schema of the `delegate` tool, separate from running a delegated turn.
+//! Adapter connecting the pure `delegate` tool schema to stored agents.
 use crate::domain::client::FunctionDeclaration;
+pub use crate::domain::tools::DELEGATE;
+use crate::domain::tools::declare_delegate;
 use crate::infra::storage::agents::{agent_description, has_agent};
-
-pub const DELEGATE: &str = "delegate";
-const DECLARATION: &str = include_str!("../../assets/tools/delegate.yaml");
 
 /// `None` when there is no one to call (including when already inside a delegated agent).
 pub fn delegate_declaration(
@@ -21,18 +20,9 @@ pub fn delegate_declaration(
 }
 
 pub(super) fn declare(agents: &[String]) -> Option<FunctionDeclaration> {
-    if agents.is_empty() {
-        return None;
-    }
-    let mut declaration: FunctionDeclaration =
-        serde_yaml_ng::from_str(DECLARATION).expect("a valid declaration");
-    let properties = declaration.parameters.properties.as_mut()?;
-    let agent = properties.get_mut("agent")?;
-    let lines = agents
+    let described: Vec<(&str, String)> = agents
         .iter()
-        .map(|v| format!("\n- {v}: {}", agent_description(v)));
-    let described = agent.description.take().unwrap_or_default() + &lines.collect::<String>();
-    agent.description = Some(described);
-    agent.enum_value = Some(agents.to_vec());
-    Some(declaration)
+        .map(|name| (name.as_str(), agent_description(name)))
+        .collect();
+    declare_delegate(&described)
 }

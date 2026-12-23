@@ -1,9 +1,9 @@
 //! CODE mode: the orchestration harness, its three lanes (Design / Plan / Build), and
 //! messages to its Design pilot (`_specifier`).
-use super::menu::{Choice, choose};
 use super::types::{Flow, Invocation};
 use crate::base::{AbortSignal, IS_STDIN_TERMINAL};
 use crate::chat::AppContext;
+use crate::domain::commands::menu::{Choice, choose};
 use crate::domain::config::WorkingMode;
 use crate::domain::ui_port::{self as ui, render_error, say, show};
 use crate::harness;

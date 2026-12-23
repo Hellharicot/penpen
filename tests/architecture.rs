@@ -70,6 +70,7 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
         "domain/commands/",
         "domain/config/",
         "domain/conversation/",
+        "domain/harness/",
         "domain/session/",
         "domain/tools/",
         "infra/client/",

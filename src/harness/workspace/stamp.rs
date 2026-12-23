@@ -5,10 +5,10 @@
 //!
 //! It only says what PenPen knows: approving a commit is not proof that it was read.
 use crate::domain::config::settings::{AskBefore, CommitSignature, HarnessSettings};
+use crate::domain::harness::decision::Decision;
 use crate::domain::ui_port::{Eye, mascot_still};
 use crate::harness::board::backlog::BacklogTask;
 use crate::harness::board::run::{DeliverableRun, DeliverableStatus, deliverable_run};
-use crate::harness::decision::Decision;
 
 use anyhow::Result;
 use std::path::Path;

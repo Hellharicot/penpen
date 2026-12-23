@@ -1,9 +1,9 @@
 //! Showing a session's history in the terminal, and how full its context is.
-use crate::base::{extract_think_tag, strip_think_tag};
-#[cfg(test)]
-use crate::chat::role::RoleLike;
+use crate::base::{extract_think_tag, sha256, strip_think_tag};
 use crate::domain::client::{Message, MessageContent, MessageRole};
 use crate::domain::conversation::message_display::render_input;
+#[cfg(test)]
+use crate::domain::conversation::role::RoleLike;
 #[cfg(test)]
 use crate::domain::conversation::usage::format_cost;
 use crate::domain::session::compress::{
@@ -12,10 +12,21 @@ use crate::domain::session::compress::{
 use crate::domain::session::state::Session;
 use crate::domain::tools::format_tool_detail;
 use crate::domain::ui_port::{self as ui, Message as UiMessage};
-use crate::infra::storage::attachments::resolve_data_url;
 
 #[cfg(test)]
 use anyhow::Result;
+
+use std::collections::HashMap;
+
+fn resolve_data_url(data_urls: &HashMap<String, String>, data_url: String) -> String {
+    if !data_url.starts_with("data:") {
+        return data_url;
+    }
+    data_urls
+        .get(&sha256(&data_url))
+        .cloned()
+        .unwrap_or(data_url)
+}
 
 /// Extracts the inner bullets of a `<session_state>…</session_state>` block from a system message.
 fn extract_summary_body(messages: &[Message]) -> Option<String> {
@@ -89,7 +100,7 @@ impl Session {
                 "cache_hit_rate",
                 format!(
                     "{:.0}%",
-                    crate::chat::conversation::cache_hit_rate(
+                    crate::domain::conversation::usage::cache_hit_rate(
                         self.total_input_tokens,
                         self.total_cached_tokens
                     ) * 100.0

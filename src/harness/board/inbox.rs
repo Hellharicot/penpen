@@ -1,6 +1,6 @@
 //! `inbox.yaml`: what the reviews found that no objective states. The specifier brings each
 //! gap up with the user, then resolves it. Only the harness writes the file.
-use crate::harness::board::yaml_text::to_spaced_yaml;
+use crate::domain::harness::yaml_text::to_spaced_yaml;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};

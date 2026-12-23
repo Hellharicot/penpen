@@ -1,7 +1,7 @@
 //! What a blackboard starts from, and what it remembers of the repository.
+use crate::domain::harness::templates::blackboard_template;
 use crate::harness::board::specs::ensure_specs_file;
 use crate::harness::board::state::{set_repo_fingerprint, set_state};
-use crate::harness::board::templates::blackboard_template;
 use crate::harness::workspace::git::repo_fingerprint;
 use crate::harness::workspace::git::workbench_branch;
 use crate::harness::workspace::project;

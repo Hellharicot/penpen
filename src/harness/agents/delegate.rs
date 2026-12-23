@@ -12,10 +12,10 @@ use crate::chat::{
 use crate::domain::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
 };
-use crate::domain::ui_port::say;
-use crate::harness::agents::assets::{
+use crate::domain::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
+use crate::domain::ui_port::say;
 use crate::harness::agents::outline::{
     close_if_already_done, close_if_validation_only, describe_request_with_cache, is_outlined,
 };
@@ -1231,7 +1231,7 @@ mod tests {
         subagent_chat_completions,
     };
     use crate::domain::client::FunctionDeclaration;
-    use crate::harness::agents::assets::{HARNESS_ROLES, HARNESS_TOOLS};
+    use crate::domain::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
     use crate::infra::client::SseHandler;
 
     use anyhow::Context;

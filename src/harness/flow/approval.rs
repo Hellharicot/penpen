@@ -3,8 +3,8 @@ use crate::base::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
 use crate::base::style::Role;
 use crate::base::{IS_STDIN_TERMINAL, color_text};
 use crate::domain::config::settings::{AskBefore, Settings};
+use crate::domain::harness::decision::Decision;
 use crate::domain::ui_port::{choose, say, show};
-use crate::harness::decision::Decision;
 use crate::infra::tools::snapshot::Snapshot;
 
 use anyhow::{Context, Result, bail};

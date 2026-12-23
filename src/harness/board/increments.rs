@@ -5,8 +5,8 @@
 //!
 //! An increment is a version of the whole design, not only of what changed: the diff says
 //! what changed. Only the harness writes here.
+use crate::domain::harness::yaml_text::to_spaced_yaml;
 use crate::harness::board::specs::{SPECS_FILE, SpecObjective, SpecsYaml, load_specs_yaml};
-use crate::harness::board::yaml_text::to_spaced_yaml;
 use crate::harness::lane::Actor;
 
 use anyhow::{Context, Result, bail};

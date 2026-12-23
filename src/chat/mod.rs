@@ -28,7 +28,7 @@ pub use self::context::{
 pub(crate) use self::conversation::ConversationQuitPlan;
 #[cfg(test)]
 pub(crate) use self::conversation::with_test_sessions_dir;
-pub use self::conversation::{Conversation, Kind, LastMessage, ModelChoice, ModelStatus};
+pub use self::conversation::{Conversation, Kind, LastMessage};
 pub use self::delete::delete_item;
 pub use self::input::Input;
 pub use self::role::{Role, RoleLike};

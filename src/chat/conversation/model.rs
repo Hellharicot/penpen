@@ -1,35 +1,9 @@
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::client::Model;
+use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 use crate::infra::client::{list_models, retrieve_model};
 
 use anyhow::Result;
-
-/// A model to switch to.
-#[derive(Debug, Clone)]
-pub struct ModelChoice {
-    pub id: String,
-    /// What it can do, in columns of the same width for all.
-    pub icons: String,
-    pub description: String,
-    pub status: ModelStatus,
-}
-
-impl ModelChoice {
-    /// The names of the columns of the descriptions.
-    pub fn header() -> String {
-        Model::description_header()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelStatus {
-    /// The one that answers now.
-    Current,
-    /// Listed in `clients.yaml`.
-    Active,
-    /// Its provider has it, and it can be used all the same.
-    Available,
-}
 
 impl Conversation {
     /// The active models, then the others.

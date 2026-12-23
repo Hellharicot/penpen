@@ -1,7 +1,8 @@
 use super::dispatch::{REPL_COMMANDS, canonical_command};
 use crate::base::{fuzzy_filter, resolve_home_dir};
-use crate::chat::{Conversation, ModelChoice, ModelStatus};
+use crate::chat::Conversation;
 use crate::domain::commands::parse::{last_word, quote_word};
+use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 use crate::infra::sys::complete_path;
 use crate::infra::sys::files::list_workspace_files;
 
@@ -520,7 +521,7 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 #[cfg(test)]
 mod tests {
     use super::{complete_files, complete_models, split_line};
-    use crate::chat::{ModelChoice, ModelStatus};
+    use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 
     #[test]
     fn models_are_sorted_by_status_then_match() {

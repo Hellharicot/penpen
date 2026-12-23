@@ -7,9 +7,10 @@ use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::domain::config::settings::{
     AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
 };
+use crate::domain::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
+use crate::domain::harness::decision::Decision as CommitDecision;
 use crate::domain::tools::{Toolkit, truncate_tool_output_with};
 use crate::domain::ui_port::{choose, confirm, say, show};
-use crate::harness::agents::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::agents::control::{eval_control_tool_in, is_control_tool};
 use crate::harness::agents::delegate::{eval_delegate_tool, is_delegate_tool};
@@ -20,7 +21,6 @@ use crate::harness::board::seen::Seen;
 use crate::harness::board::state::{
     Status, load_state, set_tester_ran_tests, simple_state, spec_state,
 };
-use crate::harness::decision::Decision as CommitDecision;
 use crate::harness::flow::approval::{
     MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit, print_diff, printable, tell_refused,
 };
@@ -2028,7 +2028,7 @@ mod tests {
     #[test]
     fn all_51_harness_tools_are_dispatched_internally() {
         // Otherwise it would fall through to the external executor.
-        for name in crate::harness::agents::assets::HARNESS_TOOLS {
+        for name in crate::domain::harness::assets::HARNESS_TOOLS {
             let internal = crate::harness::agents::control::is_control_tool(name)
                 || crate::harness::agents::blackboard_tools::is_blackboard_tool(name)
                 || crate::infra::tools::shell::is_oracle_tool(name)

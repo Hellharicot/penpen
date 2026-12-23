@@ -3,6 +3,7 @@ use crate::base::AbortSignal;
 use crate::base::icons::OK;
 use crate::chat::AppContext;
 use crate::domain::config::settings::AskBefore;
+use crate::domain::harness::decision::Decision;
 use crate::domain::ui_port::{Eye, say, show};
 use crate::harness::agents::lead;
 use crate::harness::agents::lead::Route;
@@ -11,7 +12,6 @@ use crate::harness::board::backlog::{
     BacklogTask, accept_task, load_backlog, next_task_in, read_task, waiting_tasks,
 };
 use crate::harness::board::run::TaskStatus;
-use crate::harness::decision::Decision;
 use crate::harness::flow::approval::ask_commit;
 use crate::harness::flow::routing::is_aborted;
 use crate::harness::workspace::commit::git_commit_task;

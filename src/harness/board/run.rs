@@ -350,7 +350,7 @@ fn load(dir: &Path) -> Result<Run> {
 
 fn save(dir: &Path, run: &Run) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = crate::harness::board::yaml_text::to_spaced_yaml(run, RUN_FILE)?;
+    let text = crate::domain::harness::yaml_text::to_spaced_yaml(run, RUN_FILE)?;
     crate::harness::board::lock::write_whole(&run_path(dir), &text)
 }
 

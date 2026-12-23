@@ -1,7 +1,7 @@
 //! Choosing in a list: what is used now, then what can be.
 use crate::base::icons::{AVAILABLE, CURRENT, IMAGES, REASONING, TOOLS};
 use crate::base::style::{Role, Style, paint_with};
-use crate::chat::{ModelChoice, ModelStatus};
+use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 use crate::domain::ui_port::{self as ui, Pick};
 
 use anyhow::{Result, bail};

@@ -11,7 +11,6 @@ mod completer;
 pub(crate) mod dev;
 mod dispatch;
 mod general;
-mod menu;
 mod reply;
 mod send;
 mod session;
