@@ -1,0 +1,211 @@
+//! CODE-mode checks tied to the board: task success commands, deliverable acceptance
+//! commands, and phase-aware `get_git_diff`.
+use crate::base::icons::WORKING;
+use crate::base::{AbortSignal, dimmed_text};
+use crate::domain::config::settings::Settings;
+use crate::domain::ui_port::{confirm, say, show};
+use crate::infra::harness::board::backlog::{BacklogTask, Deliverable};
+use crate::infra::tools::command_policy::{CommandPolicy, Plan};
+use crate::infra::tools::command_runner::Job;
+pub use crate::infra::tools::shell::{
+    Decision, decide, get_git_diff_in, run_command, touches_git_branch,
+};
+
+use anyhow::{Context, Result};
+use serde_json::{Value, json};
+
+use std::path::Path;
+
+/// Runs the success command of a task: tests, or a command that only reads, such as
+/// `! grep old src`. `None` if only the user can allow it.
+pub async fn run_success_command(
+    settings: &Settings,
+    project: &Path,
+    task: &BacklogTask,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let line = task.success_command();
+    let plan = CommandPolicy::new(&settings.harness.read(), project)
+        .and_then(|v| v.with_dotfiles().check(line));
+    let Ok(plan) = plan else {
+        return Ok(None);
+    };
+    run_check(settings, &task.id, line, plan, abort_signal)
+        .await
+        .map(Some)
+}
+
+/// Runs the acceptance command of a deliverable. One that the user did not list is run
+/// only if they accept it, as for `run_oracle`. A refused or declined command fails, with
+/// why in `output`.
+pub async fn run_acceptance_command(
+    settings: &Settings,
+    project: &Path,
+    deliverable: &Deliverable,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    let line = deliverable.acceptance_command();
+    let what = format!("{} as a whole", deliverable.id);
+    let decision = decide(&settings.harness.read(), project, "run_oracle", line);
+    match decision {
+        Decision::Run(plan) => run_check(settings, &what, line, plan, abort_signal).await,
+        Decision::Refuse(reason) => {
+            say!(Failed, "`{line}` cannot run: {reason}.");
+            Ok(json!({"exit_code": null, "output": format!("Not run: {reason}")}))
+        }
+        Decision::Ask(reason) => {
+            let mode = settings.auto_mode();
+            let touches_branch = touches_git_branch(line, None);
+            let auto_allowed = mode.auto_approves_branch_commands()
+                || (mode.auto_approves_tests() && !touches_branch);
+            if auto_allowed {
+                if touches_branch {
+                    say!(
+                        Warning,
+                        "Auto-approved ({} — branch command): acceptance command `{line}`.",
+                        mode.badge()
+                    );
+                } else {
+                    say!(
+                        Dim,
+                        "Auto-approved ({}): acceptance command `{line}`.",
+                        mode.badge()
+                    );
+                }
+            } else {
+                let question = format!(
+                    "Run the acceptance command of {}: `{line}`? ({reason})",
+                    deliverable.id
+                );
+                let answer = tokio::task::spawn_blocking(move || confirm(&question, true)).await;
+                if !matches!(answer, Ok(Some(true))) {
+                    let output = "Not run: the user declined it.";
+                    return Ok(json!({"exit_code": null, "output": output}));
+                }
+            }
+            show!(
+                "{}",
+                dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
+            );
+            let job = Job::Approved {
+                line: line.to_string(),
+                cwd: project.to_path_buf(),
+                env: vec![],
+            };
+            let result = run_command(settings, job, None, abort_signal).await?;
+            match result["exit_code"] == 0 {
+                true => say!(Done, "`{line}` passes."),
+                false => say!(Failed, "`{line}` fails."),
+            }
+            Ok(result)
+        }
+    }
+}
+
+async fn run_check(
+    settings: &Settings,
+    what: &str,
+    line: &str,
+    plan: Plan,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    show!(
+        "{}",
+        dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
+    );
+    let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
+    match result["exit_code"] == 0 {
+        true => say!(Done, "`{line}` passes."),
+        false => say!(Failed, "`{line}` fails."),
+    }
+    Ok(result)
+}
+
+/// Returns why the task is not done, if so. Trusts the report when there is no check.
+pub async fn verify_task(
+    settings: &Settings,
+    project: &Path,
+    task: &BacklogTask,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let result = run_success_command(settings, project, task, abort_signal).await?;
+    Ok(result.filter(|v| v["exit_code"] != 0).map(|result| {
+        json!({
+            "error": format!(
+                "{} is not done: its success command `{}` fails. Fix it and report again, or \
+                 report it as `blocked` with the cause. If the command itself is wrong, say so: \
+                 only the user can accept another one.",
+                task.id,
+                task.success_command()
+            ),
+            "result": result,
+        })
+    }))
+}
+
+pub fn eval_git_diff(settings: &Settings, arguments: &Value) -> Result<Value> {
+    let cwd = std::env::current_dir().context("Unable to read current directory")?;
+    let max_chars = settings.tools.read().max_tool_output_chars;
+    let file = arguments.get("file").and_then(|v| v.as_str());
+    let from_line = arguments["from_line"].as_u64().unwrap_or(1) as usize;
+    let base = diff_base_for_current_phase();
+    get_git_diff_in(&cwd, file, &base, from_line, max_chars)
+}
+
+/// `HEAD` while tasks are running; the base branch for the final review.
+/// During the review of a deliverable, what changed since it started. During the final
+/// review, what changed since the base branch.
+fn diff_base_for_current_phase() -> String {
+    use crate::infra::harness::board::state::{Phase, current_phase, spec_state};
+    if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir()
+        && let Ok(Some(id)) = crate::infra::harness::board::run::reviewing_deliverable(&dir)
+        && let Ok(run) = crate::infra::harness::board::run::deliverable_run(&dir, &id)
+        && !run.base.is_empty()
+    {
+        return run.base;
+    }
+    let base = crate::infra::harness::workspace::project::project_harness_dir()
+        .ok()
+        .and_then(|dir| spec_state(&dir).ok())
+        .and_then(|spec| spec.base_branch);
+    match crate::infra::harness::workspace::project::project_harness_dir()
+        .ok()
+        .map(|d| current_phase(&d))
+    {
+        Some(Ok(Phase::Phase5Review)) => base.unwrap_or_else(|| "HEAD".to_string()),
+        _ => "HEAD".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::{Settings, json, verify_task};
+    #[cfg(unix)]
+    use crate::infra::harness::board::backlog::PlannedTask;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_listed_success_command_decides_whether_a_task_is_done() {
+        let settings = Settings::default();
+        settings.harness.write().test_commands = vec!["sh -c".into()];
+        for (oracle, is_done) in [
+            ("sh -c 'exit 0'", true),
+            ("sh -c 'exit 1'", false),
+            ("`sh -c 'exit 1'`", false),
+            ("sh -c 'exit 1' | cat", false),
+            ("sh -c 'exit 0' && false", false),
+            ("false", false),
+            ("! false", true),
+            // Not listed, or not a command: the report is trusted.
+            ("make check", true),
+            ("The parser accepts empty files", true),
+            ("", true),
+        ] {
+            let yaml = json!({"id": "T-1", "title": "t", "oracle": oracle});
+            let task = serde_json::from_value::<PlannedTask>(yaml).unwrap().into();
+            let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
+            assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
+        }
+    }
+}

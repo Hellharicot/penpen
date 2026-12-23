@@ -78,8 +78,8 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
         "infra/tools/",
         "ui/render/",
         "commands/completer.rs",
-        "harness/logs/activity.rs",
-        "harness/sandbox/oracle.rs",
+        "infra/harness/logs/activity.rs",
+        "infra/harness/sandbox/oracle.rs",
     ];
     let mut files = Vec::new();
     rust_files(&src_dir(), &mut files);
@@ -789,7 +789,7 @@ fn ui_forbidden_paths_for(relative: &str) -> Vec<Vec<&'static str>> {
 #[test]
 fn logic_does_not_import_ui() {
     let mut offenders = Vec::new();
-    for dir in ["commands", "harness", "infra"] {
+    for dir in ["commands", "infra"] {
         let mut files = Vec::new();
         rust_files(&src_dir().join(dir), &mut files);
         files.sort();
@@ -809,7 +809,7 @@ fn logic_does_not_import_ui() {
     }
     assert!(
         offenders.is_empty(),
-        "commands/, harness/, and infra/ must use crate::domain::ui_port instead of crate::ui:\n{}",
+        "commands/ and infra/ must use crate::domain::ui_port instead of crate::ui:\n{}",
         offenders.join("\n")
     );
 }

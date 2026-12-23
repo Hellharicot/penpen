@@ -9,7 +9,6 @@
 mod base;
 mod commands;
 mod domain;
-mod harness;
 mod infra;
 mod ui;
 
@@ -22,9 +21,9 @@ use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{DisplaySettings, Shared};
 use crate::domain::conversation::agents::is_internal_agent_name;
 use crate::domain::ui_port::{self, Kind, render_error};
-use crate::harness::agents::tools::HarnessTools;
 use crate::infra::chat::{AppContext, Conversation, Input, ReplyRenderer};
 use crate::infra::client::{InfraClientRuntime, list_models, set_debug};
+use crate::infra::harness::agents::tools::HarnessTools;
 use crate::infra::storage::activity::GlobalChatActivityLog;
 use crate::infra::storage::agents::{InfraAgentStore, list_agents};
 use crate::infra::storage::attachments::InfraAttachmentLoader;
@@ -86,7 +85,7 @@ async fn main() -> Result<()> {
     if let Some(Command::Acp) = cli.command {
         setup_logger()?;
         let write_summary = Arc::new(|dir: &std::path::Path| {
-            if let Err(err) = crate::harness::logs::activity::write_summary(dir) {
+            if let Err(err) = crate::infra::harness::logs::activity::write_summary(dir) {
                 log::warn!("Could not write chat activity summary: {err:#}");
             }
         });
@@ -234,7 +233,8 @@ impl TuiContext for MainTuiContext {
     }
 
     fn dev_usage_snapshot(&self) -> crate::domain::conversation::usage::TokenUsage {
-        crate::harness::flow::dev_state::dev_state(&self.0.conversation.read()).usage_snapshot()
+        crate::infra::harness::flow::dev_state::dev_state(&self.0.conversation.read())
+            .usage_snapshot()
     }
 
     fn input_summary(&self, text: &str) -> String {
@@ -345,19 +345,19 @@ impl TuiContext for MainTuiContext {
     }
 
     fn enter_dev_mode(&self) -> TuiFuture<'_, Result<()>> {
-        Box::pin(async move { crate::harness::enter_dev_mode(&self.0).await })
+        Box::pin(async move { crate::infra::harness::enter_dev_mode(&self.0).await })
     }
 
     fn set_dev_pilot(&self, pilot: &str) {
-        crate::harness::set_dev_pilot(&self.0, pilot);
+        crate::infra::harness::set_dev_pilot(&self.0, pilot);
     }
 
     fn resume_plan_if_needed(&self) -> Result<bool> {
-        crate::harness::flow::pipeline::resume_plan_if_needed(&self.0)
+        crate::infra::harness::flow::pipeline::resume_plan_if_needed(&self.0)
     }
 
     fn resume_build_if_needed(&self) -> Result<()> {
-        crate::harness::flow::pipeline::resume_build_if_needed(&self.0)
+        crate::infra::harness::flow::pipeline::resume_build_if_needed(&self.0)
     }
 
     fn start_pilot_session(
@@ -368,7 +368,7 @@ impl TuiContext for MainTuiContext {
     ) -> TuiFuture<'_, Result<()>> {
         let pilot = pilot.to_string();
         Box::pin(async move {
-            crate::harness::flow::pipeline::start_pilot_session(
+            crate::infra::harness::flow::pipeline::start_pilot_session(
                 &self.0,
                 abort_signal,
                 &pilot,
@@ -379,7 +379,7 @@ impl TuiContext for MainTuiContext {
     }
 
     fn sync_new_feature(&self) -> Result<()> {
-        crate::harness::flow::pipeline::sync_new_feature(&self.0).map(|_| ())
+        crate::infra::harness::flow::pipeline::sync_new_feature(&self.0).map(|_| ())
     }
 
     #[cfg(test)]
@@ -403,49 +403,49 @@ struct MainTuiHarness;
 
 impl LaneProbe for MainTuiHarness {
     fn current_lane(&self) -> crate::domain::harness::lane::Lane {
-        crate::harness::lane::current()
+        crate::infra::harness::lane::current()
     }
 
     fn build_in_review(&self) -> bool {
-        crate::harness::flow::lanes::build_in_review()
+        crate::infra::harness::flow::lanes::build_in_review()
     }
 
     fn global_prompts(&self) -> bool {
-        crate::harness::flow::lanes::global_prompts()
+        crate::infra::harness::flow::lanes::global_prompts()
     }
 }
 
 impl TuiHarness for MainTuiHarness {
     fn build_is_running(&self) -> bool {
-        crate::harness::flow::build::is_running()
+        crate::infra::harness::flow::build::is_running()
     }
 
     fn phase_kickoff(&self, phase: &str) -> &'static str {
-        crate::harness::phase_kickoff(phase)
+        crate::infra::harness::phase_kickoff(phase)
     }
 
     fn record_repo_state(&self) {
-        crate::harness::record_repo_state();
+        crate::infra::harness::record_repo_state();
     }
 
     fn stop_lanes(&self) {
-        crate::harness::flow::plan::stop();
-        crate::harness::flow::build::stop();
+        crate::infra::harness::flow::plan::stop();
+        crate::infra::harness::flow::build::stop();
     }
 
     fn trigger_global_abort(&self, abort: &crate::base::AbortSignal) {
-        crate::harness::flow::routing::trigger_global_abort(abort);
+        crate::infra::harness::flow::routing::trigger_global_abort(abort);
     }
 
     fn status_snapshot(&self, include_progress: bool) -> HarnessStatus {
-        let build_active = crate::harness::flow::build::is_running();
-        let in_review = build_active && crate::harness::flow::lanes::build_in_review();
+        let build_active = crate::infra::harness::flow::build::is_running();
+        let in_review = build_active && crate::infra::harness::flow::lanes::build_in_review();
         HarnessStatus {
-            plan_running: crate::harness::flow::plan::is_running(),
+            plan_running: crate::infra::harness::flow::plan::is_running(),
             build_running: build_active && !in_review,
             review_running: in_review,
             progress: include_progress
-                .then(crate::harness::flow::progress::current_snapshot)
+                .then(crate::infra::harness::flow::progress::current_snapshot)
                 .flatten(),
         }
     }
@@ -455,19 +455,20 @@ impl TuiHarness for MainTuiHarness {
         settings: &crate::domain::config::settings::Settings,
         take_chat_log_dir: &dyn Fn() -> Option<std::path::PathBuf>,
     ) {
-        let last_archive = crate::harness::logs::activity::take_last_log_dir();
-        let has_new_log = crate::harness::logs::activity::take_logged_this_run();
-        let code_enabled = crate::harness::logs::activity::activity_log_enabled(&settings.harness);
-        if let Some(dir) = crate::harness::logs::activity::resolve_exit_log_dir(
+        let last_archive = crate::infra::harness::logs::activity::take_last_log_dir();
+        let has_new_log = crate::infra::harness::logs::activity::take_logged_this_run();
+        let code_enabled =
+            crate::infra::harness::logs::activity::activity_log_enabled(&settings.harness);
+        if let Some(dir) = crate::infra::harness::logs::activity::resolve_exit_log_dir(
             code_enabled,
             has_new_log,
-            crate::harness::workspace::project::project_harness_dir().ok(),
+            crate::infra::harness::workspace::project::project_harness_dir().ok(),
             last_archive,
         ) {
-            crate::harness::logs::activity::print_and_save_summary(&dir);
+            crate::infra::harness::logs::activity::print_and_save_summary(&dir);
         }
         if let Some(chat_dir) = take_chat_log_dir() {
-            crate::harness::logs::activity::print_and_save_summary(&chat_dir);
+            crate::infra::harness::logs::activity::print_and_save_summary(&chat_dir);
         }
     }
 }
@@ -608,7 +609,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     }
     let exit_res = config.conversation.write().exit_session();
     if let Some(chat_dir) = config.take_chat_log_dir()
-        && let Err(err) = crate::harness::logs::activity::write_summary(&chat_dir)
+        && let Err(err) = crate::infra::harness::logs::activity::write_summary(&chat_dir)
     {
         log::warn!("Could not write chat activity summary: {err:#}");
     }

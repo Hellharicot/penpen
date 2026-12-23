@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 /// Read-only view of the active CODE-mode lane state, injected from the composition root so
-/// `ui/tui/bridge.rs` never imports `crate::harness`.
+/// `ui/tui/bridge.rs` never imports `crate::infra::harness`.
 pub trait LaneProbe: Send + Sync {
     fn current_lane(&self) -> Lane;
     fn build_in_review(&self) -> bool;
@@ -578,15 +578,15 @@ mod tests {
 
     impl LaneProbe for HarnessLaneProbe {
         fn current_lane(&self) -> Lane {
-            crate::harness::lane::current()
+            crate::infra::harness::lane::current()
         }
 
         fn build_in_review(&self) -> bool {
-            crate::harness::flow::lanes::build_in_review()
+            crate::infra::harness::flow::lanes::build_in_review()
         }
 
         fn global_prompts(&self) -> bool {
-            crate::harness::flow::lanes::global_prompts()
+            crate::infra::harness::flow::lanes::global_prompts()
         }
     }
 
@@ -637,8 +637,9 @@ mod tests {
     fn tui_ui_tags_build_lane_events_as_build_circuit() {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
-        let thread =
-            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
+        let thread = crate::infra::harness::flow::lanes::spawn_build(
+            &AppContext::default(),
+            move |_| async move {
                 assert!(ui.shows_streams());
                 ui.show(Message::Text("from build".into()));
                 ui.stream_thinking("pondering");
@@ -648,8 +649,9 @@ mod tests {
                 .await
                 .unwrap();
                 assert_eq!(picked, Some(1));
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
 
         match rx.blocking_recv().unwrap() {
             TuiEvent::Show { circuit, message } => {
@@ -722,13 +724,15 @@ mod tests {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
-        let thread =
-            crate::harness::flow::lanes::spawn_plan(&AppContext::default(), move |_| async move {
+        let thread = crate::infra::harness::flow::lanes::spawn_plan(
+            &AppContext::default(),
+            move |_| async move {
                 ui_clone.show(Message::Text("from plan".into()));
                 assert!(ui_clone.step("I-1: auditing specs"));
                 ui_clone.cancel_plan_prompts();
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         thread.join().unwrap();
 
         match rx.blocking_recv().unwrap() {
@@ -791,16 +795,16 @@ mod tests {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
-        let thread = crate::harness::flow::lanes::spawn_build(
+        let thread = crate::infra::harness::flow::lanes::spawn_build(
             &AppContext::default(),
             move |ctx| async move {
-                crate::harness::set_dev_pilot(&ctx, "_lead");
+                crate::infra::harness::set_dev_pilot(&ctx, "_lead");
                 ui_clone.show(Message::Text("from exec".into()));
-                crate::harness::set_dev_pilot(&ctx, "_reviewer");
+                crate::infra::harness::set_dev_pilot(&ctx, "_reviewer");
                 ui_clone.show(Message::Text("from review".into()));
-                crate::harness::set_dev_pilot(&ctx, "_tester");
+                crate::infra::harness::set_dev_pilot(&ctx, "_tester");
                 ui_clone.step("testing E2E");
-                crate::harness::set_dev_pilot(&ctx, "_lead");
+                crate::infra::harness::set_dev_pilot(&ctx, "_lead");
                 ui_clone.cancel_build_prompts();
             },
         )
@@ -846,9 +850,10 @@ mod tests {
     fn tui_ui_tags_global_prompts_across_spawn_blocking() {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
-        let thread =
-            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
-                let _global = crate::harness::flow::lanes::global_prompts_guard();
+        let thread = crate::infra::harness::flow::lanes::spawn_build(
+            &AppContext::default(),
+            move |_| async move {
+                let _global = crate::infra::harness::flow::lanes::global_prompts_guard();
                 let picked = tokio::task::spawn_blocking(move || {
                     ui.choose(
                         "Work finished",
@@ -858,8 +863,9 @@ mod tests {
                 .await
                 .unwrap();
                 assert_eq!(picked, Some(0));
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
 
         match rx.blocking_recv().unwrap() {
             TuiEvent::Prompt {

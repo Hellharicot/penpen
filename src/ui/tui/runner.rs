@@ -57,7 +57,7 @@ pub struct HarnessStatus {
     pub progress: Option<HarnessProgress>,
 }
 
-/// Host interface to the CODE-mode harness so `ui/tui/` never imports `crate::harness`.
+/// Host interface to the CODE-mode harness so `ui/tui/` never imports `crate::infra::harness`.
 pub trait TuiHarness: bridge::LaneProbe {
     fn build_is_running(&self) -> bool;
     fn phase_kickoff(&self, phase: &str) -> &'static str;

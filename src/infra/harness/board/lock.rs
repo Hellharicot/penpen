@@ -1,0 +1,93 @@
+//! One writer at a time on each file of the blackboard, as the design and the build can run
+//! side by side in one process. Each change of a file is read, changed and written under
+//! its lock, and written whole, so that a reader never sees half of it.
+//!
+//! The locks are taken in one order, so that two of them never wait for each other:
+//! worktree, then backlog, specs, state, increments, run, inbox. A function may take a later one while it
+//! holds an earlier one, never the other way round. The same thread may take a lock it
+//! holds again.
+use anyhow::{Context, Result};
+use parking_lot::{ReentrantMutex, ReentrantMutexGuard};
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub type Guard = ReentrantMutexGuard<'static, ()>;
+
+pub static BACKLOG: ReentrantMutex<()> = ReentrantMutex::new(());
+pub static SPECS: ReentrantMutex<()> = ReentrantMutex::new(());
+pub static STATE: ReentrantMutex<()> = ReentrantMutex::new(());
+pub static INCREMENTS: ReentrantMutex<()> = ReentrantMutex::new(());
+pub static RUN: ReentrantMutex<()> = ReentrantMutex::new(());
+pub static INBOX: ReentrantMutex<()> = ReentrantMutex::new(());
+
+/// The process has one worktree: checkouts and merges wait for tools reading or writing it.
+/// Async so a lane can hold it across an awaited tool without blocking its runtime thread.
+pub static WORKTREE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub fn hold(lock: &'static ReentrantMutex<()>) -> Guard {
+    lock.lock()
+}
+
+/// Writes `text` to a file next to `path`, then puts it in its place: a reader sees the
+/// file as it was, or as it is now.
+pub fn write_whole(path: &Path, text: &str) -> Result<()> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_file_name(format!(".{name}.{}-{count}.tmp", std::process::id()));
+    std::fs::write(&temporary, text)
+        .with_context(|| format!("Unable to write `{}`", temporary.display()))?;
+    std::fs::rename(&temporary, path)
+        .with_context(|| format!("Unable to write `{}`", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RUN, hold, write_whole};
+
+    #[test]
+    fn a_file_is_written_whole_and_a_lock_taken_again() {
+        let dir = std::env::temp_dir().join(format!("penpen-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("run.yaml");
+        write_whole(&path, "one").unwrap();
+        write_whole(&path, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no file left behind"
+        );
+        let _first = hold(&RUN);
+        let _again = hold(&RUN);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_lanes_writing_at_once_lose_nothing() {
+        use crate::infra::harness::board::run::{load_runs, record};
+        let dir = std::env::temp_dir().join(format!("penpen-lanes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lanes: Vec<_> = ["T-1", "T-2"]
+            .into_iter()
+            .map(|task| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    for i in 0..50 {
+                        record(&dir, task, &format!("event {i}")).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for lane in lanes {
+            lane.join().unwrap();
+        }
+        let runs = load_runs(&dir).unwrap();
+        assert_eq!(runs["T-1"].history.len(), 50);
+        assert_eq!(runs["T-2"].history.len(), 50);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
