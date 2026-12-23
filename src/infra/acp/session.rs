@@ -147,23 +147,66 @@ impl Session {
             return Ok(());
         }
         match id {
-            "model" => self.context.conversation.write().set_model(value)?,
+            "model" => {
+                let (mode, has_session, session_name, agent_name) = {
+                    let conversation = self.context.conversation.read();
+                    (
+                        conversation.working_mode,
+                        conversation.session.is_some(),
+                        conversation
+                            .session
+                            .as_ref()
+                            .and_then(|s| s.name().map(str::to_string)),
+                        conversation.agent_name().map(str::to_string),
+                    )
+                };
+                let model = self.context.retrieve_model(value)?;
+                let mut conversation = self.context.conversation.write();
+                if self.is_running() {
+                    return Err(Failure::params("Wait for the turn to end, or cancel it"));
+                }
+                if conversation.working_mode != mode
+                    || conversation.session.is_some() != has_session
+                    || conversation.session.as_ref().and_then(|s| s.name())
+                        != session_name.as_deref()
+                    || conversation.agent_name() != agent_name.as_deref()
+                {
+                    return Err(Failure::params(
+                        "Conversation changed while setting model; please retry",
+                    ));
+                }
+                conversation.apply_model(value, model);
+            }
             _ => {
                 const MAX_ATTEMPTS: usize = 3;
                 let mut applied = false;
                 for _ in 0..MAX_ATTEMPTS {
-                    let loader = {
+                    let (loader, current_model, has_session, session_name, agent_name) = {
                         let conversation = self.context.conversation.read();
                         if conversation.session.as_ref().is_some_and(|v| !v.is_empty()) {
                             return Err(Failure::params(
                                 "The agent of a conversation cannot change: start a new chat",
                             ));
                         }
-                        conversation.agent_loader()
+                        (
+                            conversation.agent_loader(),
+                            conversation.current_model(),
+                            conversation.session.is_some(),
+                            conversation
+                                .session
+                                .as_ref()
+                                .and_then(|s| s.name().map(str::to_string)),
+                            conversation.agent_name().map(str::to_string),
+                        )
                     };
+                    let current_model_id = current_model.id();
                     let loaded = match value {
-                        NO_AGENT => None,
-                        name => Some(loader.load(name)),
+                        NO_AGENT => Ok(None),
+                        name => loader.load(name).map(Some),
+                    };
+                    let refreshed_model = match &loaded {
+                        Ok(_) => Some(self.context.retrieve_model(&current_model_id)),
+                        Err(_) => None,
                     };
                     let mut conversation = self.context.conversation.write();
                     if self.is_running() {
@@ -174,13 +217,22 @@ impl Session {
                             "The agent of a conversation cannot change: start a new chat",
                         ));
                     }
-                    let agent = loaded.transpose()?;
-                    if agent.is_some() && !loader.is_fresh(&conversation) {
+                    let agent = loaded?;
+                    if (agent.is_some() && !loader.is_fresh(&conversation))
+                        || conversation.current_model() != current_model
+                        || conversation.session.is_some() != has_session
+                        || conversation.session.as_ref().and_then(|s| s.name())
+                            != session_name.as_deref()
+                        || conversation.agent_name() != agent_name.as_deref()
+                    {
                         continue;
                     }
-                    let model = conversation.current_model().id();
+                    let Some(refreshed_model) = refreshed_model else {
+                        continue;
+                    };
+                    let refreshed_model = refreshed_model?;
                     conversation.session = None;
-                    conversation.set_model(&model)?;
+                    conversation.apply_model(&current_model_id, refreshed_model);
                     conversation.start_unsaved_session();
                     if let Some(agent) = agent {
                         conversation.use_agent_obj(agent)?;

@@ -41,7 +41,7 @@ pub fn model(call: &Invocation) -> Result<Flow> {
         }
     };
     if let Some(name) = name {
-        call.config.conversation.write().set_model(&name)?;
+        call.config.set_model(&name)?;
         say!(Done, "Model set to {name}.");
     }
     Ok(Flow::Continue)

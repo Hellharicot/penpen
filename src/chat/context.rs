@@ -9,7 +9,7 @@ use crate::domain::conversation::attachments::AttachmentLoader;
 use crate::domain::conversation::editor::Editor;
 use crate::domain::tools::{ToolRegistry, Toolkit};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -146,6 +146,144 @@ impl AppContext {
     pub fn retrieve_model(&self, id: &str) -> Result<Model> {
         let runtime = self.conversation.read().client_runtime.clone();
         runtime.retrieve_model(&self.settings.providers.read(), id)
+    }
+
+    /// Resolves `model_id` without holding the conversation lock, then applies it
+    /// only if the conversation mode, session, and agent have not changed.
+    pub fn set_model(&self, model_id: &str) -> Result<()> {
+        let (runtime, mode, has_session, session_name, agent_name) = {
+            let conv = self.conversation.read();
+            (
+                conv.client_runtime.clone(),
+                conv.working_mode,
+                conv.session.is_some(),
+                conv.session
+                    .as_ref()
+                    .and_then(|s| s.name().map(str::to_string)),
+                conv.agent_name().map(str::to_string),
+            )
+        };
+        let model = runtime.retrieve_model(&self.settings.providers.read(), model_id)?;
+        let mut conv = self.conversation.write();
+        if conv.working_mode != mode
+            || conv.session.is_some() != has_session
+            || conv.session.as_ref().and_then(|s| s.name()) != session_name.as_deref()
+            || conv.agent_name() != agent_name.as_deref()
+        {
+            bail!("Conversation changed while setting model `{model_id}`; please retry");
+        }
+        conv.apply_model(model_id, model);
+        Ok(())
+    }
+
+    /// Prompts to confirm and creates/edits a named agent without holding the conversation lock.
+    pub fn new_agent(&self, name: &str) -> Result<()> {
+        let editor = self.conversation.read().new_agent_editor(name)?;
+        if crate::domain::ui_port::confirm("Create a new agent?", true) != Some(true) {
+            bail!("No agent");
+        }
+        editor.run()
+    }
+
+    /// Edits the current agent outside the conversation lock, then reloads it with retries.
+    pub fn edit_agent(&self) -> Result<()> {
+        let editor = self.conversation.read().agent_editor()?;
+        editor.run()?;
+        const MAX_ATTEMPTS: usize = 3;
+        for _ in 0..MAX_ATTEMPTS {
+            let loader = self.conversation.read().agent_loader();
+            let loaded = loader.load(editor.name());
+            let mut conv = self.conversation.write();
+            if conv.session.as_ref().is_some_and(|s| !s.is_empty()) {
+                bail!("The session has messages: its agent can no longer change");
+            }
+            if conv.agent_name() != Some(editor.name()) {
+                bail!(
+                    "Conversation changed while editing agent `{}`; please retry",
+                    editor.name()
+                );
+            }
+            let agent = loaded?;
+            if loader.is_fresh(&conv) {
+                return conv.use_agent_obj(agent);
+            }
+        }
+        bail!(
+            "Conversation changed while reloading agent `{}`; please retry",
+            editor.name()
+        )
+    }
+
+    /// Applies `start.agent` without holding the conversation lock during agent loading.
+    pub fn apply_start_agent(&self) -> Result<()> {
+        const MAX_ATTEMPTS: usize = 3;
+        for _ in 0..MAX_ATTEMPTS {
+            let (loader, name) = {
+                let mut conv = self.conversation.write();
+                if conv.working_mode.is_dev() {
+                    return Ok(());
+                }
+                conv.ensure_session();
+                let can_apply = conv
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.is_empty() && s.role_name().is_none());
+                if !can_apply {
+                    return Ok(());
+                }
+                let Some(name) = conv.settings.start.read().agent.clone() else {
+                    return Ok(());
+                };
+                (conv.agent_loader(), name)
+            };
+            let loaded = loader
+                .load(&name)
+                .with_context(|| format!("Invalid `start.agent`: '{name}'"));
+            let mut conv = self.conversation.write();
+            if conv.working_mode.is_dev() {
+                return Ok(());
+            }
+            let can_apply = conv
+                .session
+                .as_ref()
+                .is_some_and(|s| s.is_empty() && s.role_name().is_none());
+            if !can_apply {
+                return Ok(());
+            }
+            let role = loaded?;
+            if loader.is_fresh(&conv) {
+                return conv
+                    .use_agent_obj(role)
+                    .with_context(|| format!("Invalid `start.agent`: '{name}'"));
+            }
+        }
+        bail!("Conversation changed while loading `start.agent`; please retry")
+    }
+
+    /// Enters the configured `start.session` and `start.agent`.
+    /// `start.agent` is loaded without holding the conversation lock.
+    pub fn apply_start(&self) -> Result<()> {
+        {
+            let mut conv = self.conversation.write();
+            if conv.working_mode.is_dev() {
+                return Ok(());
+            }
+            let already_configured = conv
+                .session
+                .as_ref()
+                .is_some_and(|s| s.is_named() || !s.is_empty() || s.role_name().is_some());
+            if already_configured {
+                return Ok(());
+            }
+            let start = conv.settings.start.read().clone();
+            if let Some(name) = start.session.filter(|n| n != "temp") {
+                conv.use_session(Some(&name))
+                    .with_context(|| format!("Invalid `start.session`: '{name}'"))?;
+            } else {
+                conv.ensure_session();
+            }
+        }
+        self.apply_start_agent()
     }
 
     pub fn with_activity_log(mut self, activity_log: Arc<dyn ActivityLog>) -> Self {

@@ -9,7 +9,6 @@ mod prompt;
 mod sessions;
 mod set_command;
 mod setup;
-mod start;
 mod state;
 mod tools;
 mod usage;

@@ -160,8 +160,7 @@ impl Conversation {
         }
     }
 
-    pub fn set_model(&mut self, model_id: &str) -> Result<()> {
-        let model = self.retrieve_model(model_id)?;
+    pub fn apply_model(&mut self, model_id: &str, model: Model) {
         match self.role_like_mut() {
             Some(role_like) => role_like.set_model(model),
             None => {
@@ -176,6 +175,11 @@ impl Conversation {
                 self.model = model;
             }
         }
+    }
+
+    pub fn set_model(&mut self, model_id: &str) -> Result<()> {
+        let model = self.retrieve_model(model_id)?;
+        self.apply_model(model_id, model);
         Ok(())
     }
 }

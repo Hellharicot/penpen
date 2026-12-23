@@ -47,7 +47,7 @@ pub async fn use_agent(call: &Invocation, args: &str) -> Result<()> {
 fn switch(config: &AppContext, name: &str) -> Result<()> {
     let agent_store = config.conversation.read().agent_store.clone();
     if !agent_store.has_agent(name) {
-        config.conversation.write().new_agent(name)?;
+        config.new_agent(name)?;
     }
     const MAX_ATTEMPTS: usize = 3;
     for _ in 0..MAX_ATTEMPTS {
@@ -102,7 +102,7 @@ pub fn show(call: &Invocation) -> Result<Flow> {
 }
 
 pub fn edit(call: &Invocation) -> Result<Flow> {
-    call.config.conversation.write().edit_agent()?;
+    call.config.edit_agent()?;
     Ok(Flow::Continue)
 }
 

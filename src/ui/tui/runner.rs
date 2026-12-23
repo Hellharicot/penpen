@@ -585,7 +585,7 @@ fn create_chat_tab_context(base: &AppContext, session_name: Option<&str>) -> Res
         tab_config.conversation.write().use_session(Some(name))?;
     }
     if !loaded_existing {
-        tab_config.conversation.write().apply_start_agent()?;
+        tab_config.apply_start_agent()?;
     }
     Ok(tab_config)
 }
@@ -997,7 +997,7 @@ pub async fn run(
                         if tab1_needs_start {
                             tab1_needs_start = false;
                             if let Some(tab1_cfg) = registry.read().config_for(FIRST_CHAT_TAB) {
-                                let _ = tab1_cfg.conversation.write().apply_start();
+                                let _ = tab1_cfg.apply_start();
                                 bridge::with_chat_tab(FIRST_CHAT_TAB, || {
                                     let conv = tab1_cfg.conversation.read();
                                     if let Some(session) = &conv.session
@@ -1893,7 +1893,7 @@ mod tests {
         let loader = named.conversation.read().agent_loader();
         let coder = loader.load("coder").unwrap();
         named.conversation.write().use_agent_obj(coder).unwrap();
-        named.conversation.write().apply_start_agent().unwrap();
+        named.apply_start_agent().unwrap();
         assert_eq!(named.conversation.read().agent_name(), Some("coder"));
 
         // Without `start.agent`, new tabs start plain.

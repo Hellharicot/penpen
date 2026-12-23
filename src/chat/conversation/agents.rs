@@ -1,7 +1,7 @@
 //! The agent the current session talks with.
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::client::{ClientRuntime, Model};
-use crate::domain::config::settings::{ProviderSettings, Shared};
+use crate::domain::config::settings::{ProviderSettings, Shared, TuiSettings};
 use crate::domain::conversation::agents::{AgentStore, check_agent_name};
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::sys::edit_file;
@@ -94,6 +94,32 @@ impl AgentLoader {
     }
 }
 
+/// Snapshot of state needed to seed and edit an agent file without holding any lock.
+pub(in crate::chat) struct AgentEditor {
+    name: String,
+    agent_store: Arc<dyn AgentStore>,
+    tui: Shared<TuiSettings>,
+    is_repl: bool,
+}
+
+impl AgentEditor {
+    pub(in crate::chat) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(in crate::chat) fn run(&self) -> Result<()> {
+        // It can come from the file of a session.
+        check_agent_name(&self.name).map_err(Error::msg)?;
+        let path = self.agent_store.seed_user_agent_if_built_in(&self.name)?;
+        let editor = crate::infra::sys::editor::editor(&self.tui.read())?;
+        edit_file(&editor, &path)?;
+        if self.is_repl {
+            say!(Done, "Saved the agent to '{}'.", path.display());
+        }
+        Ok(())
+    }
+}
+
 impl Conversation {
     pub fn use_prompt(&mut self, prompt: &str) -> Result<()> {
         let mut agent = Role::new(TEMP_AGENT_NAME, prompt);
@@ -170,16 +196,20 @@ impl Conversation {
         self.agent_loader().load(name)
     }
 
-    pub fn new_agent(&mut self, name: &str) -> Result<()> {
+    /// Captures handles needed to create and edit a named agent outside any lock.
+    pub(in crate::chat) fn new_agent_editor(&self, name: &str) -> Result<AgentEditor> {
         // Before the question, which would be for nothing.
         check_agent_name(name).map_err(Error::msg)?;
-        if ui::confirm("Create a new agent?", true) != Some(true) {
-            bail!("No agent");
-        }
-        self.upsert_agent(name)
+        Ok(AgentEditor {
+            name: name.to_string(),
+            agent_store: self.agent_store.clone(),
+            tui: self.settings.tui.clone(),
+            is_repl: self.working_mode.is_repl(),
+        })
     }
 
-    pub fn edit_agent(&mut self) -> Result<()> {
+    /// Captures the editable agent and handles needed to run the editor outside any lock.
+    pub(in crate::chat) fn agent_editor(&self) -> Result<AgentEditor> {
         let name = match self.session.as_ref() {
             Some(session) if !session.is_empty() => {
                 bail!("The session has messages: its agent can no longer change")
@@ -190,22 +220,12 @@ impl Conversation {
         let name = name
             .filter(|v| v != TEMP_AGENT_NAME)
             .ok_or_else(|| anyhow!("No agent to edit: `:agent save` names this one first"))?;
-        self.upsert_agent(&name)?;
-        let agent = self.agent_loader().load(&name)?;
-        self.use_agent_obj(agent)
-    }
-
-    /// A built-in agent is copied to the folder of the user first: the copy replaces it.
-    pub fn upsert_agent(&mut self, name: &str) -> Result<()> {
-        // It can come from the file of a session.
-        check_agent_name(name).map_err(Error::msg)?;
-        let path = self.agent_store.seed_user_agent_if_built_in(name)?;
-        let editor = crate::infra::sys::editor::editor(&self.settings.tui.read())?;
-        edit_file(&editor, &path)?;
-        if self.working_mode.is_repl() {
-            say!(Done, "Saved the agent to '{}'.", path.display());
-        }
-        Ok(())
+        Ok(AgentEditor {
+            name,
+            agent_store: self.agent_store.clone(),
+            tui: self.settings.tui.clone(),
+            is_repl: self.working_mode.is_repl(),
+        })
     }
 
     pub fn save_agent(&mut self, name: Option<&str>) -> Result<()> {

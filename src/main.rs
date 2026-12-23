@@ -212,7 +212,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         return Ok(());
     }
     if let Some(model_id) = &cli.model {
-        config.conversation.write().set_model(model_id)?;
+        config.set_model(model_id)?;
     }
     if cli.no_stream {
         config.settings.run.write().stream = false;
@@ -228,7 +228,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
             println!("They go with your next message.");
         }
     }
-    config.conversation.write().apply_start()?;
+    config.apply_start()?;
     if *IS_STDIN_TERMINAL && *IS_STDOUT_TERMINAL {
         return crate::ui::tui::run(&config, cli.code, first_message, tui_services()).await;
     }

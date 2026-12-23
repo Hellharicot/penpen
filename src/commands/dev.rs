@@ -47,7 +47,7 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .write()
         .set_working_mode(WorkingMode::Repl)?;
     // `set_working_mode` has left the CODE session, so the start applies again.
-    config.conversation.write().apply_start()?;
+    config.apply_start()?;
     ui::clear_history();
     {
         let conv = config.conversation.read();
