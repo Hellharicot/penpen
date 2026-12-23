@@ -1,9 +1,9 @@
 //! Help, information, model and settings, and leaving the TUI.
 use super::types::{Flow, Invocation, show_data_window};
 use crate::chat::AppContext;
-use crate::chat::session::QuitKind;
 use crate::domain::commands::menu::choose_model;
 use crate::domain::config::settings::AutoMode;
+use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::say;
 use crate::infra::storage::paths;
 use crate::infra::storage::ui_state::UiState;
@@ -51,7 +51,7 @@ pub fn model(call: &Invocation) -> Result<Flow> {
 /// then lets you choose the active ones and writes them in `clients.yaml`.
 pub fn sync(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        crate::model_picker::choose_models().await?;
+        crate::infra::sys::model_picker::choose_models().await?;
         Ok(Flow::Continue)
     })
 }

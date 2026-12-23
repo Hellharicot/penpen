@@ -308,8 +308,8 @@ mod tests {
         Flow, REPL_COMMANDS, find_command, run_plain_command, run_repl_command_flow, why_not,
     };
     use crate::base::create_abort_signal;
-    use crate::chat::session::QuitKind;
     use crate::chat::{AppContext, StateFlags};
+    use crate::domain::session::state::QuitKind;
 
     use std::collections::HashSet;
 

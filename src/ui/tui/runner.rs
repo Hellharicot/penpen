@@ -7,7 +7,6 @@ use super::input::EditStyle;
 use super::terminal::TuiTerminal;
 use super::view;
 use crate::base::{AbortSignal, NO_COLOR, create_abort_signal, temp_file};
-use crate::chat::session::QuitKind;
 use crate::chat::{AppContext, ConversationQuitPlan, Input};
 use crate::commands::{
     Flow, canonical_command, complete_at_mention, complete_line, is_concurrent_plain_command,
@@ -15,6 +14,7 @@ use crate::commands::{
 };
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, TuiSettings};
+use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::{self, render_error, say, show};
 use crate::harness;
 use crate::ui::mascot;
@@ -1586,10 +1586,10 @@ mod tests {
         trim_trailing_editor_newline,
     };
     use crate::base::create_abort_signal;
-    use crate::chat::session::{QuitKind, Session};
     use crate::chat::{AppContext, with_test_sessions_dir};
     use crate::commands::run_plain_command;
     use crate::domain::client::{Message, MessageContent, MessageRole};
+    use crate::domain::session::state::{QuitKind, Session};
     use crate::domain::ui_port::{self as ui, recorder};
     use crate::ui::tui::app::AppCommand;
     use crate::ui::tui::bridge::TuiHandle;

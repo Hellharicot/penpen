@@ -1,14 +1,16 @@
-use crate::base::{get_env_name, list_file_names};
-use crate::chat::session::{
-    QuitAction, QuitKind, SOME_WITHOUT_PRICE, SessionQuitPlan, check_session_name, dated_name,
-};
+use crate::base::list_file_names;
 use crate::chat::{Conversation, TokenUsage};
+use crate::domain::session::state::QuitKind;
+use crate::domain::session::usage::SOME_WITHOUT_PRICE;
 use crate::infra::storage::paths;
+use crate::infra::storage::session::{
+    QuitAction, SessionQuitPlan, check_session_name, dated_name, default_sessions_dir,
+    list_sessions_in,
+};
 
 use anyhow::{Error, Result, bail};
 
-use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The session operation prepared for one conversation during a process quit.
 ///
@@ -20,26 +22,7 @@ pub(crate) struct ConversationQuitPlan {
 }
 
 #[cfg(test)]
-thread_local! {
-    static TEST_SESSIONS_DIR: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Test-only, thread-local session directory override.  Unlike changing the
-/// process environment, this cannot leak a temporary directory into another
-/// parallel test.
-#[cfg(test)]
-pub(crate) fn with_test_sessions_dir<T>(dir: PathBuf, f: impl FnOnce() -> T) -> T {
-    struct Reset(Option<PathBuf>);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            TEST_SESSIONS_DIR.with(|slot| slot.replace(self.0.take()));
-        }
-    }
-    let previous = TEST_SESSIONS_DIR.with(|slot| slot.replace(Some(dir)));
-    let _reset = Reset(previous);
-    f()
-}
+pub(crate) use crate::infra::storage::session::with_test_sessions_dir;
 
 impl ConversationQuitPlan {
     pub(crate) fn is_cancelled(&self) -> bool {
@@ -49,28 +32,9 @@ impl ConversationQuitPlan {
     }
 }
 
-fn list_sessions_in(dir: &Path) -> Vec<String> {
-    let mut names = list_file_names(dir, ".yaml");
-    for folder in list_file_names(dir, "") {
-        // Unnamed sessions are only completed after `_/`.
-        if folder != "_" && dir.join(&folder).is_dir() {
-            let sessions = list_file_names(dir.join(&folder), ".yaml");
-            names.extend(sessions.iter().map(|v| format!("{folder}/{v}")));
-        }
-    }
-    names
-}
-
 impl Conversation {
     pub fn sessions_dir(&self) -> PathBuf {
-        #[cfg(test)]
-        if let Some(dir) = TEST_SESSIONS_DIR.with(|slot| slot.borrow().clone()) {
-            return dir;
-        }
-        match env::var(get_env_name("sessions_dir")) {
-            Ok(value) => PathBuf::from(value),
-            Err(_) => paths::local_path(paths::SESSIONS_DIR_NAME),
-        }
+        default_sessions_dir()
     }
 
     pub fn session_file(&self, name: &str) -> PathBuf {
@@ -326,13 +290,14 @@ mod tests {
         format_compress_transcript, wrap_session_state,
     };
     use crate::chat::role::RoleLike;
-    use crate::chat::session::{QuitAction, QuitKind, Session};
-    use crate::chat::session::{
-        SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
-    };
     use crate::domain::client::{Message, MessageContent, MessageRole, Model};
     use crate::domain::config::WorkingMode;
+    use crate::domain::session::compress::{
+        SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
+    };
+    use crate::domain::session::state::{QuitKind, Session};
     use crate::domain::ui_port::recorder;
+    use crate::infra::storage::session::QuitAction;
 
     use std::fs;
     use std::path::PathBuf;

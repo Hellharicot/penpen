@@ -2,13 +2,11 @@
 //! evaluate the tools it asks for.
 use super::tools::{DelegateFn, eval_input_calls_with_delegate};
 use crate::base::{AbortSignal, wait_abort_signal};
-use crate::chat::{
-    AppContext, Editor, Input, Request, RoleLike, Shown, abortable_run_with_spinner,
-    check_invalid_streak,
-};
+use crate::chat::{AppContext, Editor, Input, Request, RoleLike, Shown, check_invalid_streak};
 use crate::domain::client::{ChatCompletionsOutput, SplitThinking, SseEvent, ToolResult};
 use crate::domain::ui_port::{render_error, say, show};
 use crate::infra::client::{Client, SseHandler};
+use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};

@@ -4,7 +4,6 @@
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
 use crate::base::{AbortSignal, strip_think_tag, wait_abort_signal};
-use crate::chat::session::Session;
 use crate::chat::{
     ANSWER_CUT, AppContext, Request, RoleLike, compress_code_session, eval_tool_calls,
     patch_messages_with_date,
@@ -15,6 +14,7 @@ use crate::domain::client::{
 use crate::domain::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
+use crate::domain::session::state::Session;
 use crate::domain::ui_port::say;
 use crate::harness::agents::outline::{
     close_if_already_done, close_if_validation_only, describe_request_with_cache, is_outlined,
@@ -380,7 +380,7 @@ pub fn build_subagent_completion_data(
     };
     let mut masked = messages.to_vec();
     let keep = config.settings.tools.read().tool_output_mask_keep_last;
-    crate::chat::session::mask_old_tool_outputs(&mut masked, keep);
+    crate::domain::session::messages::mask_old_tool_outputs(&mut masked, keep);
     ChatCompletionsData {
         messages: masked,
         temperature,
@@ -1409,7 +1409,7 @@ mod tests {
 
     #[test]
     fn subagent_system_prompt_pushed_only_once_on_reload() {
-        use crate::chat::session::Session;
+        use crate::domain::session::state::Session;
         let mut session = Session::default();
         session.set_save_session(Some(false));
         session.push_message(Message::new(
@@ -1656,7 +1656,7 @@ mod tests {
 
     #[test]
     fn code_session_date_midnight() {
-        use crate::chat::session::Session;
+        use crate::domain::session::state::Session;
 
         let config = AppContext::default();
         config.settings.run.write().system_prompt_date = true;
@@ -1938,9 +1938,9 @@ mod tests {
     #[tokio::test]
     async fn code_agent_compression_respects_per_agent_threshold() {
         use super::compress_code_session;
-        use crate::chat::session::Session;
         use crate::domain::config::providers::{ModelData, ProviderEntry};
         use crate::domain::config::settings::AgentSettings;
+        use crate::domain::session::state::Session;
 
         let config = AppContext::default();
         config.settings.providers.write().clients =
@@ -2017,8 +2017,8 @@ mod tests {
     async fn interrupted_post_turn_compression_still_persists_subagent_session() {
         use super::finish_subagent_session;
         use crate::base::create_abort_signal;
-        use crate::chat::session::Session;
         use crate::domain::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::session::state::Session;
 
         let config = AppContext::default();
         config.settings.providers.write().clients =

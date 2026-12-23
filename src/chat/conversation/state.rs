@@ -1,9 +1,9 @@
 use crate::chat::conversation::ContextSize;
-use crate::chat::session::Session;
 use crate::chat::{Attachments, DevMode, LastMessage, StateFlags, TokenUsage};
 use crate::domain::client::Model;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
+use crate::domain::session::state::Session;
 use crate::domain::tools::ToolRegistry;
 
 use anyhow::Result;

@@ -1,4 +1,5 @@
 //! The first start, without any client: finds or asks for a provider, then its models.
+use super::model_picker::{Candidate, activate_models, choose_models};
 use crate::base::{IS_STDOUT_TERMINAL, ensure_parent_exists};
 use crate::domain::config::providers::ProviderEntry;
 use crate::domain::ui_port::{self as ui, say, show};
@@ -8,7 +9,6 @@ use crate::infra::client::{
 use crate::infra::storage::env::save_env_variable;
 use crate::infra::storage::file::load_settings;
 use crate::infra::storage::paths;
-use crate::model_picker::{Candidate, activate_models, choose_models};
 
 use anyhow::{Context, Result, bail};
 

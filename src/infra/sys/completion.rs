@@ -1,8 +1,9 @@
 //! What the shell offers after an option, such as your models after `--model`. The shell
 //! asks PenPen itself, with the `COMPLETE` environment variable, so nothing can be outdated.
-use crate::chat::{Conversation, list_agents};
 use crate::infra::client::list_models;
+use crate::infra::storage::agents::list_agents;
 use crate::infra::storage::file::load_settings;
+use crate::infra::storage::session::{default_sessions_dir, list_sessions_in};
 
 use clap_complete::engine::CompletionCandidate;
 
@@ -33,9 +34,37 @@ pub fn models(typed: &OsStr) -> Vec<CompletionCandidate> {
 }
 
 pub fn sessions(typed: &OsStr) -> Vec<CompletionCandidate> {
-    matching(Conversation::default().list_sessions(), typed)
+    matching(list_sessions_in(&default_sessions_dir()), typed)
 }
 
 pub fn agents(typed: &OsStr) -> Vec<CompletionCandidate> {
     matching(list_agents(), typed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sessions;
+    use crate::infra::storage::session::with_test_sessions_dir;
+
+    use std::ffi::OsStr;
+    use std::fs;
+
+    #[test]
+    fn sessions_completion_respects_test_sessions_dir() {
+        let dir = std::env::temp_dir().join(format!("penpen-completion-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("alpha.yaml"), "").unwrap();
+        fs::write(dir.join("beta.yaml"), "").unwrap();
+
+        let names: Vec<String> = with_test_sessions_dir(dir.clone(), || {
+            sessions(OsStr::new("al"))
+                .into_iter()
+                .map(|c| c.get_value().to_string_lossy().into_owned())
+                .collect()
+        });
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(names, vec!["alpha"]);
+    }
 }

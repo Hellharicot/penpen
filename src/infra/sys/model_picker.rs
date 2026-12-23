@@ -1,8 +1,8 @@
 //! `--sync-models`: asks the providers for their models, lets the user choose the active
 //! ones, and writes them in `clients.yaml`.
+use super::spinner::abortable_run_with_spinner;
 use crate::base::icons::PRIVACY;
 use crate::base::{IS_STDOUT_TERMINAL, create_abort_signal, ensure_parent_exists};
-use crate::chat::abortable_run_with_spinner;
 use crate::domain::config::clients_edit::{Change, edit_clients, model_options};
 use crate::domain::config::providers::{ModelData, ProviderEntry};
 use crate::domain::config::settings::Settings;

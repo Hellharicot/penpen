@@ -816,7 +816,7 @@ fn logic_does_not_import_ui() {
 
 #[test]
 fn logic_ui_scanner_handles_raw_and_relative_paths() {
-    let rules = ui_forbidden_paths_for("chat/session/foo.rs");
+    let rules = ui_forbidden_paths_for("chat/conversation/foo.rs");
     let rule_slices: Vec<&[&str]> = rules.iter().map(Vec::as_slice).collect();
     let bad = r#"
         use crate::r#ui::Terminal;

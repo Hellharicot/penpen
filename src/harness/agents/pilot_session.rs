@@ -1,7 +1,7 @@
 //! Sessions of the pilots and their sub-agents, one per phase, in
 //! `<project_dir>/pilot_sessions/` so that a phase can be resumed. They never appear
 //! among the user's `sessions/`.
-use crate::chat::session::Session;
+use crate::domain::session::state::Session;
 
 use anyhow::{Context, Result};
 

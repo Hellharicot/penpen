@@ -7,7 +7,7 @@
 //!
 //! After each failed attempt, it chooses who goes on with the task (`route_task`). The
 //! harness then runs that choice, within its limits.
-use crate::chat::session::Session;
+use crate::domain::session::state::Session;
 use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::say;
 use crate::harness::agents::pilot_session::{
@@ -437,7 +437,7 @@ pub fn plain_summary(
 #[cfg(test)]
 mod tests {
     use super::{Subject, build_message, load_session, save_session, tell};
-    use crate::chat::session::Session;
+    use crate::domain::session::state::Session;
     use crate::harness::board::backlog::BacklogTask;
     use crate::harness::board::backlog::PlannedTask;
 

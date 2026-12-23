@@ -1,18 +1,17 @@
 //! Settings plus the live conversation, for code that coordinates several parts.
 //! Take a narrower handle when one part is enough.
-use crate::base::{AbortSignal, IS_STDOUT_TERMINAL, wait_abort_signal};
+use crate::base::AbortSignal;
 use crate::chat::{ChatActivityLog, Conversation, Editor};
 use crate::domain::client::{FunctionDeclaration, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
 use crate::domain::tools::{ToolRegistry, Toolkit};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use std::fmt::Debug;
-use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -59,35 +58,6 @@ pub trait ReplyRenderer: Debug + Send + Sync {
         display: &Shared<DisplaySettings>,
         abort_signal: AbortSignal,
     ) -> Result<()>;
-}
-
-/// Runs `task` behind the active UI's spinner, aborting on Ctrl-C or `abort_signal`.
-pub async fn abortable_run_with_spinner<F, T>(
-    task: F,
-    message: &str,
-    abort_signal: AbortSignal,
-) -> Result<T>
-where
-    F: Future<Output = Result<T>>,
-{
-    let _spinner = crate::domain::ui_port::start_spinner(message, &abort_signal);
-    if *IS_STDOUT_TERMINAL {
-        tokio::select! {
-            ret = task => ret,
-            _ = tokio::signal::ctrl_c() => {
-                abort_signal.set_ctrlc();
-                bail!("Aborted!")
-            },
-            _ = wait_abort_signal(&abort_signal) => {
-                bail!("Aborted.");
-            },
-        }
-    } else {
-        tokio::select! {
-            ret = task => ret,
-            _ = wait_abort_signal(&abort_signal) => bail!("Aborted."),
-        }
-    }
 }
 
 pub async fn drain_stream(mut rx: UnboundedReceiver<SseEvent>) {

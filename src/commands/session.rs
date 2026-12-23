@@ -1,9 +1,10 @@
 //! Sessions: conversations kept across messages, and saved on demand.
 use super::types::{Flow, Invocation, show_data_window};
-use crate::chat::session::QuitKind;
-use crate::chat::{Kind, abortable_run_with_spinner};
+use crate::chat::Kind;
 use crate::domain::commands::menu::{Choice, choose};
+use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::{self as ui, say};
+use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;

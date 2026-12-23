@@ -3,12 +3,9 @@
 mod base;
 mod chat;
 mod commands;
-mod completion;
 mod domain;
-mod first_run;
 mod harness;
 mod infra;
-mod model_picker;
 mod ui;
 
 use crate::base::{
@@ -23,6 +20,7 @@ use crate::infra::client::{list_models, set_debug};
 use crate::infra::storage::ui_state::UiState;
 use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
 use crate::infra::storage::{load_env_file, log_config, paths};
+use crate::infra::sys::{completion, first_run, model_picker};
 use crate::ui::cli::{Cli, Command, Completers, set_completers};
 use crate::ui::render::TerminalRenderer;
 use crate::ui::terminal::Terminal;

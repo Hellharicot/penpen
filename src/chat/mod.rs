@@ -9,7 +9,6 @@ mod delete;
 mod input;
 mod role;
 mod run;
-pub(crate) mod session;
 mod set_command;
 mod tools;
 mod turn;
@@ -22,9 +21,7 @@ pub(crate) use self::compress::compress_code_session;
 pub use self::compress::{compress_session, maybe_compress_session};
 #[cfg(test)]
 pub use self::context::drain_stream;
-pub use self::context::{
-    AppContext, NativeToolkit, NativeTools, ReplyRenderer, abortable_run_with_spinner,
-};
+pub use self::context::{AppContext, NativeToolkit, NativeTools, ReplyRenderer};
 pub(crate) use self::conversation::ConversationQuitPlan;
 #[cfg(test)]
 pub(crate) use self::conversation::with_test_sessions_dir;

@@ -1,7 +1,7 @@
 //! Shared types for REPL command handlers and the command table.
 use crate::base::AbortSignal;
-use crate::chat::session::QuitKind;
 use crate::chat::{AppContext, AssertState, StateFlags};
+use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::show;
 
 use anyhow::Result;

@@ -1,17 +1,66 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
-use crate::base::ensure_parent_exists;
+use crate::base::{ensure_parent_exists, get_env_name, list_file_names};
 use crate::domain::config::settings::ProviderSettings;
 use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::usage::format_cost;
 use crate::domain::session::state::{QuitKind, Session};
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::client::retrieve_model;
+use crate::infra::storage::paths;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
+use std::env;
 use std::fs::{read_to_string, write};
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SESSIONS_DIR: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only, thread-local session directory override.  Unlike changing the
+/// process environment, this cannot leak a temporary directory into another
+/// parallel test.
+#[cfg(test)]
+pub(crate) fn with_test_sessions_dir<T>(dir: PathBuf, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<PathBuf>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_SESSIONS_DIR.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let previous = TEST_SESSIONS_DIR.with(|slot| slot.replace(Some(dir)));
+    let _reset = Reset(previous);
+    f()
+}
+
+/// Resolves the configured sessions directory from env or local project paths.
+pub fn default_sessions_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = TEST_SESSIONS_DIR.with(|slot| slot.borrow().clone()) {
+        return dir;
+    }
+    match env::var(get_env_name("sessions_dir")) {
+        Ok(value) => PathBuf::from(value),
+        Err(_) => paths::local_path(paths::SESSIONS_DIR_NAME),
+    }
+}
+
+/// Lists saved session names in `dir`; those in subfolders are named `folder/session`.
+pub fn list_sessions_in(dir: &Path) -> Vec<String> {
+    let mut names = list_file_names(dir, ".yaml");
+    for folder in list_file_names(dir, "") {
+        // Unnamed sessions are only completed after `_/`.
+        if folder != "_" && dir.join(&folder).is_dir() {
+            let sessions = list_file_names(dir.join(&folder), ".yaml");
+            names.extend(sessions.iter().map(|v| format!("{folder}/{v}")));
+        }
+    }
+    names
+}
 
 /// The session-local action selected while preparing a quit.
 ///

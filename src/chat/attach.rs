@@ -1,8 +1,9 @@
 //! Attaching files, directories, URLs, commands, or the last reply to a conversation.
-use super::context::{AppContext, abortable_run_with_spinner};
+use super::context::AppContext;
 use crate::base::AbortSignal;
 use crate::domain::ui_port::say;
 use crate::infra::storage::attachments::Attachments;
+use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::Result;
 
