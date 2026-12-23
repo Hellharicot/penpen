@@ -230,6 +230,7 @@ async fn in_its_own_process() {
     let steps_left = Arc::new(Mutex::new(script()));
     let url = serve(steps_left.clone(), problems.clone());
     let config = AppContext::default().with_native_tools(Arc::new(HarnessTools));
+    config.conversation.write().client_runtime = Arc::new(crate::infra::client::InfraClientRuntime);
     config.settings.harness.write().test_commands = vec!["git grep".into()];
     // There is no one to ask; disable global review for `run_deliverables` so the single
     // deliverable exercises its per-deliverable review, then re-enable before `check_approval`.

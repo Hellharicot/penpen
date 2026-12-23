@@ -8,7 +8,6 @@ use crate::domain::session::compress::{
 };
 use crate::domain::session::messages::mask_old_tool_outputs;
 use crate::domain::session::state::Session;
-use crate::infra::client::{init_client, retrieve_model};
 
 use anyhow::{Context, Result, bail};
 use log::warn;
@@ -107,9 +106,10 @@ async fn call_compress_model(
 ) -> Result<String> {
     let client = match compress_model.as_deref() {
         Some(model_id) => {
-            let model = retrieve_model(&config.settings.providers.read(), model_id)
+            let model = config
+                .retrieve_model(model_id)
                 .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
-            init_client(&config.settings.providers, model)?
+            config.init_client(model)?
         }
         None => input.create_client()?,
     };

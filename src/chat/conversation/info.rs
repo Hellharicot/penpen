@@ -1,6 +1,5 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, RoleLike};
-use crate::infra::client::is_debug;
 use crate::infra::storage::{log_config, paths};
 use crate::infra::tools::web_search::search_provider;
 
@@ -106,7 +105,7 @@ impl Conversation {
             ("compress_keep_last", compress_keep_last.to_string()),
             ("compress_model", format_option_value(&compress_model)),
             ("compress_merge", compress_merge.to_string()),
-            ("debug", is_debug().to_string()),
+            ("debug", self.is_debug().to_string()),
             (
                 "function_calling",
                 self.settings.tools.read().function_calling.to_string(),

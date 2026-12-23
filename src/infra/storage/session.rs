@@ -1,11 +1,10 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
 use crate::base::{ensure_parent_exists, get_env_name, list_file_names};
-use crate::domain::config::settings::ProviderSettings;
+use crate::domain::client::Model;
 use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::usage::format_cost;
 use crate::domain::session::state::{QuitKind, Session};
 use crate::domain::ui_port::{self as ui, say};
-use crate::infra::client::retrieve_model;
 use crate::infra::storage::paths;
 
 use anyhow::{Context, Result, bail};
@@ -118,9 +117,9 @@ pub(crate) fn dated_name(dir: &Path) -> String {
 
 impl Session {
     pub fn load(
-        providers: &ProviderSettings,
         name: &str,
         path: &Path,
+        resolve_model: impl FnOnce(&str) -> Result<Model>,
         load_role: impl FnOnce(&str) -> Option<Role>,
     ) -> Result<Self> {
         let content = read_to_string(path)
@@ -128,7 +127,7 @@ impl Session {
         let mut session: Self =
             serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
-        session.model = retrieve_model(providers, &session.model_id)?;
+        session.model = resolve_model(&session.model_id)?;
 
         // Archived unnamed sessions live in `_/`, named by date.
         if name.starts_with("_/") {

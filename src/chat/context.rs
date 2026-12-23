@@ -2,7 +2,7 @@
 //! Take a narrower handle when one part is enough.
 use crate::base::AbortSignal;
 use crate::chat::{ChatActivityLog, Conversation, Editor};
-use crate::domain::client::{FunctionDeclaration, SseEvent, ToolCall, ToolResult};
+use crate::domain::client::{Client, FunctionDeclaration, Model, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
 use crate::domain::tools::{ToolRegistry, Toolkit};
 
@@ -132,6 +132,16 @@ impl AppContext {
         self
     }
 
+    pub fn init_client(&self, model: Model) -> Result<Box<dyn Client>> {
+        let runtime = self.conversation.read().client_runtime.clone();
+        runtime.init_client(&self.settings.providers, model)
+    }
+
+    pub fn retrieve_model(&self, id: &str) -> Result<Model> {
+        let runtime = self.conversation.read().client_runtime.clone();
+        runtime.retrieve_model(&self.settings.providers.read(), id)
+    }
+
     pub fn with_activity_log(mut self, activity_log: ChatActivityLog) -> Self {
         self.activity_log = Some(activity_log);
         self
@@ -167,29 +177,61 @@ impl AppContext {
         let mut registry = self.tool_registry.read().clone();
         registry.active_toolkits.clear();
         let tool_registry = Arc::new(RwLock::new(registry));
-        let base = self.conversation.read();
-        let chat_model = base.chat_model.clone();
+        let (
+            chat_model,
+            code_model,
+            temperature,
+            top_p,
+            use_tools,
+            info_flag,
+            fallback_model,
+            workdir,
+            client_runtime,
+        ) = {
+            let base = self.conversation.read();
+            (
+                base.chat_model.clone(),
+                base.code_model.clone(),
+                base.temperature,
+                base.top_p,
+                base.use_tools.clone(),
+                base.info_flag,
+                base.model.clone(),
+                base.workdir.clone(),
+                base.client_runtime.clone(),
+            )
+        };
         let model = if !chat_model.is_empty() {
-            crate::infra::client::retrieve_model(&self.settings.providers.read(), &chat_model)
-                .unwrap_or_else(|_| base.model.clone())
+            client_runtime
+                .retrieve_model(&self.settings.providers.read(), &chat_model)
+                .unwrap_or(fallback_model)
         } else {
-            base.model.clone()
+            fallback_model
         };
         let mut conv = Conversation {
             settings: self.settings.clone(),
             tool_registry: tool_registry.clone(),
             chat_model,
-            code_model: base.code_model.clone(),
-            temperature: base.temperature,
-            top_p: base.top_p,
-            use_tools: base.use_tools.clone(),
-            info_flag: base.info_flag,
+            code_model,
+            temperature,
+            top_p,
+            use_tools,
+            info_flag,
             working_mode: crate::domain::config::WorkingMode::Repl,
             model,
-            workdir: base.workdir.clone(),
-            ..Default::default()
+            last_message: None,
+            attachments: None,
+            session: None,
+            workdir,
+            is_delegate: false,
+            delegate_subject: None,
+            dev: None,
+            client_runtime,
+            last_turn_usage: None,
+            is_turn_over: false,
+            last_context: None,
+            base_model_cache: Default::default(),
         };
-        drop(base);
         conv.ensure_session();
         Self {
             settings: self.settings.clone(),
@@ -214,6 +256,7 @@ impl AppContext {
     }
 }
 
+#[cfg(test)]
 impl Default for AppContext {
     fn default() -> Self {
         Self::new(Conversation::default())

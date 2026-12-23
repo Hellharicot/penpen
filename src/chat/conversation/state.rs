@@ -1,6 +1,6 @@
 use crate::chat::conversation::ContextSize;
 use crate::chat::{Attachments, DevMode, LastMessage, StateFlags, TokenUsage};
-use crate::domain::client::Model;
+use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
 use crate::domain::session::state::Session;
@@ -9,6 +9,7 @@ use crate::domain::tools::ToolRegistry;
 use anyhow::Result;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Conversation {
@@ -36,6 +37,8 @@ pub struct Conversation {
     pub(in crate::chat) delegate_subject: Option<String>,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
     pub dev: Option<Box<dyn DevMode>>,
+    /// Plugged in by the entry point for model lookup, client construction, and debug state.
+    pub client_runtime: Arc<dyn ClientRuntime>,
     /// What the last turn added, with all its requests, for the `:stats` delta.
     /// Not persisted: it belongs to the current process.
     pub last_turn_usage: Option<TokenUsage>,
@@ -48,6 +51,48 @@ pub struct Conversation {
     pub(in crate::chat) base_model_cache: std::sync::RwLock<Option<Model>>,
 }
 
+#[cfg(test)]
+#[derive(Debug)]
+struct UnconfiguredClientRuntime;
+
+#[cfg(test)]
+impl ClientRuntime for UnconfiguredClientRuntime {
+    fn list_models(
+        &self,
+        _config: &crate::domain::config::settings::ProviderSettings,
+    ) -> Vec<Model> {
+        Vec::new()
+    }
+
+    fn retrieve_model(
+        &self,
+        _config: &crate::domain::config::settings::ProviderSettings,
+        _id: &str,
+    ) -> Result<Model> {
+        Err(anyhow::anyhow!("No client runtime configured"))
+    }
+
+    fn check_clients(
+        &self,
+        _config: &crate::domain::config::settings::ProviderSettings,
+    ) -> Result<()> {
+        Err(anyhow::anyhow!("No client runtime configured"))
+    }
+
+    fn init_client(
+        &self,
+        _settings: &Shared<crate::domain::config::settings::ProviderSettings>,
+        _model: Model,
+    ) -> Result<Box<dyn crate::domain::client::Client>> {
+        Err(anyhow::anyhow!("No client runtime configured"))
+    }
+
+    fn is_debug(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
 impl Default for Conversation {
     fn default() -> Self {
         Self {
@@ -68,6 +113,7 @@ impl Default for Conversation {
             is_delegate: false,
             delegate_subject: None,
             dev: Default::default(),
+            client_runtime: Arc::new(UnconfiguredClientRuntime),
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -97,6 +143,7 @@ impl Clone for Conversation {
             is_delegate: self.is_delegate,
             delegate_subject: self.delegate_subject.clone(),
             dev: self.dev.as_ref().map(|v| v.clone_box()),
+            client_runtime: self.client_runtime.clone(),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,
             last_context: self.last_context,
@@ -106,6 +153,26 @@ impl Clone for Conversation {
 }
 
 impl Conversation {
+    #[cfg(test)]
+    pub fn with_client_runtime(mut self, runtime: Arc<dyn ClientRuntime>) -> Self {
+        self.client_runtime = runtime;
+        self
+    }
+
+    pub(in crate::chat) fn list_models(&self) -> Vec<Model> {
+        self.client_runtime
+            .list_models(&self.settings.providers.read())
+    }
+
+    pub(in crate::chat) fn retrieve_model(&self, id: &str) -> Result<Model> {
+        self.client_runtime
+            .retrieve_model(&self.settings.providers.read(), id)
+    }
+
+    pub(in crate::chat) fn is_debug(&self) -> bool {
+        self.client_runtime.is_debug()
+    }
+
     pub fn state(&self) -> StateFlags {
         let mut flags = StateFlags::empty();
         if let Some(session) = &self.session {
@@ -138,12 +205,12 @@ impl Conversation {
     }
 
     pub(crate) fn load_session(&self, name: &str, path: &std::path::Path) -> Result<Session> {
-        // Clone so the read guard is dropped before `load_role` runs `retrieve_agent`,
-        // which may read `settings.providers` again (deadlocking if a writer is queued).
-        let providers = self.settings.providers.read().clone();
-        Session::load(&providers, name, path, |role_name| {
-            self.retrieve_agent(role_name).ok()
-        })
+        Session::load(
+            name,
+            path,
+            |model_id| self.retrieve_model(model_id),
+            |role_name| self.retrieve_agent(role_name).ok(),
+        )
     }
 
     /// Short display title for this conversation's chat tab:

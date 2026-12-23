@@ -8,7 +8,6 @@ use crate::domain::client::{
 use crate::domain::conversation::input_data::InputData;
 use crate::domain::session::messages::{Exchange, mask_old_tool_outputs};
 use crate::domain::session::state::Session;
-use crate::infra::client::init_client;
 use crate::infra::storage::attachments::Attachments;
 
 use anyhow::Result;
@@ -116,7 +115,7 @@ impl Input {
     }
 
     pub fn create_client(&self) -> Result<Box<dyn Client>> {
-        init_client(&self.config.settings.providers, self.role().model().clone())
+        self.config.init_client(self.role().model().clone())
     }
 
     pub fn prepare_completion_data(

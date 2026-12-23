@@ -109,7 +109,9 @@ fn prompt_dev_model_uses_client_reasoning_without_an_agent_override() {
     use crate::chat::FakeDevMode;
     use crate::domain::config::providers::{ModelData, ProviderEntry};
 
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+        crate::infra::client::InfraClientRuntime,
+    ));
     let mut listed = ModelData::new("base");
     listed.reasoning = Some(json!("low"));
     config.settings.providers.write().clients = vec![ProviderEntry::new("mock", vec![listed])];
@@ -180,7 +182,9 @@ fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Conversatio
     ];
     let mistral_config = ProviderEntry::new("mistral", models);
 
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+        crate::infra::client::InfraClientRuntime,
+    ));
     config.working_mode = WorkingMode::Repl;
     config.chat_model = chat_model.to_string();
     config.model = Model::new("mistral", model_name);
@@ -339,7 +343,9 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
 
 #[tokio::test]
 async fn compress_session_fails_cleanly_on_unknown_compress_model() {
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+        crate::infra::client::InfraClientRuntime,
+    ));
     let mut session = config.new_session(None);
     session
         .messages_mut()
@@ -358,13 +364,19 @@ async fn compress_session_fails_cleanly_on_unknown_compress_model() {
         msg.contains("Unable to resolve compress model 'unknown-client:unknown-model'"),
         "unexpected error: {msg}"
     );
+    assert!(
+        !msg.contains("No client runtime configured"),
+        "expected model lookup failure, got: {msg}"
+    );
 }
 
 #[test]
 fn test_set_working_mode_resolves_base_model() {
     use crate::domain::config::providers::{ModelData, ProviderEntry};
 
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+        crate::infra::client::InfraClientRuntime,
+    ));
     config.chat_model = "openai:gpt-4o".into();
     config.code_model = Some("openai:gpt-4o-mini".into());
     let openai_config = ProviderEntry::new(
@@ -386,7 +398,9 @@ fn test_set_working_mode_resolves_base_model() {
 fn entering_code_with_the_same_model_restores_client_reasoning() {
     use crate::domain::config::providers::{ModelData, ProviderEntry};
 
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+        crate::infra::client::InfraClientRuntime,
+    ));
     let mut listed = ModelData::new("base");
     listed.reasoning = Some(json!("low"));
     config.settings.providers.write().clients = vec![ProviderEntry::new("mock", vec![listed])];
@@ -644,7 +658,9 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     let session_path = dir.join("long.yaml");
     let _ = fs::remove_file(&session_path);
 
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+        crate::infra::client::InfraClientRuntime,
+    ));
     config.chat_model = "openai:gpt-4o".to_string();
     config.model = Model::new("openai", "gpt-4o");
     {
@@ -1052,7 +1068,10 @@ fn a_failed_turn_keeps_what_its_tools_did() {
 #[test]
 fn model_default_conversation_pins_mistral_models() {
     use crate::domain::config::settings::{ModelDefaults, Settings};
-    let config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    let config = Conversation::from_parts(
+        (Settings::default(), ModelDefaults::default()),
+        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+    );
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(
         config.code_model.as_deref(),
@@ -1066,15 +1085,18 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
     use crate::domain::config::settings::{ModelDefaults, Settings};
     // No user config: an empty chat model must resolve to the pinned default, not to
     // the first model the provider lists.
-    let mut config = Conversation::from_parts((
-        Settings::default(),
-        ModelDefaults {
-            chat: String::new(),
-            code: None,
-            compress: None,
-            sync_on_startup: false,
-        },
-    ));
+    let mut config = Conversation::from_parts(
+        (
+            Settings::default(),
+            ModelDefaults {
+                chat: String::new(),
+                code: None,
+                compress: None,
+                sync_on_startup: false,
+            },
+        ),
+        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+    );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
         vec![
@@ -1102,7 +1124,10 @@ fn code_model_default_uses_the_client_model_reasoning() {
     // In CODE/dev mode, setup_model keeps the reasoning configured for the selected model.
     let mut large = ModelData::new("mistral-large-latest");
     large.reasoning = Some(json!("low"));
-    let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    let mut config = Conversation::from_parts(
+        (Settings::default(), ModelDefaults::default()),
+        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+    );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
         vec![ModelData::new("mistral-small-latest"), large],
@@ -1125,7 +1150,10 @@ fn obj_2_code_mode_default_model_reasoning() {
     use crate::domain::config::providers::{ModelData, ProviderEntry};
     use crate::domain::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
 
-    let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    let mut config = Conversation::from_parts(
+        (Settings::default(), ModelDefaults::default()),
+        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+    );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
         vec![ModelData::new("mistral-large-latest")],
@@ -1181,4 +1209,127 @@ fn new_sessions_and_mode_switches_apply_per_mode_default_auto_mode() {
     conv.settings.set_auto_mode(AutoMode::Test);
     conv.use_session(Some("fresh-session")).unwrap();
     assert_eq!(conv.settings.auto_mode(), AutoMode::Normal);
+}
+
+#[test]
+fn load_session_resolves_model_through_client_runtime() {
+    use crate::domain::client::{Client, ClientRuntime};
+    use crate::domain::config::settings::{ProviderSettings, Shared};
+    use anyhow::Result;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct StubRuntime;
+
+    impl ClientRuntime for StubRuntime {
+        fn list_models(&self, _config: &ProviderSettings) -> Vec<Model> {
+            vec![]
+        }
+
+        fn retrieve_model(&self, _config: &ProviderSettings, id: &str) -> Result<Model> {
+            assert_eq!(id, "custom:virtual");
+            Ok(Model::new("custom", "virtual"))
+        }
+
+        fn check_clients(&self, _config: &ProviderSettings) -> Result<()> {
+            Ok(())
+        }
+
+        fn init_client(
+            &self,
+            _settings: &Shared<ProviderSettings>,
+            _model: Model,
+        ) -> Result<Box<dyn Client>> {
+            anyhow::bail!("unused in test")
+        }
+
+        fn is_debug(&self) -> bool {
+            false
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("penpen-load-runtime-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("saved.yaml");
+    std::fs::write(&path, "model: custom:virtual\nmessages: []\n").unwrap();
+
+    let conv = Conversation::default().with_client_runtime(Arc::new(StubRuntime));
+    let session = conv.load_session("saved", &path).unwrap();
+    assert_eq!(session.model().id(), "custom:virtual");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn app_context_dispatches_and_forks_with_client_runtime() {
+    use crate::domain::client::{Client, ClientRuntime};
+    use crate::domain::config::settings::{ProviderSettings, Shared};
+    use anyhow::Result;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, Default)]
+    struct RecordingRuntime {
+        retrieved: Mutex<Vec<String>>,
+        initialized: Mutex<Vec<String>>,
+    }
+
+    impl ClientRuntime for RecordingRuntime {
+        fn list_models(&self, _config: &ProviderSettings) -> Vec<Model> {
+            vec![]
+        }
+
+        fn retrieve_model(&self, _config: &ProviderSettings, id: &str) -> Result<Model> {
+            self.retrieved.lock().unwrap().push(id.to_string());
+            let (client, name) = id.split_once(':').unwrap_or(("custom", id));
+            Ok(Model::new(client, name))
+        }
+
+        fn check_clients(&self, _config: &ProviderSettings) -> Result<()> {
+            Ok(())
+        }
+
+        fn init_client(
+            &self,
+            _settings: &Shared<ProviderSettings>,
+            model: Model,
+        ) -> Result<Box<dyn Client>> {
+            self.initialized.lock().unwrap().push(model.id());
+            anyhow::bail!("stub init_client")
+        }
+
+        fn is_debug(&self) -> bool {
+            true
+        }
+    }
+
+    let runtime = Arc::new(RecordingRuntime::default());
+    let mut conv = Conversation::default().with_client_runtime(runtime.clone());
+    conv.chat_model = "custom:forked".to_string();
+    let ctx = AppContext::new(conv);
+
+    let model = ctx.retrieve_model("custom:direct").unwrap();
+    assert_eq!(model.id(), "custom:direct");
+
+    let Err(err) = ctx.init_client(model) else {
+        panic!("expected error from stub init_client");
+    };
+    assert_eq!(err.to_string(), "stub init_client");
+
+    let forked = ctx.fork_chat_tab();
+    assert!(Arc::ptr_eq(
+        &ctx.conversation.read().client_runtime,
+        &forked.conversation.read().client_runtime,
+    ));
+    assert_eq!(forked.conversation.read().model.id(), "custom:forked");
+    assert_eq!(
+        forked.retrieve_model("custom:from-fork").unwrap().id(),
+        "custom:from-fork"
+    );
+
+    assert_eq!(
+        *runtime.retrieved.lock().unwrap(),
+        vec!["custom:direct", "custom:forked", "custom:from-fork"]
+    );
+    assert_eq!(*runtime.initialized.lock().unwrap(), vec!["custom:direct"]);
+    assert!(forked.conversation.read().is_debug());
 }

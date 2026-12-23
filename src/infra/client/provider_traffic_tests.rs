@@ -4,23 +4,21 @@
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
 use super::known_models::ALL_PROVIDER_MODELS;
-use super::pipeline::fetch_models;
+use super::pipeline::{fetch_models, init_client};
 use super::providers::{find_provider, list_client_types};
 use crate::base::create_abort_signal;
 use crate::domain::client::{
     ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, ImageUrl, Message,
     MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseEvent,
-    ToolCall, ToolResult,
+    StreamCollector, ToolCall, ToolResult,
 };
 use crate::domain::client::{Client, StreamSink};
 use crate::domain::config::providers::{ModelData, ProviderEntry};
 use crate::domain::config::settings::{ProviderSettings, Shared};
-use crate::infra::client::{SseHandler, init_client};
 
 use anyhow::Result;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc::unbounded_channel;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -249,13 +247,21 @@ async fn chat_case(client: &dyn Client, data: ChatCompletionsData, reply: Reply)
 
 async fn stream_case(client: &dyn Client, reply: Reply) -> Value {
     let server = serve_once(reply);
-    let (tx, mut rx) = unbounded_channel();
-    let mut handler = SseHandler::new(tx, create_abort_signal());
+    let mut events = Vec::new();
+    let mut handler = StreamCollector::new(
+        |event| {
+            events.push(event);
+            Ok(())
+        },
+        create_abort_signal(),
+    );
     let sent = send_chat_streaming(client, &mut handler, rich_chat(true)).await;
     let output = handler.into_output();
     let mut shown = String::new();
-    while let Ok(SseEvent::Text(v) | SseEvent::Thinking(v)) = rx.try_recv() {
-        shown.push_str(&v);
+    for event in events {
+        if let SseEvent::Text(v) | SseEvent::Thinking(v) = event {
+            shown.push_str(&v);
+        }
     }
     assert_eq!(shown, output.text);
     let usage = output.input_tokens.map(|_| usage(&output));

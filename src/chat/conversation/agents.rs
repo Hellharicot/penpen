@@ -2,7 +2,6 @@
 use crate::base::ensure_parent_exists;
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::ui_port::{self as ui, say};
-use crate::infra::client::retrieve_model;
 use crate::infra::storage::agents::{agent_text, check_agent_name, has_agent, is_built_in};
 use crate::infra::storage::paths;
 use crate::infra::sys::edit_file;
@@ -81,9 +80,7 @@ impl Conversation {
         let mut agent = Role::new(name, &text);
         let current_model = self.current_model().clone();
         let mut model = match agent.model_id() {
-            Some(id) if id != current_model.id() => {
-                retrieve_model(&self.settings.providers.read(), id)?
-            }
+            Some(id) if id != current_model.id() => self.retrieve_model(id)?,
             Some(_) => current_model,
             None => {
                 if agent.temperature().is_none() {

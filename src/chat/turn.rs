@@ -4,16 +4,38 @@ use super::tools::{DelegateFn, eval_input_calls_with_delegate};
 use crate::base::{AbortSignal, wait_abort_signal};
 use crate::chat::{AppContext, Editor, Input, Request, RoleLike, Shown, check_invalid_streak};
 use crate::domain::client::{
-    ChatCompletionsOutput, Client, SplitThinking, SseEvent, StreamSink, ToolResult,
+    ChatCompletionsOutput, Client, SplitThinking, SseEvent, StreamCollector, StreamSink, ToolResult,
 };
 use crate::domain::ui_port::{render_error, say, show};
-use crate::infra::client::SseHandler;
 use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::{Context, Result, bail};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use std::time::Duration;
+
+/// Builds a `StreamCollector` that forwards reply events over `sender`, warning on
+/// a closed receiver for `SseEvent::Done` unless the turn was aborted.
+pub fn sse_handler(
+    sender: UnboundedSender<SseEvent>,
+    abort_signal: AbortSignal,
+) -> StreamCollector<impl FnMut(SseEvent) -> Result<()> + Send> {
+    let signal = abort_signal.clone();
+    StreamCollector::new(
+        move |event| {
+            let is_done = matches!(event, SseEvent::Done);
+            sender
+                .send(event)
+                .inspect_err(|_| {
+                    if is_done && !signal.aborted() {
+                        log::warn!("Failed to send SseEvent:Done");
+                    }
+                })
+                .with_context(|| "Failed to send a piece of the reply")
+        },
+        abort_signal,
+    )
+}
 
 /// A model does not always say that it had more to tell.
 pub const ANSWER_CUT: &str = "The answer is incomplete: the model reached its limit";
@@ -156,7 +178,7 @@ async fn call_chat_completions_streaming_with(
     delegate_fn: Option<DelegateFn>,
 ) -> Result<(String, Vec<ToolResult>)> {
     let (tx, rx) = unbounded_channel();
-    let mut handler = SseHandler::new(tx, abort_signal.clone());
+    let mut handler = sse_handler(tx, abort_signal.clone());
 
     let show = async {
         match &input.context().editor {
@@ -475,5 +497,26 @@ mod tests {
         assert_eq!(tool_results.len(), 1);
         let usage = config.conversation.read().dev.as_ref().unwrap().usage();
         assert_eq!((usage.input_tokens, usage.output_tokens), (7, 3));
+    }
+
+    #[test]
+    fn sse_handler_preserves_send_error_cause_until_aborted() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        drop(rx);
+        let signal = create_abort_signal();
+        let mut handler = super::sse_handler(tx, signal.clone());
+
+        let err = handler.text("chunk").unwrap_err();
+        assert_eq!(err.to_string(), "Failed to send a piece of the reply");
+        assert!(
+            err.source()
+                .is_some_and(|src| src.to_string().contains("channel closed")),
+            "expected SendError source, got: {err:?}"
+        );
+
+        signal.set_ctrlc();
+        assert!(handler.text("after abort").is_ok());
+        handler.done();
+        assert_eq!(handler.into_output().text, "chunkafter abort");
     }
 }

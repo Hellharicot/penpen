@@ -627,16 +627,15 @@ mod tests {
     use crate::base::create_abort_signal;
     use crate::domain::client::{
         ChatCompletionsData, ChatCompletionsOutput, ImageUrl, Message, MessageContent,
-        MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolCall, ToolResult,
+        MessageContentPart, MessageContentToolCalls, MessageRole, Model, StreamCollector, ToolCall,
+        ToolResult,
     };
-    use crate::infra::client::SseHandler;
     use crate::infra::client::providers::stream_writer::StreamWriter;
     use crate::infra::client::providers::wire_format::ChatFormat;
 
     use anyhow::Result;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
-    use tokio::sync::mpsc::unbounded_channel;
 
     fn text(role: MessageRole, text: &str) -> Message {
         Message::new(role, MessageContent::Text(text.into()))
@@ -662,8 +661,7 @@ mod tests {
     }
 
     fn stream(events: Vec<Value>) -> Result<ChatCompletionsOutput> {
-        let (tx, _rx) = unbounded_channel();
-        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut handler = StreamCollector::new(|_| Ok(()), create_abort_signal());
         let mut parser = ClaudeFormat.stream_parser();
         let mut writer = StreamWriter::new(&mut handler);
         for event in events {

@@ -6,7 +6,6 @@ use crate::chat::{Conversation, RoleLike};
 use crate::domain::config::settings::StatusSegment;
 use crate::domain::conversation::usage::{cache_hit_rate, format_cost};
 use crate::domain::ui_port;
-use crate::infra::client::retrieve_model;
 use crate::infra::sys::current_branch;
 
 use std::collections::HashMap;
@@ -142,7 +141,7 @@ impl Conversation {
                 .as_ref()
                 .and_then(|v| v.model_id())
                 .unwrap_or_else(|| self.code_model_id());
-            retrieve_model(&self.settings.providers.read(), model_id)
+            self.retrieve_model(model_id)
                 .unwrap_or_else(|_| self.base_model())
         } else {
             role.model().clone()

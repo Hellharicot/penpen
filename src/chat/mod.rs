@@ -36,6 +36,7 @@ pub use self::tools::eval_input_calls;
 pub use self::tools::{check_invalid_streak, eval_tool_calls};
 pub use self::turn::{
     ANSWER_CUT, call_chat_completions, call_chat_completions_streaming, chat_completions,
+    sse_handler,
 };
 pub use crate::domain::conversation::dev_mode::DevMode;
 #[cfg(test)]

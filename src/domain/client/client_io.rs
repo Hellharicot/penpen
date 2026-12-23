@@ -4,7 +4,28 @@ use super::model::Model;
 use super::stream_handler::StreamSink;
 use super::tool::{FunctionDeclaration, ToolCall};
 
+use crate::domain::config::settings::{ProviderSettings, Shared};
+
 use anyhow::Result;
+
+use std::fmt::Debug;
+
+/// Resolves configured models, builds provider clients, and reports transport debug state.
+pub trait ClientRuntime: Debug + Send + Sync {
+    fn list_models(&self, config: &ProviderSettings) -> Vec<Model>;
+
+    fn retrieve_model(&self, config: &ProviderSettings, id: &str) -> Result<Model>;
+
+    fn check_clients(&self, config: &ProviderSettings) -> Result<()>;
+
+    fn init_client(
+        &self,
+        settings: &Shared<ProviderSettings>,
+        model: Model,
+    ) -> Result<Box<dyn Client>>;
+
+    fn is_debug(&self) -> bool;
+}
 
 #[async_trait::async_trait]
 pub trait Client: Sync + Send {

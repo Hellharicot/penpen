@@ -22,7 +22,7 @@ use crate::chat::{AppContext, Conversation, Input, is_internal_agent_name, list_
 use crate::domain::config::WorkingMode;
 use crate::domain::ui_port::{self, Kind, render_error};
 use crate::harness::agents::tools::HarnessTools;
-use crate::infra::client::{list_models, set_debug};
+use crate::infra::client::{InfraClientRuntime, list_models, set_debug};
 use crate::infra::storage::ui_state::UiState;
 use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
 use crate::infra::storage::{load_env_file, log_config, paths};
@@ -88,9 +88,13 @@ async fn main() -> Result<()> {
         true => WorkingMode::Dev,
         false => WorkingMode::Repl,
     };
-    let config = AppContext::new(Conversation::init(working_mode, is_query)?)
-        .with_native_tools(Arc::new(HarnessTools))
-        .with_renderer(Arc::new(TerminalRenderer));
+    let config = AppContext::new(Conversation::init(
+        working_mode,
+        is_query,
+        Arc::new(InfraClientRuntime),
+    )?)
+    .with_native_tools(Arc::new(HarnessTools))
+    .with_renderer(Arc::new(TerminalRenderer));
     if let Err(err) = run(config, cli, first_message).await {
         render_error(err);
         std::process::exit(1);

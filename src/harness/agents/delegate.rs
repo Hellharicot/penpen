@@ -6,7 +6,7 @@
 use crate::base::{AbortSignal, strip_think_tag, wait_abort_signal};
 use crate::chat::{
     ANSWER_CUT, AppContext, Request, RoleLike, compress_code_session, eval_tool_calls,
-    patch_messages_with_date,
+    patch_messages_with_date, sse_handler,
 };
 use crate::domain::client::{
     ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
@@ -24,7 +24,6 @@ use crate::harness::agents::tester_turn::TesterTurn;
 use crate::harness::board::backlog::{BacklogTask, validate_dispatch_task};
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 use crate::harness::flow::routing::{is_aborted, is_caller_asked};
-use crate::infra::client::{SseHandler, init_client, retrieve_model};
 use crate::infra::tools::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::infra::tools::shell::{describe_listed_commands, is_oracle_tool};
 use crate::infra::tools::web_search::describe_web_search;
@@ -460,7 +459,7 @@ async fn subagent_stream_once(
 ) -> Result<crate::domain::client::ChatCompletionsOutput> {
     let (tx, rx) = unbounded_channel();
     let signal = abort_signal.unwrap_or_else(crate::base::create_abort_signal);
-    let mut handler = SseHandler::new(tx, signal.clone());
+    let mut handler = sse_handler(tx, signal.clone());
     let (send_ret, render_ret) = tokio::join!(
         async {
             tokio::select! {
@@ -626,15 +625,21 @@ pub fn note_interruption(messages: &mut Vec<Message>) {
 
 /// The active pilot's model from the provider settings, with its optional reasoning override.
 fn resolve_subagent_model(config: &AppContext) -> Result<Model> {
-    let cfg = config.conversation.read();
-    let state = dev_state(&cfg);
-    let model_id = state
-        .pilot_model
-        .clone()
-        .unwrap_or_else(|| cfg.code_model_id().to_string());
-    let mut model = retrieve_model(&cfg.settings.providers.read(), &model_id)
+    let (model_id, pilot_reasoning) = {
+        let cfg = config.conversation.read();
+        let state = dev_state(&cfg);
+        (
+            state
+                .pilot_model
+                .clone()
+                .unwrap_or_else(|| cfg.code_model_id().to_string()),
+            state.pilot_reasoning.clone(),
+        )
+    };
+    let mut model = config
+        .retrieve_model(&model_id)
         .context("Unable to resolve dev model for sub-agent")?;
-    if let Some(reasoning) = state.pilot_reasoning.clone() {
+    if let Some(reasoning) = pilot_reasoning {
         model.data_mut().reasoning = Some(reasoning);
     }
     Ok(model)
@@ -783,7 +788,7 @@ pub(crate) async fn run_subagent_session_inner(
 ) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
     let _pilot_guard = SubagentPilotGuard::new(config, role);
     let model = resolve_subagent_model(config)?;
-    let client = init_client(&config.settings.providers, model.clone())?;
+    let client = config.init_client(model.clone())?;
     session.set_model(model.clone());
 
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
@@ -1715,6 +1720,8 @@ mod tests {
         use crate::domain::config::providers::{ModelData, ProviderEntry};
 
         let config = AppContext::default();
+        config.conversation.write().client_runtime =
+            std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         let mut base = ModelData::new("base");
         base.reasoning = Some(json!("low"));
         let mut other = ModelData::new("other");
@@ -1776,6 +1783,8 @@ mod tests {
         use crate::domain::config::settings::AgentSettings;
 
         let config = AppContext::default();
+        config.conversation.write().client_runtime =
+            std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         let mut listed = ModelData::new("base");
         listed.reasoning = Some(json!("low"));
         config.settings.providers.write().clients = vec![ProviderEntry::new("mock", vec![listed])];
@@ -1946,6 +1955,8 @@ mod tests {
         use crate::domain::session::state::Session;
 
         let config = AppContext::default();
+        config.conversation.write().client_runtime =
+            std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
         {
@@ -1964,11 +1975,7 @@ mod tests {
             },
         );
 
-        let model = crate::infra::client::retrieve_model(
-            &config.settings.providers.read(),
-            "openai:gpt-4o",
-        )
-        .unwrap();
+        let model = config.retrieve_model("openai:gpt-4o").unwrap();
         let make_session = || {
             let mut s = Session::default();
             s.push_message(Message::new(
@@ -2024,6 +2031,8 @@ mod tests {
         use crate::domain::session::state::Session;
 
         let config = AppContext::default();
+        config.conversation.write().client_runtime =
+            std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
         {

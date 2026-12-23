@@ -8,7 +8,7 @@ use crate::chat::{
     run_turn,
 };
 use crate::domain::config::WorkingMode;
-use crate::infra::client::list_models;
+use crate::infra::client::{InfraClientRuntime, list_models};
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -42,8 +42,9 @@ impl Session {
         root: PathBuf,
     ) -> Result<Self> {
         // Read again for each session, so a new chat has the changes of the configuration.
-        let mut conversation = Conversation::init(WorkingMode::Repl, false)
-            .context("PenPen is not set up: run `penpen` once in a terminal")?;
+        let mut conversation =
+            Conversation::init(WorkingMode::Repl, false, Arc::new(InfraClientRuntime))
+                .context("PenPen is not set up: run `penpen` once in a terminal")?;
         conversation.workdir = Some(root.clone());
         conversation
             .use_tools

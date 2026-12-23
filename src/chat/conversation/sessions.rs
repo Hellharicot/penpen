@@ -824,6 +824,7 @@ mod tests {
         ));
         session.update_tokens();
         config.session = Some(session);
+        config.client_runtime = std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         let global = AppContext::new(config);
 
         compress_session(&global).await.unwrap();
@@ -889,6 +890,7 @@ mod tests {
             ));
         session.update_tokens();
         config.session = Some(session);
+        config.client_runtime = std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         AppContext::new(config)
     }
 
@@ -970,6 +972,7 @@ mod tests {
         ));
         session.update_tokens();
         config.session = Some(session);
+        config.client_runtime = std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
         let global = AppContext::new(config);
 
         compress_session(&global).await.unwrap();
@@ -1031,7 +1034,9 @@ mod tests {
             Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
         };
 
-        let config = Conversation::default();
+        let config = Conversation::default().with_client_runtime(std::sync::Arc::new(
+            crate::infra::client::InfraClientRuntime,
+        ));
         config.settings.run.write().echo = true;
         config.settings.sessions.write().compress_threshold = 1;
         config.settings.sessions.write().compress_keep_last = 1;

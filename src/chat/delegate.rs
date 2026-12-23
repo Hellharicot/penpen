@@ -135,10 +135,21 @@ fn fresh_context(context: &AppContext) -> AppContext {
         temperature: caller.temperature,
         top_p: caller.top_p,
         use_tools: caller.use_tools.clone(),
+        info_flag: false,
+        working_mode: crate::domain::config::WorkingMode::Repl,
         model: caller.model.clone(),
+        last_message: None,
+        attachments: None,
+        session: None,
         workdir: caller.workdir.clone(),
         is_delegate: true,
-        ..Default::default()
+        delegate_subject: None,
+        dev: None,
+        client_runtime: caller.client_runtime.clone(),
+        last_turn_usage: None,
+        is_turn_over: false,
+        last_context: None,
+        base_model_cache: Default::default(),
     };
     let editor = context.editor.clone();
     AppContext {
@@ -277,6 +288,10 @@ mod tests {
             let loaded = "web".to_string();
             context.tool_registry.write().active_toolkits.insert(loaded);
             let callee = fresh_context(&context);
+            assert!(std::sync::Arc::ptr_eq(
+                &context.conversation.read().client_runtime,
+                &callee.conversation.read().client_runtime,
+            ));
             assert!(callee.renderer.is_some());
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
             callee.conversation.write().use_agent("worker").unwrap();

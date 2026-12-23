@@ -281,11 +281,10 @@ impl ToolCallDeltas {
 mod tests {
     use super::ToolCallDeltas;
     use crate::base::create_abort_signal;
-    use crate::infra::client::SseHandler;
+    use crate::domain::client::StreamCollector;
     use crate::infra::client::providers::stream_writer::StreamWriter;
 
     use serde_json::{Value, json};
-    use tokio::sync::mpsc::unbounded_channel;
 
     #[test]
     fn arguments_that_are_not_json_are_kept_to_be_told() {
@@ -296,8 +295,7 @@ mod tests {
     }
 
     fn assemble(pieces: &[Value]) -> Value {
-        let (tx, _rx) = unbounded_channel();
-        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut handler = StreamCollector::new(|_| Ok(()), create_abort_signal());
         let mut writer = StreamWriter::new(&mut handler);
         let mut deltas = ToolCallDeltas::default();
         for piece in pieces {

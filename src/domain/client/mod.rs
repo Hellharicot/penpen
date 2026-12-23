@@ -1,11 +1,13 @@
 pub mod client_io;
+pub mod collector;
 pub mod message;
 pub mod model;
 pub mod stream_handler;
 pub mod thinking;
 pub mod tool;
 
-pub use self::client_io::{ChatCompletionsData, ChatCompletionsOutput, Client};
+pub use self::client_io::{ChatCompletionsData, ChatCompletionsOutput, Client, ClientRuntime};
+pub use self::collector::StreamCollector;
 pub use self::message::{
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
     extract_system_message,
