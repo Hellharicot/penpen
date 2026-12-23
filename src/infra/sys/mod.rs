@@ -2,6 +2,7 @@ pub mod clipboard;
 pub mod command;
 pub mod complete_path;
 pub mod editor;
+pub mod files;
 pub mod git;
 pub mod loader;
 pub mod request;

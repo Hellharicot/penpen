@@ -7,7 +7,7 @@ use crate::chat::{
     AppContext, Conversation, Delegated, Editor, Input, call_chat_completions,
     call_chat_completions_streaming, has_agent,
 };
-use crate::domain::function::truncate_tool_output;
+use crate::domain::tools::truncate_tool_output;
 use crate::domain::ui_port::say;
 
 use anyhow::{Context, Result, bail};

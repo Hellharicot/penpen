@@ -1,9 +1,9 @@
 //! The agent the current session talks with.
 use crate::base::ensure_parent_exists;
-use crate::chat::agents::{agent_text, check_agent_name, has_agent, is_built_in};
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::client::retrieve_model;
+use crate::infra::storage::agents::{agent_text, check_agent_name, has_agent, is_built_in};
 use crate::infra::storage::paths;
 use crate::infra::sys::edit_file;
 

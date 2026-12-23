@@ -1,6 +1,4 @@
 use super::delegate_spec::delegate_declaration;
-use super::input_data::InputData;
-use crate::chat::attachments::Attachments;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::{Exchange, Session, mask_old_tool_outputs};
 use crate::chat::{AppContext, Conversation, patch_messages, patch_messages_with_date};
@@ -8,7 +6,9 @@ use crate::domain::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageContentToolCalls,
     MessageRole, Model, ToolResult,
 };
+use crate::domain::conversation::input_data::InputData;
 use crate::infra::client::{Client, init_client};
+use crate::infra::storage::attachments::Attachments;
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};

@@ -1,6 +1,6 @@
 use crate::chat::Conversation;
-use crate::chat::input_data::InputData;
 use crate::domain::client::ToolResult;
+use crate::domain::conversation::input_data::InputData;
 
 use anyhow::Result;
 

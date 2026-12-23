@@ -3,7 +3,7 @@ use super::delegate_spec::DELEGATE;
 use crate::base::{AbortSignal, wait_abort_signal};
 use crate::chat::{AppContext, Input, Proposal, Shown, ask_editor};
 use crate::domain::client::{ToolCall, ToolResult};
-use crate::domain::function::{format_tool_detail, truncate_tool_output};
+use crate::domain::tools::{format_tool_detail, truncate_tool_output};
 use crate::domain::ui_port;
 use crate::infra::tools::external::{ToolCommand, run_tool_command};
 use crate::infra::tools::web_fetch::{WEB_FETCH, eval_web_fetch};
@@ -88,7 +88,7 @@ async fn eval_calls(
             context,
             "tool_call",
             &call.name,
-            &crate::chat::activity::preview(&call.arguments, 120),
+            &crate::infra::storage::activity::preview(&call.arguments, 120),
             "",
             0,
             0,
@@ -129,7 +129,7 @@ async fn eval_calls(
             context,
             "tool_result",
             &call.name,
-            &crate::chat::activity::preview(&output, 200),
+            &crate::infra::storage::activity::preview(&output, 200),
             "",
             0,
             0,
@@ -331,7 +331,7 @@ mod tests {
     use crate::chat::{AppContext, Input};
     use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
     use crate::domain::config::settings::Settings;
-    use crate::domain::function::Toolkit;
+    use crate::domain::tools::Toolkit;
     use crate::infra::storage::tools::load_toolkits;
 
     use parking_lot::Mutex;

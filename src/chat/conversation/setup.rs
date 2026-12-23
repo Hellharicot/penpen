@@ -1,7 +1,7 @@
 use crate::chat::Conversation;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{ModelDefaults, Settings};
-use crate::domain::function::Toolkit;
+use crate::domain::tools::Toolkit;
 use crate::infra::client::{check_clients, list_models};
 use crate::infra::storage::file::load_settings;
 use crate::infra::storage::paths;

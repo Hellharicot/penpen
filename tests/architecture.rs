@@ -67,8 +67,11 @@ fn macros_are_imported_by_name() {
 fn leaf_modules_do_not_take_the_whole_app_context() {
     let leaf_paths = [
         "domain/client/",
+        "domain/commands/",
         "domain/config/",
-        "domain/function/",
+        "domain/conversation/",
+        "domain/session/",
+        "domain/tools/",
         "infra/client/",
         "infra/storage/",
         "infra/tools/",

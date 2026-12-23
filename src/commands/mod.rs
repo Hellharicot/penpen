@@ -10,10 +10,8 @@ mod agent;
 mod completer;
 pub(crate) mod dev;
 mod dispatch;
-mod files;
 mod general;
 mod menu;
-mod parse;
 mod reply;
 mod send;
 mod session;
@@ -26,8 +24,7 @@ pub use self::dispatch::{
     REPL_COMMANDS, canonical_command, is_concurrent_plain_command, run_plain_command,
     run_repl_command_flow,
 };
-pub use self::files::extract_at_mention_paths;
-pub use self::parse::parse_command;
 pub use self::reply::manage_attachments;
 pub use self::send::send_message;
 pub use self::types::Flow;
+pub use crate::domain::commands::parse::parse_command;

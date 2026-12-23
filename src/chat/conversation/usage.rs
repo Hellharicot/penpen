@@ -1,8 +1,8 @@
 //! What requests spend. Each one is recorded by `record_request`, whoever made it, and shown as
 //! three figures: the turn, the totals, and the context, which is only that of the last request.
 use crate::chat::Conversation;
-use crate::chat::usage::{ContextSize, Request, TokenUsage};
 use crate::domain::client::{ChatCompletionsOutput, Model};
+use crate::domain::conversation::usage::{ContextSize, Request, TokenUsage};
 
 impl Conversation {
     /// Returns what it spent, if the provider said.
@@ -80,11 +80,11 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use crate::chat::usage::{
-        ContextSize, Request, cache_hit_rate, cost_delta, format_cost, token_delta,
-    };
     use crate::chat::{Conversation, FakeDevMode};
     use crate::domain::client::{ChatCompletionsOutput, Model};
+    use crate::domain::conversation::usage::{
+        ContextSize, Request, cache_hit_rate, cost_delta, format_cost, token_delta,
+    };
 
     #[test]
     fn cache_hit_rate_is_cached_over_input() {

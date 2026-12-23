@@ -1,6 +1,6 @@
 //! The schema of the `delegate` tool, separate from running a delegated turn.
-use crate::chat::agents::{agent_description, has_agent};
 use crate::domain::client::FunctionDeclaration;
+use crate::infra::storage::agents::{agent_description, has_agent};
 
 pub const DELEGATE: &str = "delegate";
 const DECLARATION: &str = include_str!("../../assets/tools/delegate.yaml");

@@ -7,7 +7,6 @@ use super::modal::render_diff_window;
 use super::style::to_ratatui_style;
 use crate::base::icons::{ATTACH, AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
 use crate::base::style::{Color, Role, Style};
-use crate::commands::extract_at_mention_paths;
 use crate::domain::config::settings::{AutoMode, StatusSegment};
 use crate::harness::flow::progress::{
     DeliverableStage, FinalReviewStage, HarnessProgress, IncrementStage, ObjectiveStage, TaskStage,
@@ -1821,7 +1820,7 @@ fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, masco
 fn collect_attached_preview(app: &TuiApp) -> Vec<String> {
     let mut list = app.status.attachments.clone();
     if !app.input.is_empty() {
-        for path in extract_at_mention_paths(&app.input.text()) {
+        for path in (app.extract_at_mentions)(&app.input.text()) {
             if !list.contains(&path) {
                 list.push(path);
             }

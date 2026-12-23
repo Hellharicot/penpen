@@ -429,6 +429,8 @@ pub struct QueuedPrompt {
     pub global: bool,
 }
 
+pub type AtMentionExtractor = std::sync::Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
 pub struct TuiApp {
     pub buffers: [CircuitBuffer; CircuitId::COUNT],
     pub chat_tabs: Vec<ChatTab>,
@@ -478,6 +480,7 @@ pub struct TuiApp {
     pub quit_requested: bool,
     pub should_quit: bool,
     pub last_view_height: usize,
+    pub extract_at_mentions: AtMentionExtractor,
 }
 
 impl TuiApp {
@@ -528,6 +531,7 @@ impl TuiApp {
             quit_requested: false,
             should_quit: false,
             last_view_height: 20,
+            extract_at_mentions: std::sync::Arc::new(|_| Vec::new()),
         }
     }
 

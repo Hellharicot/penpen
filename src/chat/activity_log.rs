@@ -1,7 +1,9 @@
 //! Logging CHAT events using the active `AppContext` and `Conversation`.
-use super::activity::{DEFAULT_CHAT_ROLE, activity_log_enabled, ensure_chat_log_dir, log_event_in};
 use crate::base::activity::current_rss_kb;
 use crate::chat::{AppContext, Conversation};
+use crate::infra::storage::activity::{
+    DEFAULT_CHAT_ROLE, activity_log_enabled, ensure_chat_log_dir, log_event_in,
+};
 
 use anyhow::Result;
 
@@ -146,9 +148,9 @@ pub fn log_rss_event(context: &AppContext, event: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::activity::ChatActivityLog;
     use super::{activity_log_enabled, role_for, should_log, subject_for, subject_for_context};
     use crate::chat::{AppContext, Conversation, RoleLike};
+    use crate::infra::storage::activity::ChatActivityLog;
 
     use std::path::PathBuf;
 

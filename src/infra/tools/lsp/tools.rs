@@ -5,7 +5,7 @@ use super::symbols::{Query, Symbol};
 use crate::base::AbortSignal;
 use crate::domain::client::FunctionDeclaration;
 use crate::domain::config::settings::{HarnessSettings, LanguageServerConfig, Settings};
-use crate::domain::function::truncate_tool_output_with;
+use crate::domain::tools::truncate_tool_output_with;
 use crate::infra::tools::command_runner::run_cancellable;
 use crate::infra::tools::dotfiles;
 

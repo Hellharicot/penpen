@@ -1,10 +1,9 @@
 //! Tokens and cost spent in a session, including by the tools that call models.
 use super::state::Session;
-use crate::chat::conversation::ContextSize;
-use crate::chat::role::RoleLike;
+use crate::domain::conversation::role::RoleLike;
+use crate::domain::conversation::usage::ContextSize;
 
-pub(in crate::chat) const SOME_WITHOUT_PRICE: &str =
-    "without the requests that have no known price";
+pub(crate) const SOME_WITHOUT_PRICE: &str = "without the requests that have no known price";
 const ESTIMATED: &str = "estimated with the price of the current model";
 
 impl Session {
@@ -28,7 +27,7 @@ impl Session {
 
     /// Sessions did not always keep their cost: the best guess is the price of their model, and
     /// is said to be one. A request without a price is not guessed, as it had another model.
-    pub(super) fn guess_missing_cost(&mut self) {
+    pub(crate) fn guess_missing_cost(&mut self) {
         if self.total_cost_usd.is_some() || self.cost_is_incomplete || self.total_input_tokens == 0
         {
             return;

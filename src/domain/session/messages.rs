@@ -1,7 +1,7 @@
 //! The messages of a session, and what is sent to the model.
 use super::state::Session;
-use crate::chat::role::Role;
 use crate::domain::client::{Message, MessageContent, MessageContentToolCalls, MessageRole};
+use crate::domain::conversation::role::Role;
 
 use anyhow::Result;
 
@@ -306,8 +306,6 @@ mod tests {
 
     #[test]
     fn what_was_compressed_is_never_sent_again() {
-        use crate::chat::input::Input;
-
         let mut session = Session::default();
         for i in 1..=6 {
             session.messages.push(Message::new(
@@ -325,8 +323,16 @@ mod tests {
         assert_eq!(session.messages.len(), 3);
         assert_eq!(session.compressed_messages.len(), 10);
 
-        let input = Input::from_str(&crate::AppContext::default(), "nouveau", None);
-        let built = session.build_messages(input.exchange());
+        let role = Role::default();
+        let data_urls = HashMap::new();
+        let exchange = Exchange {
+            role: &role,
+            content: MessageContent::Text("nouveau".into()),
+            tool_rounds: &[],
+            data_urls: &data_urls,
+            regenerate: false,
+        };
+        let built = session.build_messages(exchange);
 
         let texts: Vec<String> = built.iter().map(|m| m.content.to_text()).collect();
         assert_eq!(texts, ["summary", "msg6", "reply6", "nouveau"]);

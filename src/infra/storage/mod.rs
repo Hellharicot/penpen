@@ -1,8 +1,12 @@
+pub mod activity;
+pub mod agents;
+pub mod attachments;
 pub mod clients;
 pub(crate) mod env;
 pub(crate) mod file;
 pub mod logging;
 pub mod paths;
+pub mod session;
 pub mod tools;
 pub mod ui_state;
 pub mod watcher;

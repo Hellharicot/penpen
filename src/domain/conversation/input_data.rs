@@ -1,26 +1,27 @@
 //! The pure data of a chat input, without the live `AppContext`.
-use crate::chat::role::Role;
-use crate::chat::session::{Exchange, Session};
 use crate::domain::client::{
     ImageUrl, MessageContent, MessageContentPart, MessageContentToolCalls,
 };
+use crate::domain::conversation::role::Role;
+use crate::domain::session::messages::Exchange;
+use crate::domain::session::state::Session;
 
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct InputData {
-    pub(super) text: String,
+    pub(crate) text: String,
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) raw: (String, Vec<String>),
-    pub(super) last_reply: Option<String>,
-    pub(super) regenerate: bool,
-    pub(super) medias: Vec<String>,
-    pub(super) data_urls: HashMap<String, String>,
+    pub(crate) raw: (String, Vec<String>),
+    pub(crate) last_reply: Option<String>,
+    pub(crate) regenerate: bool,
+    pub(crate) medias: Vec<String>,
+    pub(crate) data_urls: HashMap<String, String>,
     /// One after the other.
-    pub(super) tool_rounds: Vec<MessageContentToolCalls>,
-    pub(super) role: Role,
-    pub(super) with_session: bool,
-    pub(super) with_agent: bool,
+    pub(crate) tool_rounds: Vec<MessageContentToolCalls>,
+    pub(crate) role: Role,
+    pub(crate) with_session: bool,
+    pub(crate) with_agent: bool,
 }
 
 impl InputData {

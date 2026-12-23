@@ -1,8 +1,8 @@
 //! The agent a session talks with.
 use super::state::Session;
 use crate::base::convert_option_string;
-use crate::chat::role::{Role, RoleLike};
 use crate::domain::client::Model;
+use crate::domain::conversation::role::{Role, RoleLike};
 
 impl Session {
     pub fn set_role(&mut self, role: Role) {
@@ -32,7 +32,7 @@ impl Session {
 impl RoleLike for Session {
     fn to_role(&self) -> Role {
         let role_name = self.role_name.as_deref().unwrap_or_default();
-        let mut role = Role::new(role_name, &self.role_prompt);
+        let mut role = Role::parse(role_name, &self.role_prompt);
         role.sync(self);
         role.set_compress_threshold(self.compress_threshold);
         role.set_compress_keep_last(self.compress_keep_last);

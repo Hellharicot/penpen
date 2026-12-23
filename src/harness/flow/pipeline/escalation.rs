@@ -2,7 +2,7 @@
 use crate::base::AbortSignal;
 use crate::base::icons::{COMMENT, EDIT, OK, PAUSED};
 use crate::chat::AppContext;
-use crate::domain::function::truncate_tool_output_with;
+use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::{choose, edit_text, say, show};
 use crate::harness::agents::blackboard_tools::eval_blackboard_tool;
 use crate::harness::agents::lead;

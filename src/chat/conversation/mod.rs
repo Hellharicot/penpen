@@ -23,6 +23,6 @@ pub(crate) use self::sessions::ConversationQuitPlan;
 #[cfg(test)]
 pub(crate) use self::sessions::with_test_sessions_dir;
 pub use self::state::Conversation;
-pub use crate::chat::usage::ContextSize;
+pub use crate::domain::conversation::usage::ContextSize;
 #[cfg(test)]
-pub use crate::chat::usage::cache_hit_rate;
+pub use crate::domain::conversation::usage::cache_hit_rate;

@@ -7,7 +7,7 @@ use super::reading_git::reading_git;
 use crate::base::AbortSignal;
 use crate::domain::client::FunctionDeclaration;
 use crate::domain::config::settings::{HarnessSettings, Settings};
-use crate::domain::function::truncate_tool_output_with;
+use crate::domain::tools::truncate_tool_output_with;
 #[cfg(test)]
 use crate::infra::sys::git_command;
 

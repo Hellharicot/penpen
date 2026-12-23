@@ -1,18 +1,18 @@
 //! Showing a session's history in the terminal, and how full its context is.
-use super::compress::{
-    SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
-};
-use super::state::Session;
 use crate::base::{extract_think_tag, strip_think_tag};
-use crate::chat::attachments::resolve_data_url;
-use crate::chat::message_display::render_input;
 #[cfg(test)]
 use crate::chat::role::RoleLike;
-#[cfg(test)]
-use crate::chat::usage::format_cost;
 use crate::domain::client::{Message, MessageContent, MessageRole};
-use crate::domain::function::format_tool_detail;
+use crate::domain::conversation::message_display::render_input;
+#[cfg(test)]
+use crate::domain::conversation::usage::format_cost;
+use crate::domain::session::compress::{
+    SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
+};
+use crate::domain::session::state::Session;
+use crate::domain::tools::format_tool_detail;
 use crate::domain::ui_port::{self as ui, Message as UiMessage};
+use crate::infra::storage::attachments::resolve_data_url;
 
 #[cfg(test)]
 use anyhow::Result;

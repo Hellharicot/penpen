@@ -2,12 +2,12 @@
 use super::state::Session;
 use crate::domain::client::{Message, MessageContent, MessageRole};
 
-pub(in crate::chat) const SESSION_STATE_OPEN_TAG: &str = "<session_state>";
-pub(in crate::chat) const SESSION_STATE_CLOSE_TAG: &str = "</session_state>";
+pub(crate) const SESSION_STATE_OPEN_TAG: &str = "<session_state>";
+pub(crate) const SESSION_STATE_CLOSE_TAG: &str = "</session_state>";
 
 /// Extracts the first `<session_state>…</session_state>` block of a text
 /// (tags included), or `None` when the text holds no complete block.
-pub(in crate::chat) fn extract_session_state_block(text: &str) -> Option<&str> {
+pub(crate) fn extract_session_state_block(text: &str) -> Option<&str> {
     let open = text.find(SESSION_STATE_OPEN_TAG)?;
     let rest = &text[open + SESSION_STATE_OPEN_TAG.len()..];
     let end = rest.find(SESSION_STATE_CLOSE_TAG)?;
@@ -132,7 +132,7 @@ impl Session {
 
     /// Sessions compressed by an older PenPen have summaries among the messages it kept, some
     /// of them empty, and they can have lost the system prompt.
-    pub(super) fn put_summary_first(&mut self) {
+    pub(crate) fn put_summary_first(&mut self) {
         if self.compressed_messages.is_empty() {
             return;
         }
@@ -168,7 +168,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::role::RoleLike;
+    use crate::domain::conversation::role::RoleLike;
 
     fn session_with_system_and_turns(turns: usize) -> Session {
         let mut session = Session::default();

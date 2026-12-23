@@ -139,6 +139,7 @@ fn tui_services() -> TuiServices {
         sync_models: Arc::new(|settings| {
             Box::pin(async move { model_picker::sync_on_startup(&settings).await })
         }),
+        extract_at_mentions: Arc::new(crate::infra::sys::files::extract_at_mention_paths),
     }
 }
 

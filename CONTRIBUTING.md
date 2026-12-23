@@ -77,7 +77,7 @@ Add a line to `REPL_COMMANDS` in `src/commands/dispatch.rs`, and its function to
 
 ### A Built-in Agent
 
-Add its file to `assets/agents/`, and to `BUILT_IN` in `src/chat/agents.rs`. Write it like the agents of CODE mode: a `description`, then the sections `<role>`, `<scope>`, `<protocol>`, `<stopping>` and `<output>`, in positive statements, without human traits. A test checks the sections.
+Add its file to `assets/agents/`, and to `BUILT_IN` in `src/infra/storage/agents.rs`. Write it like the agents of CODE mode: a `description`, then the sections `<role>`, `<scope>`, `<protocol>`, `<stopping>` and `<output>`, in positive statements, without human traits. A test checks the sections.
 
 ### A Tool or an Agent of CODE Mode
 

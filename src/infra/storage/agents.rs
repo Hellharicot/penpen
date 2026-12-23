@@ -4,7 +4,7 @@
 //!
 //! Names such as `_dev` belong to the agents of CODE mode, which users can neither list nor
 //! select.
-use crate::chat::Role;
+use crate::domain::conversation::role::Role;
 use crate::infra::storage::paths;
 
 use std::collections::BTreeSet;
@@ -12,12 +12,15 @@ use std::fs::{read_dir, read_to_string};
 use std::path::Path;
 
 const BUILT_IN: [(&str, &str); 3] = [
-    ("coder", include_str!("../../assets/agents/coder.md")),
+    ("coder", include_str!("../../../assets/agents/coder.md")),
     (
         "researcher",
-        include_str!("../../assets/agents/researcher.md"),
+        include_str!("../../../assets/agents/researcher.md"),
     ),
-    ("reviewer", include_str!("../../assets/agents/reviewer.md")),
+    (
+        "reviewer",
+        include_str!("../../../assets/agents/reviewer.md"),
+    ),
 ];
 
 /// Sorted by name.
@@ -58,7 +61,7 @@ pub fn agent_text(name: &str) -> Option<String> {
 }
 
 /// An agent is a file right in the folder of agents.
-pub(in crate::chat) fn check_agent_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_agent_name(name: &str) -> Result<(), String> {
     let is_plain = !name.is_empty()
         && !name.contains(['/', '\\'])
         // `C:name` is on another drive.
@@ -87,7 +90,7 @@ pub fn is_built_in(name: &str) -> bool {
 /// From its front matter. Empty when it has none.
 pub fn agent_description(name: &str) -> String {
     let text = agent_text(name).unwrap_or_default();
-    Role::new(name, &text).description().to_string()
+    Role::parse(name, &text).description().to_string()
 }
 
 pub fn is_internal_agent_name(name: &str) -> bool {
@@ -102,7 +105,7 @@ pub fn internal_agent_role(name: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{BUILT_IN, agent_text_in, internal_agent_role, list_agents_in};
-    use crate::chat::Role;
+    use crate::domain::conversation::role::Role;
 
     #[test]
     fn the_files_of_the_user_add_to_the_built_in_agents_and_replace_them() {
@@ -127,7 +130,7 @@ mod tests {
     #[test]
     fn the_built_in_agents_are_written_like_those_of_code_mode() {
         for (name, text) in BUILT_IN {
-            let agent = Role::new(name, text);
+            let agent = Role::parse(name, text);
             assert!(!agent.description().is_empty(), "{name}");
             for section in ["<role>", "<scope>", "<protocol>", "<stopping>", "<output>"] {
                 assert!(agent.prompt().contains(section), "{name} lacks {section}");

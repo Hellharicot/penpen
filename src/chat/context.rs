@@ -4,7 +4,7 @@ use crate::base::{AbortSignal, IS_STDOUT_TERMINAL, wait_abort_signal};
 use crate::chat::{ChatActivityLog, Conversation, Editor};
 use crate::domain::client::{FunctionDeclaration, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
-use crate::domain::function::{ToolRegistry, Toolkit};
+use crate::domain::tools::{ToolRegistry, Toolkit};
 
 use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
@@ -169,7 +169,7 @@ impl AppContext {
 
     pub fn take_activity_log_dir_if_enabled(&self) -> Option<PathBuf> {
         let dir = self.activity_log.as_ref()?.take_dir()?;
-        super::activity::activity_log_enabled(&self.settings.chat).then_some(dir)
+        crate::infra::storage::activity::activity_log_enabled(&self.settings.chat).then_some(dir)
     }
 
     /// Where its tools work: the folder of the conversation, or else of the process.
@@ -237,6 +237,10 @@ impl AppContext {
         let ctx = self.fork_chat_tab();
         ctx.conversation.write().session = None;
         ctx
+    }
+
+    pub fn take_chat_log_dir(&self) -> Option<std::path::PathBuf> {
+        crate::infra::storage::activity::take_chat_log_dir_if_enabled(&self.settings.chat)
     }
 }
 

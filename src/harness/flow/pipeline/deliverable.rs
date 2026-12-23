@@ -3,7 +3,7 @@ use crate::base::AbortSignal;
 use crate::base::icons::OK;
 use crate::chat::AppContext;
 use crate::domain::config::settings::AskBefore;
-use crate::domain::function::truncate_tool_output_with;
+use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::{Eye, confirm, say, show};
 use crate::harness::agents::lead;
 use crate::harness::agents::lead::Route;

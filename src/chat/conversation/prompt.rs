@@ -2,9 +2,9 @@
 //! palette. It becomes the status bar of the terminal UI.
 #[cfg(test)]
 use crate::base::style::{Color, Role, Style, paint, paint_with};
-use crate::chat::usage::{cache_hit_rate, format_cost};
 use crate::chat::{Conversation, RoleLike};
 use crate::domain::config::settings::StatusSegment;
+use crate::domain::conversation::usage::{cache_hit_rate, format_cost};
 use crate::domain::ui_port;
 use crate::infra::client::retrieve_model;
 use crate::infra::sys::current_branch;

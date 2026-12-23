@@ -7,7 +7,7 @@ use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::domain::config::settings::{
     AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
 };
-use crate::domain::function::{Toolkit, truncate_tool_output_with};
+use crate::domain::tools::{Toolkit, truncate_tool_output_with};
 use crate::domain::ui_port::{choose, confirm, say, show};
 use crate::harness::agents::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};

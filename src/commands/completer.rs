@@ -1,9 +1,9 @@
 use super::dispatch::{REPL_COMMANDS, canonical_command};
-use super::files::list_workspace_files;
-use super::parse::{last_word, quote_word};
 use crate::base::{fuzzy_filter, resolve_home_dir};
 use crate::chat::{Conversation, ModelChoice, ModelStatus};
+use crate::domain::commands::parse::{last_word, quote_word};
 use crate::infra::sys::complete_path;
+use crate::infra::sys::files::list_workspace_files;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -655,7 +655,7 @@ mod tests {
         );
 
         // Extraction picks existing files, handles trailing punctuation, skips unknown @mentions
-        let extracted = super::super::files::extract_at_mention_paths(
+        let extracted = crate::infra::sys::files::extract_at_mention_paths(
             "Compare @Cargo.toml, @src/main.rs! Ignore @nonexistent_user and foo@bar.com",
         );
         assert_eq!(extracted, vec!["Cargo.toml", "src/main.rs"]);

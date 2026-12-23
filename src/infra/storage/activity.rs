@@ -54,7 +54,7 @@ impl ChatActivityLog {
         &self.subject
     }
 
-    pub(super) fn ensure_dir_under(&self, parent: &Path) -> Result<PathBuf> {
+    pub(crate) fn ensure_dir_under(&self, parent: &Path) -> Result<PathBuf> {
         let mut state = self.state.lock().unwrap_or_else(|v| v.into_inner());
         if state.finalized {
             anyhow::bail!(
@@ -107,7 +107,7 @@ fn take_chat_log_dir() -> Option<PathBuf> {
         .take()
 }
 
-pub(super) fn ensure_chat_log_dir() -> Result<PathBuf> {
+pub(crate) fn ensure_chat_log_dir() -> Result<PathBuf> {
     let mut slot = CHAT_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner());
     if let Some(dir) = slot.as_ref() {
         return Ok(dir.clone());

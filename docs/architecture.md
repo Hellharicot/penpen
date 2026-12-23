@@ -8,7 +8,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 | --- | --- |
 | `main.rs` | The composition root: wires `base`, `domain`, `infra`, and `ui`, starts ACP, runs piped queries, or opens the TUI |
 | `base/` | Generic utilities and shared primitives (`abort_signal`, `activity`, `common`, `crypto`, `html_to_md`, `icons`, `path`, `style`): knows no other top-level folder |
-| `domain/` | Pure business types and ports (`client/`, `config/`, `function/`, `ui_port.rs`), with no I/O: depends only on `base/` |
+| `domain/` | Pure business types and ports (`client/`, `commands/`, `config/`, `conversation/`, `session/`, `tools/`, `ui_port.rs`), with no I/O: depends only on `base/` |
 | `infra/` | Infrastructure adapters (`acp/`, `client/`, `storage/`, `sys/`, `tools/`): implements domain ports, talks to providers, OS, filesystem, and network; never depends on `ui/` |
 | `ui/` | User interface adapters (`cli.rs`, `mascot.rs`, `render/`, `spinner.rs`, `terminal.rs`, `tui/`): never depends on `infra/` |
 | `first_run.rs`, `model_picker.rs`, `completion.rs` | Composition-root wizards and shell completion callbacks wired in `main.rs` |
@@ -25,7 +25,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 5. **Tool calls** in the reply run in `chat/tools.rs`: those of `infra/tools/`, those of CODE mode through `chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
 6. **The reply** is rendered by `ui/render/` as it arrives, then kept in the session, if there is one.
 
-With `penpen acp` (`infra/acp/`), the client takes the place of the TUI and of `ui/render/`. The conversation then has an `Editor` (`chat/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
+With `penpen acp` (`infra/acp/`), the client takes the place of the TUI and of `ui/render/`. The conversation then has an `Editor` (`domain/conversation/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
 
 In CODE mode, the TUI sends messages to the pilot of the current phase (`harness/flow/pipeline.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`harness/agents/assets.rs`), and the exec loop runs the tasks one at a time (`harness/flow/pipeline.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
 
@@ -72,6 +72,6 @@ Everything is drawn as lines of styled spans (`base/style.rs`), colored by role:
 | Search tries the most European provider first | `search_providers_are_tried_from_the_most_european` in `infra/storage/tests.rs` |
 | What PenPen keeps is readable by its owner only | `what_penpen_keeps_is_for_its_owner_only` in `infra/storage/tests.rs` |
 | The example configuration shows every default, and is valid | `examples_are_valid` in `infra/storage/tests.rs` |
-| The built-in agents are written like those of CODE mode | `the_built_in_agents_are_written_like_those_of_code_mode` in `chat/agents.rs` |
+| The built-in agents are written like those of CODE mode | `the_built_in_agents_are_written_like_those_of_code_mode` in `infra/storage/agents.rs` |
 
 Some rules have no test, and depend on review: PenPen has no telemetry and contacts nothing the user did not configure; nothing is saved without the user asking; a provider's EU endpoint is the default when it takes ordinary keys.

@@ -1,11 +1,11 @@
 //! Sending messages (with inline `@path` attachments) and the `:files` command.
-use super::files::extract_at_mention_paths;
-use super::parse::split_args_text;
 use super::types::{Flow, Invocation};
 use super::{dev, reply};
 use crate::base::AbortSignal;
 use crate::chat::{AppContext, Attachments, Input, attach, load_attachments};
+use crate::domain::commands::parse::split_args_text;
 use crate::domain::ui_port::{confirm, show};
+use crate::infra::sys::files::extract_at_mention_paths;
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;

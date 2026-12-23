@@ -21,13 +21,13 @@ const IMAGE_EXTS: [&str; 5] = ["png", "jpeg", "jpg", "webp", "gif"];
 #[derive(Debug, Clone, Default)]
 pub struct Attachments {
     /// As the user gave them, with absolute paths.
-    pub(in crate::chat) sources: Vec<String>,
+    pub(crate) sources: Vec<String>,
     documents: Vec<Document>,
-    pub(in crate::chat) last_reply: Option<String>,
+    pub(crate) last_reply: Option<String>,
     /// Images, as data URLs or plain URLs.
-    pub(in crate::chat) medias: Vec<String>,
+    pub(crate) medias: Vec<String>,
     /// Where each data URL comes from, by hash.
-    pub(in crate::chat) data_urls: HashMap<String, String>,
+    pub(crate) data_urls: HashMap<String, String>,
     /// Files of directories that are not text.
     skipped: usize,
 }
@@ -158,7 +158,7 @@ impl Attachments {
         Ok(self.message(text))
     }
 
-    pub(super) fn check_text_only(&self) -> Result<()> {
+    pub(crate) fn check_text_only(&self) -> Result<()> {
         if !self.medias.is_empty() {
             bail!("The agents of CODE mode cannot take images");
         }
@@ -266,7 +266,7 @@ impl Attachments {
     }
 
     /// The message to send: the text of the user, then what is attached.
-    pub(in crate::chat) fn message(&self, text: &str) -> String {
+    pub(crate) fn message(&self, text: &str) -> String {
         let mut parts = vec![];
         if !text.is_empty() {
             parts.push(text.to_string());
@@ -290,7 +290,7 @@ impl Attachments {
         parts.join("\n")
     }
 
-    pub(super) fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         let count = |n: usize, name: &str| match n {
             0 => None,
             1 => Some(format!("1 {name}")),

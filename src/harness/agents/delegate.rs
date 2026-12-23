@@ -1519,7 +1519,7 @@ mod tests {
         config.settings.run.write().stream = false;
         config.conversation.write().chat_model = "mock:mock-model".to_string();
         config.tool_registry.write().functions = {
-            let mut f = crate::domain::function::registry::Functions::default();
+            let mut f = crate::domain::tools::registry::Functions::default();
             let decl: FunctionDeclaration = serde_yaml_ng::from_str(
                 "name: read_spec\ndescription: test\nparameters:\n  type: object\n  properties: {}\n  required: []\n",
             )

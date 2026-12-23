@@ -1,6 +1,6 @@
 //! Filesystem loading of tool declarations and toolkit definitions.
 use crate::domain::client::FunctionDeclaration;
-use crate::domain::function::registry::{Functions, Toolkit, Toolkits};
+use crate::domain::tools::registry::{Functions, Toolkit, Toolkits};
 
 use anyhow::{Context, Result, bail};
 use indexmap::IndexMap;

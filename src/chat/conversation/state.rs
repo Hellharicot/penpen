@@ -4,7 +4,7 @@ use crate::chat::{Attachments, DevMode, LastMessage, StateFlags, TokenUsage};
 use crate::domain::client::Model;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
-use crate::domain::function::ToolRegistry;
+use crate::domain::tools::ToolRegistry;
 
 use anyhow::Result;
 
@@ -189,5 +189,9 @@ impl Conversation {
             }
         }
         Ok(())
+    }
+
+    pub fn attachment_sources(&self) -> &[String] {
+        self.attachments.as_ref().map_or(&[], |att| att.sources())
     }
 }

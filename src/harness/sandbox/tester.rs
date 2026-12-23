@@ -4,7 +4,7 @@
 //! The copy is a repository of its own, rather than a worktree: that would share the branches,
 //! the settings and the hooks of the user.
 use crate::base::{new_uuid_v4, sha256, temp_file};
-use crate::domain::function::truncate_tool_output_with;
+use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::say;
 use crate::infra::storage::paths::tester_dir;
 use crate::infra::tools::lsp::real_path;

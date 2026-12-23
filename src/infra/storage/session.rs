@@ -1,9 +1,9 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
-use super::state::Session;
 use crate::base::ensure_parent_exists;
-use crate::chat::role::{Role, RoleLike};
-use crate::chat::usage::format_cost;
 use crate::domain::config::settings::ProviderSettings;
+use crate::domain::conversation::role::{Role, RoleLike};
+use crate::domain::conversation::usage::format_cost;
+use crate::domain::session::state::{QuitKind, Session};
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::client::retrieve_model;
 
@@ -12,16 +12,6 @@ use serde_json::json;
 
 use std::fs::{read_to_string, write};
 use std::path::{Path, PathBuf};
-
-/// The kind of quit requested by the user.
-///
-/// `Ask` requests the confirmation-driven quit flow, while `SaveAndQuit`
-/// plans non-interactive saves for the `:wq` command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum QuitKind {
-    Ask,
-    SaveAndQuit,
-}
 
 /// The session-local action selected while preparing a quit.
 ///
@@ -49,7 +39,7 @@ pub(crate) struct SessionQuitPlan {
 }
 
 /// `name`, or `folder/name`: a session stays in the folder of sessions.
-pub(in crate::chat) fn check_session_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_session_name(name: &str) -> Result<(), String> {
     let is_plain = |part: &str| {
         !matches!(part, "" | "." | "..")
             && !part.contains('\\')
@@ -66,7 +56,7 @@ pub(in crate::chat) fn check_session_name(name: &str) -> Result<(), String> {
 }
 
 /// A name by the date for a temporary session, in `_/`, that no other has.
-pub(in crate::chat) fn dated_name(dir: &Path) -> String {
+pub(crate) fn dated_name(dir: &Path) -> String {
     let date = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
     let mut name = date.clone();
     let mut count = 1;
@@ -366,7 +356,7 @@ mod tests {
         dirty: bool,
         empty: bool,
     ) -> Session {
-        let mut session = Session::new(crate::chat::role::Role::new("", ""), save_session, name);
+        let mut session = Session::new(Role::parse("", ""), save_session, name);
         session.save_session = save_session;
         if !empty {
             session.messages_mut().push(Message::new(

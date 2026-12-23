@@ -117,7 +117,9 @@ impl Conversation {
     /// `:stats`: the totals of the session, or of CODE mode, each with what the last turn
     /// added as `(+...)`, then the context.
     pub fn usage_stats(&self) -> Result<String> {
-        use crate::chat::usage::{cache_hit_rate, cost_delta, format_cost, token_delta};
+        use crate::domain::conversation::usage::{
+            cache_hit_rate, cost_delta, format_cost, token_delta,
+        };
         let delta = self.last_turn_usage.as_ref();
         let with_delta = |value: u64, field: fn(&TokenUsage) -> u64| match delta {
             Some(turn) => format!("{value} ({})", token_delta(field(turn))),

@@ -1,6 +1,6 @@
 //! Top-level TUI runner: owns the dedicated OS render/input thread and connects it to the
 //! async CODE-mode loop and per-tab CHAT-mode worker runtimes.
-use super::app::{AppCommand, DisplayPrefs, StatusSnapshot, TuiApp};
+use super::app::{AppCommand, AtMentionExtractor, DisplayPrefs, StatusSnapshot, TuiApp};
 use super::bridge::{self, TuiHandle, activate};
 use super::event::{ChatTabId, CircuitId, FIRST_CHAT_TAB, TuiEvent};
 use super::input::EditStyle;
@@ -56,6 +56,7 @@ pub struct TuiServices {
     pub copy_text: TextCopier,
     pub find_editor: EditorFinder,
     pub sync_models: ModelSyncer,
+    pub extract_at_mentions: AtMentionExtractor,
 }
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -1083,7 +1084,7 @@ pub async fn run(
     ) {
         harness::logs::activity::print_and_save_summary(&dir);
     }
-    if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&code_config.settings.chat) {
+    if let Some(chat_dir) = code_config.take_chat_log_dir() {
         harness::logs::activity::print_and_save_summary(&chat_dir);
     }
     exit_result?;
@@ -1156,6 +1157,7 @@ fn run_ui_thread(
         initial_prefs.mouse,
     );
     app.input.set_history_file(services.history_file.clone());
+    app.extract_at_mentions = services.extract_at_mentions.clone();
     if let Some(first) = app.chat_tab_mut(FIRST_CHAT_TAB) {
         first.title = initial_tab_title;
     }
@@ -1407,11 +1409,12 @@ fn run_ui_thread(
 }
 
 fn compact_attachment_names(conv: &crate::chat::Conversation) -> Vec<String> {
-    let Some(att) = &conv.attachments else {
+    let sources = conv.attachment_sources();
+    if sources.is_empty() {
         return Vec::new();
-    };
+    }
     let cwd = std::env::current_dir().ok();
-    att.sources()
+    sources
         .iter()
         .map(|src| {
             if let Some(cwd) = &cwd
