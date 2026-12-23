@@ -5,10 +5,11 @@ use super::delegate_spec::DELEGATE;
 use crate::base::{AbortSignal, create_abort_signal, strip_think_tag};
 use crate::chat::{
     AppContext, Conversation, Delegated, Editor, Input, call_chat_completions,
-    call_chat_completions_streaming, has_agent,
+    call_chat_completions_streaming,
 };
 use crate::domain::tools::truncate_tool_output;
 use crate::domain::ui_port::say;
+use crate::infra::storage::agents::has_agent;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;

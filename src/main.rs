@@ -18,11 +18,13 @@ use crate::base::{
     CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
     ensure_parent_exists, get_env_name,
 };
-use crate::chat::{AppContext, Conversation, Input, is_internal_agent_name, list_agents};
+use crate::chat::{AppContext, Conversation, Input};
 use crate::domain::config::WorkingMode;
 use crate::domain::ui_port::{self, Kind, render_error};
 use crate::harness::agents::tools::HarnessTools;
 use crate::infra::client::{InfraClientRuntime, list_models, set_debug};
+use crate::infra::storage::activity::take_chat_log_dir_if_enabled;
+use crate::infra::storage::agents::{is_internal_agent_name, list_agents};
 use crate::infra::storage::ui_state::UiState;
 use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
 use crate::infra::storage::{load_env_file, log_config, paths};
@@ -231,7 +233,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         ui_port::show!();
     }
     let exit_res = config.conversation.write().exit_session();
-    if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&config.settings.chat)
+    if let Some(chat_dir) = take_chat_log_dir_if_enabled(&config.settings.chat)
         && let Err(err) = crate::harness::logs::activity::write_summary(&chat_dir)
     {
         log::warn!("Could not write chat activity summary: {err:#}");

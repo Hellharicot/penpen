@@ -1,6 +1,7 @@
 //! Deleting the sessions and agents of the user. A built-in agent cannot be deleted: deleting
 //! the file of the user that replaces it brings it back.
-use crate::chat::{Conversation, list_user_agents};
+use crate::chat::Conversation;
+use crate::infra::storage::agents::list_user_agents;
 use crate::infra::storage::paths;
 
 use std::path::PathBuf;

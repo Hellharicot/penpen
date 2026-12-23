@@ -22,6 +22,14 @@ const INVALID_ARGUMENTS: &str = "invalid_arguments";
 const MAX_INVALID_ROUNDS: usize = 3;
 const MAX_QUOTED_CHARS: usize = 2000;
 
+fn preview(value: &Value, max_chars: usize) -> String {
+    let raw = value.to_string();
+    match raw.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", &raw[..end]),
+        None => raw,
+    }
+}
+
 pub async fn eval_tool_calls(
     context: &AppContext,
     calls: Vec<ToolCall>,
@@ -88,7 +96,7 @@ async fn eval_calls(
             context,
             "tool_call",
             &call.name,
-            &crate::infra::storage::activity::preview(&call.arguments, 120),
+            &preview(&call.arguments, 120),
             "",
             0,
             0,
@@ -129,7 +137,7 @@ async fn eval_calls(
             context,
             "tool_result",
             &call.name,
-            &crate::infra::storage::activity::preview(&output, 200),
+            &preview(&output, 200),
             "",
             0,
             0,

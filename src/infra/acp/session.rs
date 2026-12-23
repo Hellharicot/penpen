@@ -3,12 +3,11 @@ use super::connection::{Connection, Failure, INTERNAL_ERROR};
 use super::prompt;
 use super::updates::Updates;
 use crate::base::{AbortSignal, new_uuid_v4};
-use crate::chat::{
-    AppContext, ChatActivityLog, Conversation, NativeTools, agent_description, list_agents,
-    run_turn,
-};
+use crate::chat::{AppContext, Conversation, NativeTools, run_turn};
 use crate::domain::config::WorkingMode;
 use crate::infra::client::{InfraClientRuntime, list_models};
+use crate::infra::storage::activity::ChatActivityLog;
+use crate::infra::storage::agents::{agent_description, list_agents};
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;

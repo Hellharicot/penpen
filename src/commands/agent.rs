@@ -2,11 +2,10 @@
 //! to call.
 use super::reply::ask;
 use super::types::{Flow, Invocation, show_data_window};
-use crate::chat::{
-    AppContext, Conversation, Input, Kind, agent_description, is_internal_agent_name, list_agents,
-};
+use crate::chat::{AppContext, Conversation, Input, Kind};
 use crate::domain::commands::menu::{Choice, choose};
 use crate::domain::ui_port::say;
+use crate::infra::storage::agents::{agent_description, is_internal_agent_name, list_agents};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;

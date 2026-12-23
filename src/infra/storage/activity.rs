@@ -13,7 +13,6 @@ use crate::domain::config::settings::{ChatSettings, Shared};
 use crate::infra::storage::paths;
 
 use anyhow::Result;
-use serde_json::Value;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -117,14 +116,6 @@ pub(crate) fn ensure_chat_log_dir() -> Result<PathBuf> {
     paths::make_private(&dir)?;
     *slot = Some(dir.clone());
     Ok(dir)
-}
-
-pub fn preview(value: &Value, max_chars: usize) -> String {
-    let raw = value.to_string();
-    match raw.char_indices().nth(max_chars) {
-        Some((end, _)) => format!("{}…", &raw[..end]),
-        None => raw,
-    }
 }
 
 /// Logs an event to an explicit directory with explicit `subject` and `role`.

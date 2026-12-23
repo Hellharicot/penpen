@@ -46,9 +46,3 @@ pub use crate::domain::conversation::state_flags::{AssertState, StateFlags};
 pub use crate::domain::conversation::system_prompt::patch_messages;
 pub(crate) use crate::domain::conversation::system_prompt::patch_messages_with_date;
 pub use crate::domain::conversation::usage::{Request, TokenUsage};
-pub use crate::infra::storage::activity::{ChatActivityLog, take_chat_log_dir_if_enabled};
-pub use crate::infra::storage::agents::{
-    agent_description, has_agent, internal_agent_role, is_internal_agent_name, list_agents,
-    list_user_agents,
-};
-pub use crate::infra::storage::attachments::Attachments;

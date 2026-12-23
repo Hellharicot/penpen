@@ -1,6 +1,6 @@
 use super::paths::{self, ensure_parent_exists};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use log::debug;
 use parking_lot::Mutex;
 
@@ -77,20 +77,4 @@ pub fn save_env_variable(name: &str, value: &str) -> Result<()> {
     unsafe { env::set_var(name, value) };
     FROM_ENV_FILE.lock().insert(name.to_string());
     Ok(())
-}
-
-pub(crate) fn parse_value<T>(value: &str) -> Result<Option<T>>
-where
-    T: std::str::FromStr,
-{
-    let value = if value == "null" {
-        None
-    } else {
-        let value = match value.parse() {
-            Ok(value) => value,
-            Err(_) => bail!("Invalid value '{}'", value),
-        };
-        Some(value)
-    };
-    Ok(value)
 }

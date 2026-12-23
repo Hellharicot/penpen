@@ -1,8 +1,21 @@
 //! Handling `:set <key> <value>` against the live `AppContext`.
 use crate::chat::AppContext;
-use crate::infra::storage::env::parse_value;
 
 use anyhow::{Result, bail};
+
+fn parse_value<T>(value: &str) -> Result<Option<T>>
+where
+    T: std::str::FromStr,
+{
+    if value == "null" {
+        Ok(None)
+    } else {
+        let value = value
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid value '{value}'"))?;
+        Ok(Some(value))
+    }
+}
 
 pub fn update_setting(config: &AppContext, data: &str) -> Result<()> {
     // The value may be JSON with spaces.

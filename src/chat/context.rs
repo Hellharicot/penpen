@@ -1,10 +1,11 @@
 //! Settings plus the live conversation, for code that coordinates several parts.
 //! Take a narrower handle when one part is enough.
 use crate::base::AbortSignal;
-use crate::chat::{ChatActivityLog, Conversation, Editor};
+use crate::chat::{Conversation, Editor};
 use crate::domain::client::{Client, FunctionDeclaration, Model, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
 use crate::domain::tools::{ToolRegistry, Toolkit};
+use crate::infra::storage::activity::ChatActivityLog;
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
