@@ -1,5 +1,6 @@
 use crate::base::list_file_names;
-use crate::chat::{Conversation, TokenUsage};
+use crate::chat::Conversation;
+use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::QuitKind;
 use crate::domain::session::usage::SOME_WITHOUT_PRICE;
 use crate::infra::storage::paths;
@@ -284,7 +285,6 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::{Conversation, list_sessions_in};
-    use crate::chat::TokenUsage;
     use crate::chat::compress::{
         MERGE_PROMPT, SUMMARIZE_PROMPT, compress_code_session, compress_session,
         format_compress_transcript, wrap_session_state,
@@ -292,6 +292,7 @@ mod tests {
     use crate::chat::role::RoleLike;
     use crate::domain::client::{Message, MessageContent, MessageRole, Model};
     use crate::domain::config::WorkingMode;
+    use crate::domain::conversation::usage::TokenUsage;
     use crate::domain::session::compress::{
         SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
     };
@@ -580,7 +581,7 @@ mod tests {
 
     #[test]
     fn stats_in_dev_mode_show_the_last_turn_delta() {
-        use crate::chat::FakeDevMode;
+        use crate::domain::conversation::dev_mode::FakeDevMode;
         let mut config = Conversation::default();
         config.working_mode = WorkingMode::Dev;
         config.dev = Some(Box::new(FakeDevMode {

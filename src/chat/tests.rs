@@ -1,7 +1,8 @@
 use crate::chat::role::RoleLike;
-use crate::chat::{AppContext, Conversation, Input, Role, StateFlags};
+use crate::chat::{AppContext, Conversation, Input, Role};
 use crate::domain::client::Model;
 use crate::domain::config::WorkingMode;
+use crate::domain::conversation::state_flags::StateFlags;
 use crate::infra::storage::paths;
 
 use serde_json::json;
@@ -82,12 +83,13 @@ fn prompt_chat_consume_percent_ignores_the_totals_and_is_0_without_max() {
 
 #[test]
 fn prompt_exposes_the_same_variables_in_dev_mode() {
-    use crate::chat::FakeDevMode;
+    use crate::domain::conversation::dev_mode::FakeDevMode;
+    use crate::domain::conversation::usage::TokenUsage;
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
     config.dev = Some(Box::new(FakeDevMode {
         reasoning: Some(json!("high")),
-        usage: crate::chat::TokenUsage {
+        usage: TokenUsage {
             input_tokens: 50,
             cached_tokens: 40,
             output_tokens: 5,
@@ -106,8 +108,8 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
 
 #[test]
 fn prompt_dev_model_uses_client_reasoning_without_an_agent_override() {
-    use crate::chat::FakeDevMode;
     use crate::domain::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::conversation::dev_mode::FakeDevMode;
 
     let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
         crate::infra::client::InfraClientRuntime,
@@ -132,7 +134,9 @@ fn prompt_dev_model_uses_client_reasoning_without_an_agent_override() {
 fn prompt_in_code_mode_shows_the_code_tag() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
-    config.dev = Some(Box::new(crate::chat::FakeDevMode::default()));
+    config.dev = Some(Box::new(
+        crate::domain::conversation::dev_mode::FakeDevMode::default(),
+    ));
     let rendered = crate::base::style::strip_ansi(&config.render_prompt_left());
     assert!(
         rendered.contains("CODE") && rendered.ends_with("❯ "),

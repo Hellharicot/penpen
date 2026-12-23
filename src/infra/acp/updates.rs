@@ -6,8 +6,8 @@
 //! all its files in `rawInput.paths`.
 use super::connection::Connection;
 use crate::base::AbortSignal;
-use crate::chat::{Editor, Proposal, Shown};
 use crate::domain::client::ToolCall;
+use crate::domain::conversation::editor::{Editor, Proposal, Shown};
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -377,7 +377,7 @@ fn shown_path(path: &Path) -> String {
 mod tests {
     use super::super::connection::Connection;
     use super::{Call, Updates};
-    use crate::chat::Proposal;
+    use crate::domain::conversation::editor::Proposal;
 
     use std::sync::Arc;
 

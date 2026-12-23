@@ -11,8 +11,8 @@ pub use crate::base::activity::{
 };
 #[cfg(test)]
 pub use crate::base::activity::{ACTIVITY_HEADER, activity_row, csv_escape};
-use crate::chat::TokenUsage;
 use crate::domain::config::settings::{HarnessSettings, Shared};
+use crate::domain::conversation::usage::TokenUsage;
 
 use anyhow::{Context, Result};
 

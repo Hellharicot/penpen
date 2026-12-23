@@ -26,4 +26,3 @@ pub use self::dispatch::{
 pub use self::reply::manage_attachments;
 pub use self::send::send_message;
 pub use self::types::Flow;
-pub use crate::domain::commands::parse::parse_command;

@@ -1,8 +1,9 @@
 //! Summarizing and compressing long CHAT and CODE sessions.
 use crate::base::icons::WORKING;
 use crate::base::strip_think_tag;
-use crate::chat::{AppContext, Conversation, Input, Request, Role, RoleLike, chat_completions};
+use crate::chat::{AppContext, Conversation, Input, Role, RoleLike, chat_completions};
 use crate::domain::client::{MessageContent, MessageRole, Model};
+use crate::domain::conversation::usage::Request;
 use crate::domain::session::compress::{
     SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
 };

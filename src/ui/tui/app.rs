@@ -5,8 +5,8 @@ use super::event::{ChatTabId, CircuitId, FIRST_CHAT_TAB, PromptRequest, TuiEvent
 use super::input::{EditStyle, InputAction, InputBox, ViMode};
 use super::modal::{ActiveModal, ModalOutcome};
 use crate::base::style::Palette;
-use crate::chat::StateFlags;
 use crate::domain::config::settings::{AutoMode, CodePane, StatusSegment};
+use crate::domain::conversation::state_flags::StateFlags;
 use crate::harness::flow::progress::HarnessProgress;
 use crate::ui::mascot;
 use crate::ui::render::WrapJoin;
@@ -1919,7 +1919,7 @@ impl TuiApp {
                     return AppCommand::None;
                 }
                 // `:commands` control the UI/session — never send or queue them as chat messages.
-                if crate::commands::parse_command(&line).is_some() {
+                if crate::domain::commands::parse::parse_command(&line).is_some() {
                     return AppCommand::Command(line);
                 }
                 let target = self.submit_target();

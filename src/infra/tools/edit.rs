@@ -2,7 +2,7 @@
 //! written: it stays in the project, out of Git's own files, and off links.
 use super::dotfiles;
 use crate::base::is_private;
-use crate::chat::Proposal;
+use crate::domain::conversation::editor::Proposal;
 use crate::infra::sys::git_command;
 
 use anyhow::{Context, Result, bail};

@@ -5,13 +5,14 @@
 //! A sub-agent never gets a delegation tool, so there is no recursion.
 use crate::base::{AbortSignal, strip_think_tag, wait_abort_signal};
 use crate::chat::{
-    ANSWER_CUT, AppContext, Request, RoleLike, compress_code_session, eval_tool_calls,
-    patch_messages_with_date, sse_handler,
+    ANSWER_CUT, AppContext, RoleLike, compress_code_session, eval_tool_calls, sse_handler,
 };
 use crate::domain::client::{
     ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
     StreamSink,
 };
+use crate::domain::conversation::system_prompt::patch_messages_with_date;
+use crate::domain::conversation::usage::Request;
 use crate::domain::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };

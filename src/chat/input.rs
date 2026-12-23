@@ -1,11 +1,12 @@
 use super::delegate_spec::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
-use crate::chat::{AppContext, Conversation, patch_messages, patch_messages_with_date};
+use crate::chat::{AppContext, Conversation};
 use crate::domain::client::{
     ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent,
     MessageContentToolCalls, MessageRole, Model, ToolResult,
 };
 use crate::domain::conversation::input_data::InputData;
+use crate::domain::conversation::system_prompt::{patch_messages, patch_messages_with_date};
 use crate::domain::session::messages::{Exchange, mask_old_tool_outputs};
 use crate::domain::session::state::Session;
 use crate::infra::storage::attachments::Attachments;

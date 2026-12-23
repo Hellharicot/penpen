@@ -80,8 +80,9 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use crate::chat::{Conversation, FakeDevMode};
+    use crate::chat::Conversation;
     use crate::domain::client::{ChatCompletionsOutput, Model};
+    use crate::domain::conversation::dev_mode::FakeDevMode;
     use crate::domain::conversation::usage::{
         ContextSize, Request, cache_hit_rate, cost_delta, format_cost, token_delta,
     };

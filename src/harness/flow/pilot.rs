@@ -110,7 +110,7 @@ mod tests {
         let config = crate::chat::AppContext::default();
         {
             let mut conversation = config.conversation.write();
-            let usage = crate::chat::TokenUsage {
+            let usage = crate::domain::conversation::usage::TokenUsage {
                 input_tokens: 5,
                 ..Default::default()
             };

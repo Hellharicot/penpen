@@ -249,7 +249,7 @@ mod tests {
         dev_state_mut(&mut build.conversation.write())
             .usage
             .lock()
-            .add(&crate::chat::TokenUsage {
+            .add(&crate::domain::conversation::usage::TokenUsage {
                 input_tokens: 1_500,
                 output_tokens: 250,
                 cost_usd: 0.02,

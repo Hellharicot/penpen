@@ -2,11 +2,12 @@
 //! dispatch of every harness tool.
 use crate::base::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
 use crate::base::{AbortSignal, IS_STDIN_TERMINAL, create_abort_signal};
-use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
+use crate::chat::{AppContext, NativeToolkit, NativeTools};
 use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::domain::config::settings::{
     AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
 };
+use crate::domain::conversation::editor::{Proposal, ask_editor};
 use crate::domain::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::domain::harness::decision::Decision as CommitDecision;
 use crate::domain::tools::{Toolkit, truncate_tool_output_with};

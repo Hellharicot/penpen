@@ -1,8 +1,9 @@
 //! Evaluates the tool calls a model asks for.
 use super::delegate_spec::DELEGATE;
 use crate::base::{AbortSignal, wait_abort_signal};
-use crate::chat::{AppContext, Input, Proposal, Shown, ask_editor};
+use crate::chat::{AppContext, Input};
 use crate::domain::client::{ToolCall, ToolResult};
+use crate::domain::conversation::editor::{Proposal, Shown, ask_editor};
 use crate::domain::tools::{format_tool_detail, truncate_tool_output};
 use crate::domain::ui_port;
 use crate::infra::tools::external::{ToolCommand, run_tool_command};

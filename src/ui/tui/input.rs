@@ -1,7 +1,7 @@
 //! Multi-line input box supporting Emacs and Vi (Normal/Insert) keybindings,
 //! history navigation, bracketed paste, and `:command` completion.
-use crate::chat::StateFlags;
 use crate::commands::{CompletionCandidate, REPL_COMMANDS, active_at_token, complete_inline_path};
+use crate::domain::conversation::state_flags::StateFlags;
 
 use crate::base::ensure_parent_exists;
 
@@ -1321,7 +1321,7 @@ fn longest_common_prefix(items: &[CompletionCandidate]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{EditStyle, InputAction, InputBox, ViMode};
-    use crate::chat::StateFlags;
+    use crate::domain::conversation::state_flags::StateFlags;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     fn key(code: KeyCode) -> KeyEvent {

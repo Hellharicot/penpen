@@ -1,8 +1,9 @@
 use super::types::{Flow, Handler, Invocation, ReplCommand, show_data_window};
 use super::{agent, dev, general, reply, send, session};
 use crate::base::AbortSignal;
-use crate::chat::{AppContext, AssertState};
+use crate::chat::AppContext;
 use crate::domain::commands::parse::{MULTILINE_RE, parse_command, split_first_arg};
+use crate::domain::conversation::state_flags::AssertState;
 use crate::domain::ui_port::show;
 
 use anyhow::{Result, bail};
@@ -10,8 +11,8 @@ use anyhow::{Result, bail};
 use std::sync::LazyLock;
 
 use self::Handler::{Async, Plain};
-use crate::chat::AssertState::{False, True, TrueFalse};
-use crate::chat::StateFlags as S;
+use crate::domain::conversation::state_flags::AssertState::{False, True, TrueFalse};
+use crate::domain::conversation::state_flags::StateFlags as S;
 
 fn help(_call: &Invocation) -> Result<Flow> {
     let mut out = String::from("command         shortcut  what it does\n");
@@ -308,7 +309,8 @@ mod tests {
         Flow, REPL_COMMANDS, find_command, run_plain_command, run_repl_command_flow, why_not,
     };
     use crate::base::create_abort_signal;
-    use crate::chat::{AppContext, StateFlags};
+    use crate::chat::AppContext;
+    use crate::domain::conversation::state_flags::StateFlags;
     use crate::domain::session::state::QuitKind;
 
     use std::collections::HashSet;

@@ -4,9 +4,9 @@
 use super::delegate_spec::DELEGATE;
 use crate::base::{AbortSignal, create_abort_signal, strip_think_tag};
 use crate::chat::{
-    AppContext, Conversation, Delegated, Editor, Input, call_chat_completions,
-    call_chat_completions_streaming,
+    AppContext, Conversation, Input, call_chat_completions, call_chat_completions_streaming,
 };
+use crate::domain::conversation::editor::{Delegated, Editor};
 use crate::domain::tools::truncate_tool_output;
 use crate::domain::ui_port::say;
 use crate::infra::storage::agents::has_agent;

@@ -2,10 +2,12 @@
 //! evaluate the tools it asks for.
 use super::tools::{DelegateFn, eval_input_calls_with_delegate};
 use crate::base::{AbortSignal, wait_abort_signal};
-use crate::chat::{AppContext, Editor, Input, Request, RoleLike, Shown, check_invalid_streak};
+use crate::chat::{AppContext, Input, RoleLike, check_invalid_streak};
 use crate::domain::client::{
     ChatCompletionsOutput, Client, SplitThinking, SseEvent, StreamCollector, StreamSink, ToolResult,
 };
+use crate::domain::conversation::editor::{Editor, Shown};
+use crate::domain::conversation::usage::Request;
 use crate::domain::ui_port::{render_error, say, show};
 use crate::infra::sys::abortable_run_with_spinner;
 
@@ -365,12 +367,12 @@ pub(super) async fn run_turn_with(
 mod tests {
     use super::{call_chat_completions, call_chat_completions_streaming};
     use crate::base::create_abort_signal;
-    use crate::chat::Input;
-    use crate::chat::{AppContext, FakeDevMode};
+    use crate::chat::{AppContext, Input};
     use crate::domain::client::{
         ChatCompletionsData, ChatCompletionsOutput, Client, Model, StreamSink, ToolCall,
     };
     use crate::domain::config::WorkingMode;
+    use crate::domain::conversation::dev_mode::FakeDevMode;
 
     use anyhow::{Result, bail};
 

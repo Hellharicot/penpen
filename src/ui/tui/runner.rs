@@ -10,8 +10,9 @@ use crate::base::{AbortSignal, NO_COLOR, create_abort_signal, temp_file};
 use crate::chat::{AppContext, ConversationQuitPlan, Input};
 use crate::commands::{
     Flow, canonical_command, complete_at_mention, complete_line, is_concurrent_plain_command,
-    manage_attachments, parse_command, run_plain_command, run_repl_command_flow, send_message,
+    manage_attachments, run_plain_command, run_repl_command_flow, send_message,
 };
+use crate::domain::commands::parse::parse_command;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, TuiSettings};
 use crate::domain::session::state::QuitKind;

@@ -1,6 +1,8 @@
 //! What the harness remembers in DEV mode, kept in the conversation through
 //! `chat::DevMode`. Only meaningful in `WorkingMode::Dev`, never persisted as such.
-use crate::chat::{Conversation, DevMode, TokenUsage};
+use crate::chat::Conversation;
+use crate::domain::conversation::dev_mode::DevMode;
+use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
 use crate::harness::agents::pilot_session::phase_session_name;
 use crate::harness::board::state::pilot_phase;
