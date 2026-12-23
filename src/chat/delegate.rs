@@ -1,13 +1,12 @@
 //! `delegate`: an agent gives a task to another one, which starts from nothing and answers once.
 //!
 //! The file of an agent lists those it may call. An agent that was called cannot call others.
-use super::delegate_spec::DELEGATE;
 use crate::base::{AbortSignal, create_abort_signal, strip_think_tag};
 use crate::chat::{
     AppContext, Conversation, Input, call_chat_completions, call_chat_completions_streaming,
 };
 use crate::domain::conversation::editor::{Delegated, Editor};
-use crate::domain::tools::truncate_tool_output;
+use crate::domain::tools::{DELEGATE, truncate_tool_output};
 use crate::domain::ui_port::say;
 
 use anyhow::{Context, Result, bail};
@@ -208,10 +207,12 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::super::delegate_spec::{DELEGATE, declare, delegate_declaration};
     use super::{delegate, fresh_context};
     use crate::chat::{AppContext, Conversation};
     use crate::domain::conversation::agents::AgentStore;
+    use crate::domain::tools::delegate::{
+        DELEGATE, declare_agents as declare, delegate_declaration,
+    };
 
     use serde_json::json;
 

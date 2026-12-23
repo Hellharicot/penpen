@@ -1,4 +1,3 @@
-use super::delegate_spec::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::{AppContext, Conversation};
 use crate::domain::client::{
@@ -10,6 +9,7 @@ use crate::domain::conversation::input_data::InputData;
 use crate::domain::conversation::system_prompt::{patch_messages, patch_messages_with_date};
 use crate::domain::session::messages::{Exchange, mask_old_tool_outputs};
 use crate::domain::session::state::Session;
+use crate::domain::tools::delegate_declaration;
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};

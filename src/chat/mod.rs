@@ -4,7 +4,6 @@ mod compress;
 mod context;
 mod conversation;
 mod delegate;
-mod delegate_spec;
 mod delete;
 mod input;
 mod role;

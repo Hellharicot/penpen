@@ -1,5 +1,6 @@
 //! Pure schema builder for the `delegate` tool.
 use crate::domain::client::FunctionDeclaration;
+use crate::domain::conversation::agents::AgentStore;
 
 pub const DELEGATE: &str = "delegate";
 const DECLARATION: &str = include_str!("../../../assets/tools/delegate.yaml");
@@ -21,4 +22,32 @@ pub fn declare_delegate(agents: &[(&str, String)]) -> Option<FunctionDeclaration
     agent.description = Some(described);
     agent.enum_value = Some(agents.iter().map(|(name, _)| (*name).to_string()).collect());
     Some(declaration)
+}
+
+/// `None` when there is no one to call (including when already inside a delegated agent).
+pub fn delegate_declaration(
+    agent_store: &dyn AgentStore,
+    is_delegate: bool,
+    listed_delegates: Vec<String>,
+) -> Option<FunctionDeclaration> {
+    if is_delegate {
+        return None;
+    }
+    let agents: Vec<String> = listed_delegates
+        .into_iter()
+        .filter(|v| agent_store.has_agent(v))
+        .collect();
+    declare_agents(agent_store, &agents)
+}
+
+/// Builds the `delegate` declaration by fetching each agent's description from `agent_store`.
+pub fn declare_agents(
+    agent_store: &dyn AgentStore,
+    agents: &[String],
+) -> Option<FunctionDeclaration> {
+    let described: Vec<(&str, String)> = agents
+        .iter()
+        .map(|name| (name.as_str(), agent_store.agent_description(name)))
+        .collect();
+    declare_delegate(&described)
 }
