@@ -1,10 +1,10 @@
 //! Pure agent name rules and port for listing, reading, and locating agent files.
 use crate::domain::conversation::role::Role;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 use std::fmt::Debug;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// An agent is a file right in the folder of agents.
 pub fn check_agent_name(name: &str) -> Result<(), String> {
@@ -56,4 +56,9 @@ pub trait AgentStore: Debug + Send + Sync {
 
     /// Ensures the user's agent file parent exists, copying a built-in agent first when absent.
     fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf>;
+
+    /// Persists an agent markdown definition to `path`.
+    fn save_agent(&self, _name: &str, _content: &str, _path: &Path) -> Result<()> {
+        bail!("AgentStore::save_agent is not configured")
+    }
 }

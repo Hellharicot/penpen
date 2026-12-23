@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(role_for(&conv), "chat");
 
         let mut session = conv.new_session(Some("bench-session"));
-        let mut role = crate::chat::Role::new("coder", "");
+        let mut role = crate::chat::Role::parse("coder", "");
         role.set_model(conv.model.clone());
         session.set_role(role);
         conv.session = Some(session);
@@ -213,7 +213,7 @@ mod tests {
             ..Default::default()
         };
         let mut sub_session = callee.new_session(None);
-        let mut sub_role = crate::chat::Role::new("researcher", "");
+        let mut sub_role = crate::chat::Role::parse("researcher", "");
         sub_role.set_model(callee.model.clone());
         sub_session.set_role(sub_role);
         callee.session = Some(sub_session);

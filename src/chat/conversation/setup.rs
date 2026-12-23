@@ -4,6 +4,7 @@ use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{ModelDefaults, Settings};
 use crate::domain::config::store::ConfigStore;
 use crate::domain::conversation::agents::AgentStore;
+use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::session::store::SessionStore;
 use crate::domain::tools::Toolkit;
 use crate::domain::tools::store::ToolStore;
@@ -22,6 +23,7 @@ impl Conversation {
         session_store: Arc<dyn SessionStore>,
         config_store: Arc<dyn ConfigStore>,
         tool_store: Arc<dyn ToolStore>,
+        system_env: Arc<dyn SystemEnv>,
     ) -> Self {
         let use_tools = settings.tools.read().use_tools.clone();
         Self {
@@ -47,6 +49,7 @@ impl Conversation {
             session_store,
             config_store,
             tool_store,
+            system_env,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -62,6 +65,7 @@ impl Conversation {
         session_store: Arc<dyn SessionStore>,
         config_store: Arc<dyn ConfigStore>,
         tool_store: Arc<dyn ToolStore>,
+        system_env: Arc<dyn SystemEnv>,
     ) -> Result<Self> {
         let loaded = config_store.load_settings()?;
         let mut config = Self::from_parts(
@@ -71,6 +75,7 @@ impl Conversation {
             session_store,
             config_store,
             tool_store,
+            system_env,
         );
         config.config_store.apply_ui_state(&config.settings);
         config

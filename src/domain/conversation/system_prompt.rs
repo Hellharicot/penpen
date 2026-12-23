@@ -1,7 +1,14 @@
 //! Adjusts a conversation's system prompt for the model it is sent to, just before
 //! sending: the model's prefix, the current date, and models that take no system
 //! message.
+use crate::base::AbortSignal;
 use crate::domain::client::{Message, MessageContent, MessageContentPart, MessageRole, Model};
+use crate::domain::config::settings::TuiSettings;
+
+use anyhow::Result;
+
+use std::fmt::Debug;
+use std::path::Path;
 
 pub fn patch_messages(messages: &mut Vec<Message>, model: &Model, system_prompt_date: bool) {
     if system_prompt_date {
@@ -71,6 +78,23 @@ fn add_system_prefix(messages: &mut Vec<Message>, prefix: MessageContent) {
     } else {
         messages.insert(0, Message::new(MessageRole::System, prefix));
     }
+}
+
+/// Port for host-environment operations needed during chat orchestration.
+#[async_trait::async_trait]
+pub trait SystemEnv: Debug + Send + Sync {
+    /// Interpolates `{{__...__}}` system/env variables into agent prompt text in place.
+    fn interpolate_variables(&self, text: &mut String);
+
+    /// Current Git branch, if inside a repository.
+    fn current_branch(&self) -> Option<String>;
+
+    /// Opens `path` in the user's configured editor.
+    fn edit_file(&self, tui: &TuiSettings, path: &Path) -> Result<()>;
+
+    /// Waits until `abort_signal` fires (or terminal Ctrl-C when interactive),
+    /// returning the user-facing abort message.
+    async fn wait_for_interrupt(&self, abort_signal: &AbortSignal) -> &'static str;
 }
 
 #[cfg(test)]

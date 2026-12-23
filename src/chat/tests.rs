@@ -231,7 +231,7 @@ fn set_reasoning_visible_after_set_model_in_chat() {
 fn an_agent_goes_into_the_session_which_remembers_it() {
     let mut config = Conversation::default();
     config.use_session(None).unwrap();
-    let agent = Role::new("default", "You are helpful.");
+    let agent = Role::parse("default", "You are helpful.");
     config.use_agent_obj(agent).unwrap();
     assert_eq!(config.agent_name(), Some("default"));
     assert!(config.state().contains(StateFlags::AGENT));
@@ -319,7 +319,7 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
         crate::infra::storage::session::InfraSessionStore,
     ));
     conv.settings.sessions.write().compress_threshold = 1;
-    let role = crate::chat::Role::new("coder", "---\ncompress_threshold: 0\n---\nCode.");
+    let role = crate::chat::Role::parse("coder", "---\ncompress_threshold: 0\n---\nCode.");
     conv.use_agent_obj(role).unwrap();
     {
         let s = conv.session.as_mut().unwrap();
@@ -539,7 +539,7 @@ fn an_agent_stays_in_the_folder_of_agents() {
         crate::infra::storage::agents::InfraAgentStore,
     ));
     config
-        .use_agent_obj(Role::new("mine", "Be brief."))
+        .use_agent_obj(Role::parse("mine", "Be brief."))
         .unwrap();
     for name in names {
         assert!(config.save_agent(Some(name)).is_err(), "save {name:?}");
@@ -551,7 +551,7 @@ fn an_agent_stays_in_the_folder_of_agents() {
     }
     // As given by the file of a session.
     config
-        .use_agent_obj(Role::new("../out", "Be brief."))
+        .use_agent_obj(Role::parse("../out", "Be brief."))
         .unwrap();
     assert!(config.save_agent(None).is_err());
     let ctx = AppContext::new(config);
@@ -1114,6 +1114,7 @@ fn model_default_conversation_pins_mistral_models() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(
@@ -1143,6 +1144,7 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1178,6 +1180,7 @@ fn code_model_default_uses_the_client_model_reasoning() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1208,6 +1211,7 @@ fn obj_2_code_mode_default_model_reasoning() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1703,7 +1707,7 @@ fn app_context_apply_start_agent_ignores_load_error_if_ineligible() {
                 .conversation
                 .try_write()
                 .expect("conversation lock must not be held during AgentStore::agent_text");
-            conv.use_agent_obj(Role::new("chosen", "Chosen prompt."))
+            conv.use_agent_obj(Role::parse("chosen", "Chosen prompt."))
                 .unwrap();
             None
         }

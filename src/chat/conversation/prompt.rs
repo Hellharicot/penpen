@@ -6,7 +6,6 @@ use crate::chat::{Conversation, RoleLike};
 use crate::domain::config::settings::StatusSegment;
 use crate::domain::conversation::usage::{cache_hit_rate, format_cost};
 use crate::domain::ui_port;
-use crate::infra::sys::current_branch;
 
 use std::collections::HashMap;
 
@@ -129,7 +128,10 @@ impl Conversation {
                     output.insert("consume_cost", format_cost(u.cost_usd));
                 }
             }
-            output.insert("code_branch", current_branch().unwrap_or_default());
+            output.insert(
+                "code_branch",
+                self.system_env.current_branch().unwrap_or_default(),
+            );
         } else {
             output.insert("mode.chat", "true".to_string());
         }

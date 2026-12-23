@@ -9,7 +9,6 @@ use crate::domain::client::{
 use crate::domain::conversation::editor::{Editor, Shown};
 use crate::domain::conversation::usage::Request;
 use crate::domain::ui_port::{render_error, say, show};
-use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -92,12 +91,14 @@ async fn call_chat_completions_with(
     abort_signal: AbortSignal,
     delegate_fn: Option<DelegateFn>,
 ) -> Result<(String, Vec<ToolResult>)> {
-    let ret = abortable_run_with_spinner(
-        chat_completions(client, input),
-        "Generating",
-        abort_signal.clone(),
-    )
-    .await;
+    let ret = input
+        .context()
+        .run_with_spinner(
+            chat_completions(client, input),
+            "Generating",
+            abort_signal.clone(),
+        )
+        .await;
 
     let output = ret?;
     record_usage(input, &output);

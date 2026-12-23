@@ -154,6 +154,7 @@ fn fresh_context(context: &AppContext) -> AppContext {
         session_store: caller.session_store.clone(),
         config_store: caller.config_store.clone(),
         tool_store: caller.tool_store.clone(),
+        system_env: caller.system_env.clone(),
         last_turn_usage: None,
         is_turn_over: false,
         last_context: None,

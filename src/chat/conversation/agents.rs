@@ -3,8 +3,8 @@ use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::settings::{ProviderSettings, Shared, TuiSettings};
 use crate::domain::conversation::agents::{AgentStore, check_agent_name};
+use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::ui_port::{self as ui, say};
-use crate::infra::sys::edit_file;
 
 use anyhow::{Error, Result, anyhow, bail};
 
@@ -18,6 +18,7 @@ pub const TEMP_AGENT_NAME: &str = "%%";
 pub struct AgentLoader {
     agent_store: Arc<dyn AgentStore>,
     client_runtime: Arc<dyn ClientRuntime>,
+    system_env: Arc<dyn SystemEnv>,
     providers: Shared<ProviderSettings>,
     workdir: Option<PathBuf>,
     session_model: Option<Model>,
@@ -69,7 +70,7 @@ impl AgentLoader {
             // Before `Role::new`, which would put the folder of the process.
             text = text.replace("{{__cwd__}}", &workdir.display().to_string());
         }
-        let mut agent = Role::new(name, &text);
+        let mut agent = Role::new_with(name, &text, |s| self.system_env.interpolate_variables(s));
         let current_model = self.resolve_current_model();
         let mut model = match agent.model_id() {
             Some(id) if id != current_model.id() => self
@@ -98,6 +99,7 @@ impl AgentLoader {
 pub(in crate::chat) struct AgentEditor {
     name: String,
     agent_store: Arc<dyn AgentStore>,
+    system_env: Arc<dyn SystemEnv>,
     tui: Shared<TuiSettings>,
     is_repl: bool,
 }
@@ -111,8 +113,7 @@ impl AgentEditor {
         // It can come from the file of a session.
         check_agent_name(&self.name).map_err(Error::msg)?;
         let path = self.agent_store.seed_user_agent_if_built_in(&self.name)?;
-        let editor = crate::infra::sys::editor::editor(&self.tui.read())?;
-        edit_file(&editor, &path)?;
+        self.system_env.edit_file(&self.tui.read(), &path)?;
         if self.is_repl {
             say!(Done, "Saved the agent to '{}'.", path.display());
         }
@@ -122,7 +123,9 @@ impl AgentEditor {
 
 impl Conversation {
     pub fn use_prompt(&mut self, prompt: &str) -> Result<()> {
-        let mut agent = Role::new(TEMP_AGENT_NAME, prompt);
+        let mut agent = Role::new_with(TEMP_AGENT_NAME, prompt, |s| {
+            self.system_env.interpolate_variables(s)
+        });
         agent.set_model(self.current_model().clone());
         self.use_agent_obj(agent)
     }
@@ -135,6 +138,7 @@ impl Conversation {
         AgentLoader {
             agent_store: self.agent_store.clone(),
             client_runtime: self.client_runtime.clone(),
+            system_env: self.system_env.clone(),
             providers: self.settings.providers.clone(),
             workdir: self.workdir.clone(),
             session_model: self.session.as_ref().map(|s| s.model().clone()),
@@ -169,7 +173,9 @@ impl Conversation {
             return vec![];
         };
         let text = self.agent_store.agent_text(name).unwrap_or_default();
-        Role::new(name, &text).delegates().to_vec()
+        Role::new_with(name, &text, |s| self.system_env.interpolate_variables(s))
+            .delegates()
+            .to_vec()
     }
 
     pub fn agent_info(&self) -> Result<String> {
@@ -204,6 +210,7 @@ impl Conversation {
         Ok(AgentEditor {
             name: name.to_string(),
             agent_store: self.agent_store.clone(),
+            system_env: self.system_env.clone(),
             tui: self.settings.tui.clone(),
             is_repl: self.working_mode.is_repl(),
         })
@@ -224,6 +231,7 @@ impl Conversation {
         Ok(AgentEditor {
             name,
             agent_store: self.agent_store.clone(),
+            system_env: self.system_env.clone(),
             tui: self.settings.tui.clone(),
             is_repl: self.working_mode.is_repl(),
         })
@@ -252,7 +260,11 @@ impl Conversation {
         check_agent_name(&name).map_err(Error::msg)?;
         let path = self.agent_store.agent_file(&name);
         let is_repl = self.working_mode.is_repl();
-        agent.save(&name, &path, is_repl)?;
+        self.agent_store.save_agent(&name, &agent.export(), &path)?;
+        if is_repl {
+            say!(Done, "Saved the agent to '{}'.", path.display());
+        }
+        agent.set_name(&name);
         if let Some(session) = self.session.as_mut()
             && session.is_empty()
         {

@@ -8,6 +8,7 @@ use crate::domain::conversation::agents::AgentStore;
 use crate::domain::conversation::attachments::Attachments;
 use crate::domain::conversation::dev_mode::DevMode;
 use crate::domain::conversation::state_flags::StateFlags;
+use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
 use crate::domain::session::store::SessionStore;
@@ -55,6 +56,8 @@ pub struct Conversation {
     pub config_store: Arc<dyn ConfigStore>,
     /// Plugged in by the entry point for loading tool declarations and toolkits.
     pub tool_store: Arc<dyn ToolStore>,
+    /// Plugged in by the entry point for host environment, git branch, editor, and interrupts.
+    pub system_env: Arc<dyn SystemEnv>,
     /// What the last turn added, with all its requests, for the `:stats` delta.
     /// Not persisted: it belongs to the current process.
     pub last_turn_usage: Option<TokenUsage>,
@@ -232,6 +235,33 @@ impl ToolStore for UnconfiguredToolStore {
 }
 
 #[cfg(test)]
+#[derive(Debug)]
+struct UnconfiguredSystemEnv;
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl SystemEnv for UnconfiguredSystemEnv {
+    fn interpolate_variables(&self, _text: &mut String) {}
+
+    fn current_branch(&self) -> Option<String> {
+        None
+    }
+
+    fn edit_file(
+        &self,
+        _tui: &crate::domain::config::settings::TuiSettings,
+        _path: &std::path::Path,
+    ) -> Result<()> {
+        Err(anyhow::anyhow!("No system env configured"))
+    }
+
+    async fn wait_for_interrupt(&self, abort_signal: &crate::base::AbortSignal) -> &'static str {
+        crate::base::wait_abort_signal(abort_signal).await;
+        "Aborted."
+    }
+}
+
+#[cfg(test)]
 impl Default for Conversation {
     fn default() -> Self {
         Self {
@@ -257,6 +287,7 @@ impl Default for Conversation {
             session_store: Arc::new(UnconfiguredSessionStore),
             config_store: Arc::new(UnconfiguredConfigStore),
             tool_store: Arc::new(UnconfiguredToolStore),
+            system_env: Arc::new(UnconfiguredSystemEnv),
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -291,6 +322,7 @@ impl Clone for Conversation {
             session_store: self.session_store.clone(),
             config_store: self.config_store.clone(),
             tool_store: self.tool_store.clone(),
+            system_env: self.system_env.clone(),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,
             last_context: self.last_context,

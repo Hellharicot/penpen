@@ -428,6 +428,24 @@ impl AppContext {
         self
     }
 
+    /// Runs `task` behind the active UI's spinner, aborting via `system_env`.
+    pub(in crate::chat) async fn run_with_spinner<F, T>(
+        &self,
+        task: F,
+        message: &str,
+        abort_signal: AbortSignal,
+    ) -> Result<T>
+    where
+        F: std::future::Future<Output = Result<T>>,
+    {
+        let system_env = self.conversation.read().system_env.clone();
+        let _spinner = crate::domain::ui_port::start_spinner(message, &abort_signal);
+        tokio::select! {
+            ret = task => ret,
+            msg = system_env.wait_for_interrupt(&abort_signal) => bail!("{msg}"),
+        }
+    }
+
     pub fn take_activity_log_dir_if_enabled(&self) -> Option<PathBuf> {
         let dir = self.activity_log.as_ref()?.take_dir()?;
         self.settings.chat.read().activity_log.then_some(dir)
@@ -472,6 +490,7 @@ impl AppContext {
             session_store,
             config_store,
             tool_store,
+            system_env,
         ) = {
             let base = self.conversation.read();
             (
@@ -488,6 +507,7 @@ impl AppContext {
                 base.session_store.clone(),
                 base.config_store.clone(),
                 base.tool_store.clone(),
+                base.system_env.clone(),
             )
         };
         let model = if !chat_model.is_empty() {
@@ -520,6 +540,7 @@ impl AppContext {
             session_store,
             config_store,
             tool_store,
+            system_env,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,

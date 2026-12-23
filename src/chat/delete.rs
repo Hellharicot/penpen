@@ -69,7 +69,7 @@ mod tests {
         config
             .conversation
             .write()
-            .use_agent_obj(Role::new("in-use", "prompt"))
+            .use_agent_obj(Role::parse("in-use", "prompt"))
             .unwrap();
         let delete = |name: &str| {
             let deleted = delete_item(&config, Kind::Agent, Some(name));

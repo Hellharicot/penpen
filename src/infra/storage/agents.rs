@@ -9,7 +9,7 @@ use crate::domain::conversation::agents::{AgentStore, check_agent_name, is_inter
 use crate::domain::conversation::role::Role;
 use crate::infra::storage::paths;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use std::collections::BTreeSet;
 use std::fs::{read_dir, read_to_string};
@@ -58,6 +58,12 @@ impl AgentStore for InfraAgentStore {
             std::fs::write(&path, text)?;
         }
         Ok(path)
+    }
+
+    fn save_agent(&self, name: &str, content: &str, path: &Path) -> Result<()> {
+        ensure_parent_exists(path)?;
+        std::fs::write(path, content)
+            .with_context(|| format!("Failed to write agent {name} to {}", path.display()))
     }
 }
 

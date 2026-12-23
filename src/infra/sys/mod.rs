@@ -3,6 +3,7 @@ pub mod command;
 pub mod complete_path;
 pub mod completion;
 pub mod editor;
+pub mod env;
 pub mod files;
 pub mod first_run;
 pub mod git;
@@ -19,8 +20,8 @@ pub use self::command::{
     SAFE_GIT, SHELL, edit_file, git_command, run_command, run_command_with_output, run_unattended,
 };
 pub use self::complete_path::complete_path;
+pub use self::env::InfraSystemEnv;
 pub use self::git::{current_branch, git, git_in_folder};
 pub use self::loader::{is_loader_protocol, load_file, load_protocol_path};
 pub use self::request::{MEDIA_URL_EXTENSION, fetch_with_loaders, read_response};
 pub use self::spinner::abortable_run_with_spinner;
-pub use self::variables::interpolate_variables;

@@ -3,7 +3,6 @@ use super::context::AppContext;
 use crate::base::AbortSignal;
 use crate::domain::conversation::attachments::Attachments;
 use crate::domain::ui_port::say;
-use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::{Result, bail};
 
@@ -24,7 +23,9 @@ pub async fn attach(
     abort_signal: AbortSignal,
 ) -> Result<()> {
     let loading = load_attachments(config, sources);
-    let added = abortable_run_with_spinner(loading, "Loading files", abort_signal).await?;
+    let added = config
+        .run_with_spinner(loading, "Loading files", abort_signal)
+        .await?;
     say!(Dim, "{}", added.summary());
     let mut conversation = config.conversation.write();
     if conversation.working_mode.is_dev() {

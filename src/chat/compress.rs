@@ -93,6 +93,7 @@ pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
 
 fn prompt_of(
     agent_store: &dyn crate::domain::conversation::agents::AgentStore,
+    system_env: &dyn crate::domain::conversation::system_prompt::SystemEnv,
     role: Option<&str>,
     default: &str,
 ) -> Result<String> {
@@ -101,7 +102,11 @@ fn prompt_of(
             let Some(text) = agent_store.agent_text(agent) else {
                 bail!("Unknown agent `{agent}`");
             };
-            Ok(Role::new(agent, &text).prompt().to_string())
+            Ok(
+                Role::new_with(agent, &text, |s| system_env.interpolate_variables(s))
+                    .prompt()
+                    .to_string(),
+            )
         }
         None => Ok(default.to_string()),
     }
@@ -258,9 +263,13 @@ pub(crate) async fn summarize_for_compression(
     compress_merge: bool,
 ) -> Result<String> {
     let summarize_role = config.settings.sessions.read().summarize_agent.clone();
-    let agent_store = config.conversation.read().agent_store.clone();
+    let (agent_store, system_env) = {
+        let conv = config.conversation.read();
+        (conv.agent_store.clone(), conv.system_env.clone())
+    };
     let prompt = prompt_of(
         agent_store.as_ref(),
+        system_env.as_ref(),
         summarize_role.as_deref(),
         SUMMARIZE_PROMPT,
     )?;
@@ -297,7 +306,7 @@ pub(crate) async fn summarize_for_compression(
     };
     // On its own: with the session, the model would get the history twice, and its tools.
     let alone = |text: &str| {
-        let mut role = Role::new("compress", "");
+        let mut role = Role::parse("compress", "");
         role.set_model(fallback_model.clone());
         Input::from_str(config, text, Some(role))
     };
@@ -311,8 +320,12 @@ pub(crate) async fn summarize_for_compression(
     match previous_block.filter(|_| compress_merge) {
         Some(block_a) => {
             let merge_role = config.settings.sessions.read().merge_agent.clone();
-            let merge_prompt =
-                prompt_of(agent_store.as_ref(), merge_role.as_deref(), MERGE_PROMPT)?;
+            let merge_prompt = prompt_of(
+                agent_store.as_ref(),
+                system_env.as_ref(),
+                merge_role.as_deref(),
+                MERGE_PROMPT,
+            )?;
             let merge_input = alone(&format!(
                 "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
             ));
