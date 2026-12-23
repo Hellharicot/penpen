@@ -89,7 +89,7 @@ CodeCompanion. See [PenPen in Your Editor](docs/acp.md).
 
 ## Install
 
-Install from [crates.io](https://crates.io/crates/penpen) with Rust 1.95 or
+Install from [crates.io](https://crates.io/crates/penpen) with Rust 1.100 or
 later:
 
 ```sh

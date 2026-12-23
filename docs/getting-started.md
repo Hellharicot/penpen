@@ -2,7 +2,13 @@
 
 ## Install
 
-PenPen is not in a package manager or on crates.io yet, and has no release. Build it from source, with Rust 1.95 or later:
+PenPen is available on crates.io (not in `pacman` or `yay` yet). Install it with `cargo` using Rust 1.100 or later:
+
+```sh
+cargo install penpen
+```
+
+Or build from source:
 
 ```sh
 cargo install --locked --git https://github.com/hellharicot/penpen --branch dev

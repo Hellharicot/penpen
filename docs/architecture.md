@@ -59,8 +59,12 @@ Everything is drawn as lines of styled spans (`base/style.rs`), colored by role:
 | `src/domain/` stays pure: no I/O, runtime, logging, or adapter imports | `domain_has_no_io_or_adapter_imports` in `tests/architecture.rs` |
 | `infra/` never imports `crate::ui::*` | `logic_does_not_import_ui` in `tests/architecture.rs` |
 | Every `mod.rs` holds only `mod` and `use` lines, with no logic or constants | `mod_rs_only_declares_modules_and_imports` in `tests/architecture.rs` |
-| No file uses a file above it, no two files depend on each other in a cycle, and `base`/`domain`/`infra`/`ui` respect strict hexagonal boundaries (with no exceptions) | `tests/coupling.rs`, run by developers and CI: `cargo test --test coupling -- --ignored` |
-| Only the terminal prints or prompts | `only_the_terminal_prints_or_prompts` |
+| `infra/commands/` imports neither `harness` nor `storage` | `infra_commands_does_not_import_harness_or_storage` in `tests/architecture.rs` |
+| Leaf modules do not take the whole `AppContext`, and macros are imported by name | `leaf_modules_do_not_take_the_whole_app_context`, `macros_are_imported_by_name` in `tests/architecture.rs` |
+| Strict hexagonal boundaries (`base -> base`, `domain -> {base, domain}`, `infra != ui`, `ui != infra`), no file uses an ancestor, no file-to-file cycles, no sibling folder-to-folder cycles anywhere in `src/`, and no leaf module uses `infra/chat/context.rs` (production code, no exceptions) | `layers_respect_hexagonal_boundaries`, `no_file_uses_an_ancestor`, `no_files_depend_on_each_other`, `no_sibling_folders_depend_on_each_other`, `leaf_modules_do_not_use_app_context` in `tests/coupling.rs` (`cargo test --test coupling -- --ignored`) |
+| No `unsafe`, unused dependencies, wildcard/glob-enum imports, `#[allow]`, or unfulfilled `#[expect]` | `[lints]` in `Cargo.toml` (`deny`); `too_many_lines`, `too_many_arguments`, `type_complexity`, `struct_excessive_bools`, `fn_params_excessive_bools` are `warn` |
+| No AI contributors in commit trailers (`Co-authored-by`, `Signed-off-by`) | CI job `no-ai-coauthor` in `.github/workflows/ci.yaml` |
+| Only the terminal prints or prompts | `only_the_terminal_prints_or_prompts` in `tests/architecture.rs` |
 | Each provider is one folder, uses no other provider, and leaves the bytes to `transport` | `every_folder_is_one_provider`, `providers_use_no_other_provider`, `providers_do_not_use_transport`, `shared_provider_code_names_no_provider` |
 | `chat` does not name the harness | `chat_does_not_name_the_harness` |
 | What each provider is sent does not change by accident, such as storing data on its side | The snapshots of `tests/provider_traffic/`, written by `infra/client/provider_traffic_tests.rs` |
@@ -70,5 +74,7 @@ Everything is drawn as lines of styled spans (`base/style.rs`), colored by role:
 | What PenPen keeps is readable by its owner only | `what_penpen_keeps_is_for_its_owner_only` in `infra/storage/tests.rs` |
 | The example configuration shows every default, and is valid | `examples_are_valid` in `infra/storage/tests.rs` |
 | The built-in agents are written like those of CODE mode | `the_built_in_agents_are_written_like_those_of_code_mode` in `infra/storage/agents.rs` |
+
+Some limits are intentional: `tests/coupling.rs` excludes `#[cfg(test)]` code and cannot see links passed only as file paths or strings; `domain/ui_port.rs` keeps an in-memory global `UI` registry (with no I/O or outward layer dependencies).
 
 Some rules have no test, and depend on review: PenPen has no telemetry and contacts nothing the user did not configure; nothing is saved without the user asking; a provider's EU endpoint is the default when it takes ordinary keys.

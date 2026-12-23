@@ -225,6 +225,38 @@ fn no_sibling_folders_depend_on_each_other() {
     assert!(report.is_empty(), "{report}");
 }
 
+#[test]
+#[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
+fn leaf_modules_do_not_use_app_context() {
+    let Analysis { file_links, .. } = analysis();
+    let allowed_prefixes = [
+        "infra/chat/",
+        "infra/acp/",
+        "infra/commands/",
+        "infra/harness/",
+    ];
+    let forbidden_leaves = [
+        "infra/commands/completer.rs",
+        "infra/harness/logs/activity.rs",
+        "infra/harness/sandbox/oracle.rs",
+    ];
+    let violations: Vec<_> = file_links
+        .iter()
+        .filter(|(from, to, _)| {
+            *to == "infra/chat/context.rs"
+                && *from != "main.rs"
+                && (forbidden_leaves.contains(&from.as_str())
+                    || !allowed_prefixes.iter().any(|p| from.starts_with(p)))
+        })
+        .map(|(from, to, name)| format!("  {from} -> {to}    ({name})"))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "only orchestrators (main.rs and infra/{{chat,acp,commands,harness}}/, excluding leaf modules) may depend on infra/chat/context.rs:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// Without them, `rust-analyzer` follows no call through a type of the standard library,
 /// such as `Arc`, and the check would pass for lack of links.
 fn require_std_sources(root: &Path) {

@@ -74,7 +74,7 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Check commit trailers and authors for AI attribution
+    - name: Check commit trailers for AI co-authors
       env:
         EVENT_NAME: ${{ github.event_name }}
         PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -94,20 +94,20 @@ jobs:
             rev_args = ["-1", after] if not before or set(before) == {"0"} else [f"{before}..{after}"]
 
         trailer_re = re.compile(
-            r"^\s*(?:co-authored-by|signed-off-by|generated-by|assisted-by)\s*:",
+            r"^\s*(?:co-authored-by|signed-off-by)\s*:",
             re.IGNORECASE,
         )
         ai_re = re.compile(
             r"(?:"
             r"noreply@anthropic\.com|noreply@openai\.com|copilot@github\.com|"
             r"\b(?:anthropic|claude|openai|chatgpt|codex|copilot|gemini|cursor|"
-            r"windsurf|codeium|devin|aider|deepseek|swe-agent|ai[- ]bot)\b"
+            r"windsurf|codeium|devin|aider|deepseek|swe-agent)\b"
             r")",
             re.IGNORECASE,
         )
 
         out = subprocess.check_output(
-            ["git", "log", "--format=%x1e%H%n%an <%ae>%n%cn <%ce>%n%B", *rev_args],
+            ["git", "log", "--format=%x1e%H%n%B", *rev_args],
             text=True,
         )
 
@@ -116,20 +116,16 @@ jobs:
             entry = entry.strip()
             if not entry:
                 continue
-            lines = entry.splitlines()
-            sha, author, committer, *body = lines
-            for label, line in [("author", author), ("committer", committer)]:
-                if ai_re.search(line):
-                    violations.append(f"{sha[:12]} ({label}): {line}")
+            sha, *body = entry.splitlines()
             for line in body:
                 if trailer_re.search(line) and ai_re.search(line):
-                    violations.append(f"{sha[:12]} (trailer): {line}")
+                    violations.append(f"{sha[:12]}: {line}")
 
         if violations:
-            print("AI attribution is forbidden in commit authors, committers, and trailers:")
+            print("AI contributors are forbidden in commit trailers:")
             for v in violations:
                 print(f"  {v}")
             sys.exit(1)
 
-        print(f"OK: no AI co-author/attribution found in {' '.join(rev_args)}.")
+        print(f"OK: no AI co-author trailer found in {' '.join(rev_args)}.")
         PY

@@ -4,7 +4,7 @@ Thank you for helping. PenPen has a few principles that its code keeps on purpos
 
 ## Building and Testing
 
-PenPen needs Rust 1.95 or later.
+PenPen needs Rust 1.100 or later (with edition 2024).
 
 ```sh
 cargo build
@@ -13,7 +13,13 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-CI runs the same on Linux, macOS and Windows, with warnings denied: all four must pass before a change is merged.
+With `rust-analyzer` and `rust-src` installed, run the semantic coupling checks as well:
+
+```sh
+cargo test --test coupling -- --ignored
+```
+
+CI runs build, tests, clippy, and format checks on Linux, macOS, and Windows (with warnings denied), `coupling` on Linux (pinned to Rust 1.100.1), and `no-ai-coauthor` on Linux. All checks must pass before a change is merged.
 
 Tests never touch your own configuration or CODE session: in tests, the configuration folder is a temporary one, and so is the project of CODE mode.
 
@@ -23,7 +29,8 @@ Tests never touch your own configuration or CODE session: in tests, the configur
 - **Calls are stateless.** Each request carries what the model needs. Never turn on storage on the provider's side, such as `store: true`.
 - **European by default, open to all.** European services come first, and every provider and model stays supported as well as the others.
 - **The logic never prints nor prompts.** It goes through `domain::ui_port`: `say!`, `show!`, `ui_port::confirm`, `ui_port::choose`… An architecture test refuses anything else.
-- **Coupling does not grow by accident.** `cargo test --test coupling -- --ignored` checks with `rust-analyzer` and `rust-src` installed that no file uses a file above it, no two files depend on each other in a cycle, and `base`/`domain`/`infra`/`ui` respect strict hexagonal boundaries (with no exceptions), and CI runs it on Linux. `tests/architecture.rs` checks that every `mod.rs` holds only `mod` and `use` lines.
+- **Strict hexagonal boundaries and no cycles.** `src/` holds only `base/`, `domain/`, `infra/`, `ui/`, and `main.rs` (the composition root). `base/` knows only itself; `domain/` has no I/O, runtime, logging, or adapter imports and depends only on `base/` and `domain/`; `infra/` never imports `ui/`; `ui/` never imports `infra/`. `tests/coupling.rs` enforces with `rust-analyzer` that no file uses a file above it, no files depend on each other in a cycle, and no sibling folders depend on each other at any level of `src/` (with no exceptions). `tests/architecture.rs` enforces that every `mod.rs` holds only `mod` and `use` lines, `infra/commands/` imports neither `harness` nor `storage`, `infra/chat/` never names `harness`, and leaf modules do not take the whole `AppContext`.
+- **Compiler and Cargo lints stay strict.** `Cargo.toml` denies `unsafe_code`, `unused_dependencies`, `wildcard_imports`, `enum_glob_use`, `allow_attributes`, `allow_attributes_without_reason`, and `unfulfilled_lint_expectations`. Do not use `#[allow(...)]`; when an exception is truly needed, use `#[expect(..., reason = "...")]`. Keep functions and types focused: `too_many_lines`, `too_many_arguments`, `type_complexity`, `struct_excessive_bools`, and `fn_params_excessive_bools` are enabled as warnings.
 - **Narrow agents in CODE mode.** Each agent has its mission and only the tools it needs. Its prompt says what to do, in positive statements, without human traits.
 
 ## Commits
@@ -38,6 +45,32 @@ feat(search): Staan is the default search
 ```
 
 The subject says what changes for the user, in plain words. The body lists the changes, one per line. Commit messages, code comments and documentation are written simply: short sentences, common words, no jargon when a plain word exists.
+
+Do not add AI contributors as co-signers in commit trailers (`Co-authored-by` or `Signed-off-by` with Claude, Anthropic, OpenAI, Codex, ChatGPT, Copilot, Gemini, Cursor, etc.). The CI job `no-ai-coauthor` rejects them. Mentioning in commit prose that a change was made with PenPen is fine.
+
+## SOLID Review Checklist
+
+Use this checklist when reviewing a pull request:
+
+- **S — Single Responsibility**
+  - Does each changed module or function have one clear reason to change?
+  - Are new files focused and under the file-size threshold (excluding `#[cfg(test)]` modules), with no new catch-all (`common`, `utils`, `helpers`, `misc`)?
+  - Did the change introduce or grow any `too_many_lines`, `too_many_arguments`, `type_complexity`, or excessive-bool warning?
+- **O — Open/Closed**
+  - Does adding a provider, search API, command, or agent stay inside its own folder/entry without scattering `match` arms across unrelated modules?
+  - Do providers stay isolated from each other and from `transport/`?
+- **L — Liskov Substitution**
+  - Do new implementations of a `domain/` port preserve all behavioral contracts of existing ones (errors do not silently lose data, paths stay inside allowed folders, cancellation is respected)?
+  - Are those contracts covered by tests shared across adapters where appropriate?
+- **I — Interface Segregation**
+  - Do leaf modules accept only the narrow trait, struct, or value they need (never the whole `AppContext` or `Conversation`)?
+  - Does any new or modified trait in `domain/` stay small and cohesive, without methods that some implementors must stub out with `bail!` or no-ops?
+  - In CODE mode, does each role receive only the tools it actually needs (`isp_matrix_exhaustive_*`)?
+- **D — Dependency Inversion**
+  - Do dependencies point inward (`ui` and `infra` -> `domain` -> `base`), with no `ui -> infra` or `infra -> ui` links?
+  - Does `domain/` remain free of I/O, runtime, logging, and adapter imports?
+  - Are new external dependencies wired in `main.rs` via a `domain/` trait port instead of called directly from logic?
+  - Are sibling folders and files still acyclic (`cargo test --test coupling -- --ignored`)?
 
 ## Checklists
 
