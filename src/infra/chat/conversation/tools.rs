@@ -1,5 +1,6 @@
-use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::client::FunctionDeclaration;
+use crate::domain::conversation::role::{Role, RoleLike};
+use crate::infra::chat::Conversation;
 
 impl Conversation {
     /// What the role asks for, among what is installed and built in.

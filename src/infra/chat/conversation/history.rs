@@ -1,11 +1,11 @@
-use crate::chat::Conversation;
 use crate::domain::client::ToolResult;
 use crate::domain::conversation::input_data::InputData;
+use crate::infra::chat::Conversation;
 
 use anyhow::Result;
 
 /// The answer that a turn gets when it failed after some of its tools ran.
-pub(in crate::chat) const STOPPED: &str =
+pub(in crate::infra::chat) const STOPPED: &str =
     "(This turn stopped before its end. The tool calls above did run.)";
 
 /// The end of an answer that the user stopped.
@@ -82,13 +82,17 @@ impl Conversation {
         self.save_message(input, output)
     }
 
-    pub(in crate::chat) fn discontinuous_last_message(&mut self) {
+    pub(in crate::infra::chat) fn discontinuous_last_message(&mut self) {
         if let Some(last_message) = self.last_message.as_mut() {
             last_message.continuous = false;
         }
     }
 
-    pub(in crate::chat) fn save_message(&mut self, input: &InputData, output: &str) -> Result<()> {
+    pub(in crate::infra::chat) fn save_message(
+        &mut self,
+        input: &InputData,
+        output: &str,
+    ) -> Result<()> {
         if let Some(session) = input.session_mut(&mut self.session) {
             session.add_message(input.exchange(), output)?;
         }

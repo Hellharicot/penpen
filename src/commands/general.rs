@@ -1,10 +1,10 @@
 //! Help, information, model and settings, and leaving the TUI.
 use super::types::{Flow, Invocation, show_data_window};
-use crate::chat::AppContext;
 use crate::domain::commands::menu::choose_model;
 use crate::domain::config::settings::AutoMode;
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::say;
+use crate::infra::chat::AppContext;
 use crate::infra::storage::paths;
 use crate::infra::storage::ui_state::UiState;
 
@@ -60,7 +60,7 @@ pub fn sync(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 pub fn set(call: &Invocation) -> Result<Flow> {
     match call.args() {
         Some(args) => {
-            crate::chat::update_setting(&call.config, args)?;
+            crate::infra::chat::update_setting(&call.config, args)?;
             if let Some((key, value)) = args.split_once(' ') {
                 let value = value.trim();
                 if value == "null" {
@@ -322,9 +322,9 @@ pub fn exit(call: &Invocation) -> Result<Flow> {
 #[cfg(test)]
 mod tests {
     use super::apply_auto_default;
-    use crate::chat::AppContext;
     use crate::domain::config::WorkingMode;
     use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
+    use crate::infra::chat::AppContext;
     use crate::infra::storage::ui_state::UiState;
 
     use std::sync::atomic::{AtomicU64, Ordering};

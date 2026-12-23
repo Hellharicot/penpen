@@ -2,12 +2,12 @@
 //! messages, and the calling agent (per lane) for the questions of a sub-agent. Also the
 //! state to forget between phases.
 use crate::base::AbortSignal;
-use crate::chat::AppContext;
 use crate::harness::board::attempts;
 use crate::harness::board::state::{Phase, current_phase};
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::lane;
 use crate::harness::lane::Lane;
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 
@@ -174,8 +174,8 @@ mod tests {
     use super::{
         Caller, Phase, ask_caller, attempts, is_caller_asked, purge_ram, route_target_pilot,
     };
-    use crate::chat::AppContext;
     use crate::harness::flow::dev_state::dev_state;
+    use crate::infra::chat::AppContext;
 
     #[test]
     fn end_of_pipeline_routes_to_specs_phase1() {
@@ -212,7 +212,7 @@ mod tests {
         attempts::record_failure("T-purge", "reason");
         assert!(attempts::failure_count("T-purge") > 0);
 
-        let config: crate::chat::AppContext = AppContext::default();
+        let config: crate::infra::chat::AppContext = AppContext::default();
         purge_ram(&config).unwrap();
 
         assert_eq!(attempts::failure_count("T-purge"), 0);

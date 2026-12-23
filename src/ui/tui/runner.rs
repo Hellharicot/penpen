@@ -7,14 +7,13 @@ use super::input::EditStyle;
 use super::terminal::TuiTerminal;
 use super::view;
 use crate::base::{AbortSignal, NO_COLOR, create_abort_signal, temp_file};
-use crate::chat::{AppContext, ConversationQuitPlan, Input};
 use crate::commands::{
-    Flow, canonical_command, complete_at_mention, complete_line, is_concurrent_plain_command,
-    manage_attachments, run_plain_command, run_repl_command_flow, send_message,
+    CompletionCandidate, canonical_command, complete_at_mention, is_concurrent_plain_command,
 };
 use crate::domain::commands::parse::parse_command;
-use crate::domain::config::WorkingMode;
-use crate::domain::config::settings::{Settings, TuiSettings};
+use crate::domain::config::settings::{Settings, StatusSegment, TuiSettings};
+use crate::domain::conversation::state_flags::StateFlags;
+use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::{self, render_error, say, show};
 use crate::harness;
@@ -80,10 +79,83 @@ enum UserAction {
     QuitWithKind(QuitKind),
 }
 
-fn quit_action_for_flow(flow: Flow) -> Option<UserAction> {
+pub type TuiFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TuiFlow {
+    Continue,
+    Silent,
+    Quit(QuitKind),
+}
+
+pub struct TabStatusFields {
+    pub segments: Vec<(String, StatusSegment)>,
+    pub flags: StateFlags,
+    pub attachment_sources: Vec<String>,
+}
+
+/// Prepared per-conversation quit plan owned by the host until commit.
+pub trait TuiQuitPlan: Send {
+    fn is_cancelled(&self) -> bool;
+    fn commit(self: Box<Self>) -> Result<()>;
+}
+
+/// Opaque handle to a chat tab or CODE-mode conversation context, keeping `ui/` decoupled
+/// from `chat/` (and later `infra/chat/`).
+pub trait TuiContext: std::fmt::Debug + Send + Sync {
+    fn settings(&self) -> &Settings;
+    fn tab_title(&self) -> String;
+    fn try_tab_title(&self) -> Option<String>;
+    fn open_session_name(&self) -> Option<String>;
+    fn session_file_exists(&self, name: &str) -> bool;
+    fn session_will_prompt_on_exit(&self) -> bool;
+    fn replay_non_empty_session(&self, announce: bool);
+    fn is_dev(&self) -> bool;
+    fn set_working_mode_repl(&self) -> Result<()>;
+    fn dev_usage_snapshot(&self) -> TokenUsage;
+    fn input_summary(&self, text: &str) -> String;
+    fn status_fields(&self) -> TabStatusFields;
+    fn try_status_fields(&self) -> Option<TabStatusFields>;
+    fn fork_chat_tab(&self) -> Arc<dyn TuiContext>;
+    fn fork_code_context(&self) -> Arc<dyn TuiContext>;
+    fn use_session(&self, name: Option<&str>) -> Result<()>;
+    fn apply_start(&self) -> Result<()>;
+    fn apply_start_agent(&self) -> Result<()>;
+    fn exit_session(&self) -> Result<()>;
+    fn plan_quit(&self, kind: QuitKind) -> Result<Box<dyn TuiQuitPlan>>;
+    fn take_chat_log_dir(&self) -> Option<PathBuf>;
+
+    fn manage_attachments(&self, abort_signal: AbortSignal) -> TuiFuture<'_, Result<()>>;
+    fn run_repl_command_flow(
+        &self,
+        abort_signal: AbortSignal,
+        line: &str,
+    ) -> TuiFuture<'_, Result<TuiFlow>>;
+    fn run_plain_command(&self, abort_signal: AbortSignal, line: &str) -> Result<TuiFlow>;
+    fn send_message(&self, abort_signal: AbortSignal, text: &str) -> TuiFuture<'_, Result<()>>;
+    fn complete_line(&self, line: &str, byte_pos: usize) -> Option<Vec<CompletionCandidate>>;
+    fn enter_dev_mode(&self) -> TuiFuture<'_, Result<()>>;
+    fn set_dev_pilot(&self, pilot: &str);
+    fn resume_plan_if_needed(&self) -> Result<bool>;
+    fn resume_build_if_needed(&self) -> Result<()>;
+    fn start_pilot_session(
+        &self,
+        abort_signal: AbortSignal,
+        pilot: &str,
+        kickoff: String,
+    ) -> TuiFuture<'_, Result<()>>;
+    fn sync_new_feature(&self) -> Result<()>;
+
+    #[cfg(test)]
+    fn agent_name_for_test(&self) -> Option<String>;
+    #[cfg(test)]
+    fn use_agent_for_test(&self, name: &str) -> Result<()>;
+}
+
+fn quit_action_for_flow(flow: TuiFlow) -> Option<UserAction> {
     match flow {
-        Flow::Quit(kind) => Some(UserAction::QuitWithKind(kind)),
-        Flow::Continue | Flow::Silent => None,
+        TuiFlow::Quit(kind) => Some(UserAction::QuitWithKind(kind)),
+        TuiFlow::Continue | TuiFlow::Silent => None,
     }
 }
 
@@ -105,12 +177,12 @@ enum CodeWork {
 struct TabRegistry {
     is_dev: bool,
     active_chat_tab: ChatTabId,
-    code_config: AppContext,
-    chat_tabs: Vec<(ChatTabId, AppContext, AbortSignal)>,
+    code_config: Arc<dyn TuiContext>,
+    chat_tabs: Vec<(ChatTabId, Arc<dyn TuiContext>, AbortSignal)>,
 }
 
 impl TabRegistry {
-    fn active_config(&self) -> AppContext {
+    fn active_config(&self) -> Arc<dyn TuiContext> {
         if self.is_dev {
             return self.code_config.clone();
         }
@@ -118,7 +190,7 @@ impl TabRegistry {
             .unwrap_or_else(|| self.chat_tabs[0].1.clone())
     }
 
-    fn config_for(&self, id: ChatTabId) -> Option<AppContext> {
+    fn config_for(&self, id: ChatTabId) -> Option<Arc<dyn TuiContext>> {
         self.chat_tabs
             .iter()
             .find(|(tab_id, _, _)| *tab_id == id)
@@ -135,26 +207,20 @@ impl TabRegistry {
     fn chat_tab_titles(&self) -> Vec<(ChatTabId, String)> {
         self.chat_tabs
             .iter()
-            .filter_map(|(id, cfg, _)| cfg.conversation.try_read().map(|c| (*id, c.tab_title())))
+            .filter_map(|(id, cfg, _)| cfg.try_tab_title().map(|title| (*id, title)))
             .collect()
     }
 
     fn find_open_session(&self, name: &str) -> Option<ChatTabId> {
         self.chat_tabs.iter().find_map(|(id, cfg, _)| {
-            let conv = cfg.conversation.read();
-            let matches = conv
-                .session
-                .as_ref()
-                .and_then(|s| s.name())
-                .is_some_and(|n| n == name);
-            matches.then_some(*id)
+            (cfg.open_session_name().as_deref() == Some(name)).then_some(*id)
         })
     }
 }
 
 struct ChatTabWorker {
     id: ChatTabId,
-    config: AppContext,
+    config: Arc<dyn TuiContext>,
     abort_signal: AbortSignal,
     busy: Arc<AtomicBool>,
     tx: Option<UnboundedSender<TabWork>>,
@@ -164,7 +230,7 @@ struct ChatTabWorker {
 impl ChatTabWorker {
     fn spawn(
         id: ChatTabId,
-        config: AppContext,
+        config: Arc<dyn TuiContext>,
         abort_signal: AbortSignal,
         handle: TuiHandle,
         action_tx: UnboundedSender<UserAction>,
@@ -192,7 +258,7 @@ impl ChatTabWorker {
                             TabWork::OpenFiles => {
                                 worker_abort.reset();
                                 if let Err(err) =
-                                    manage_attachments(&worker_cfg, worker_abort.clone()).await
+                                    worker_cfg.manage_attachments(worker_abort.clone()).await
                                 {
                                     render_error(err);
                                 }
@@ -202,9 +268,9 @@ impl ChatTabWorker {
                                 mascot::set_mood(mascot::Eye::Open);
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Chat(id), true);
-                                let result =
-                                    run_repl_command_flow(&worker_cfg, worker_abort.clone(), &line)
-                                        .await;
+                                let result = worker_cfg
+                                    .run_repl_command_flow(worker_abort.clone(), &line)
+                                    .await;
                                 let flow = match result {
                                     Ok(flow) => Some(flow),
                                     Err(err) => {
@@ -253,7 +319,7 @@ impl ChatTabWorker {
         }
     }
 
-    async fn stop(mut self, handle: &TuiHandle) -> AppContext {
+    async fn stop(mut self, handle: &TuiHandle) -> Arc<dyn TuiContext> {
         self.abort_signal.set_ctrlc();
         handle.cancel_prompts(CircuitId::Chat(self.id));
         self.tx.take();
@@ -278,7 +344,7 @@ struct CodeWorker {
 
 impl CodeWorker {
     fn spawn(
-        config: AppContext,
+        config: Arc<dyn TuiContext>,
         abort_signal: AbortSignal,
         registry: Arc<RwLock<TabRegistry>>,
         handle: TuiHandle,
@@ -304,7 +370,7 @@ impl CodeWorker {
                             CodeWork::OpenFiles => {
                                 worker_abort.reset();
                                 if let Err(err) =
-                                    manage_attachments(&config, worker_abort.clone()).await
+                                    config.manage_attachments(worker_abort.clone()).await
                                 {
                                     render_error(err);
                                 }
@@ -314,37 +380,30 @@ impl CodeWorker {
                                 mascot::set_mood(mascot::Eye::Open);
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
-                                match harness::enter_dev_mode(&config).await {
+                                match config.enter_dev_mode().await {
                                     Ok(()) => {
-                                        if config.conversation.read().working_mode.is_dev() {
+                                        if config.is_dev() {
                                             registry.write().is_dev = true;
                                             handle.clear(CircuitId::Design);
                                             handle.select_circuit(CircuitId::Design);
-                                            harness::set_dev_pilot(&config, "_specifier");
-                                            let plan_resumed =
-                                                harness::flow::pipeline::resume_plan_if_needed(
-                                                    &config,
-                                                )
+                                            config.set_dev_pilot("_specifier");
+                                            let plan_resumed = config
+                                                .resume_plan_if_needed()
                                                 .unwrap_or_else(|err| {
                                                     render_error(err);
                                                     false
                                                 });
-                                            if let Err(err) =
-                                                harness::flow::pipeline::resume_build_if_needed(
-                                                    &config,
-                                                )
-                                            {
+                                            if let Err(err) = config.resume_build_if_needed() {
                                                 render_error(err);
                                             }
                                             if !plan_resumed && !harness::flow::build::is_running()
                                             {
                                                 let kickoff = harness::phase_kickoff("specs");
-                                                if let Err(err) =
-                                                    harness::flow::pipeline::start_pilot_session(
-                                                        &config,
+                                                if let Err(err) = config
+                                                    .start_pilot_session(
                                                         worker_abort.clone(),
                                                         "_specifier",
-                                                        kickoff,
+                                                        kickoff.to_string(),
                                                     )
                                                     .await
                                                 {
@@ -369,7 +428,7 @@ impl CodeWorker {
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
                                 if let Err(err) =
-                                    send_message(&config, worker_abort.clone(), &text).await
+                                    config.send_message(worker_abort.clone(), &text).await
                                 {
                                     render_error(err);
                                 }
@@ -380,14 +439,14 @@ impl CodeWorker {
                             CodeWork::Submit(line) => {
                                 worker_abort.reset();
                                 mascot::set_mood(mascot::Eye::Open);
-                                if config.conversation.read().working_mode.is_dev() {
-                                    let _ = harness::flow::pipeline::sync_new_feature(&config);
+                                if config.is_dev() {
+                                    let _ = config.sync_new_feature();
                                 }
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
-                                let result =
-                                    run_repl_command_flow(&config, worker_abort.clone(), &line)
-                                        .await;
+                                let result = config
+                                    .run_repl_command_flow(worker_abort.clone(), &line)
+                                    .await;
                                 let flow = match result {
                                     Ok(flow) => Some(flow),
                                     Err(err) => {
@@ -447,26 +506,16 @@ impl CodeWorker {
     }
 }
 
-fn session_will_prompt_on_exit(config: &AppContext) -> bool {
-    let conv = config.conversation.read();
-    let Some(session) = &conv.session else {
-        return false;
-    };
-    !session.is_empty() && session.save_session().is_none()
-}
-
 struct ChatQuitPlan {
     id: ChatTabId,
-    config: AppContext,
-    plan: ConversationQuitPlan,
+    plan: Box<dyn TuiQuitPlan>,
 }
 
 /// A complete, committable process-quit plan.  It owns handles to the live
 /// conversations, but planning never takes or writes one of their sessions.
 struct QuitTransaction {
     chat_tabs: Vec<ChatQuitPlan>,
-    code_config: AppContext,
-    code: ConversationQuitPlan,
+    code: Box<dyn TuiQuitPlan>,
 }
 
 enum QuitPreparation {
@@ -479,27 +528,15 @@ impl QuitTransaction {
     /// reported, but is not represented as a filesystem rollback of earlier
     /// plans; cancellation is handled exclusively during preparation.
     fn commit(self) -> Result<()> {
-        let QuitTransaction {
-            chat_tabs,
-            code_config,
-            code,
-        } = self;
+        let QuitTransaction { chat_tabs, code } = self;
         let mut result = Ok(());
         for tab in chat_tabs {
-            let res = bridge::with_chat_tab(tab.id, || {
-                tab.config
-                    .conversation
-                    .write()
-                    .commit_conversation_quit(tab.plan)
-            });
+            let res = bridge::with_chat_tab(tab.id, || tab.plan.commit());
             if result.is_ok() {
                 result = res;
             }
         }
-        let code_res = code_config
-            .conversation
-            .write()
-            .commit_conversation_quit(code);
+        let code_res = code.commit();
         if result.is_ok() {
             result = code_res;
         }
@@ -511,7 +548,7 @@ impl QuitTransaction {
 /// No worker is stopped and no session is removed by this function.
 fn prepare_quit_transaction(
     registry: &TabRegistry,
-    code_config: &AppContext,
+    code_config: &Arc<dyn TuiContext>,
     kind: QuitKind,
 ) -> Result<QuitPreparation> {
     let tabs = registry
@@ -521,25 +558,19 @@ fn prepare_quit_transaction(
         .collect::<Vec<_>>();
     let mut chat_tabs = Vec::with_capacity(tabs.len());
     for (id, config) in tabs {
-        let plan = bridge::with_chat_tab(id, || {
-            config.conversation.read().plan_conversation_quit(kind)
-        })?;
+        let plan = bridge::with_chat_tab(id, || config.plan_quit(kind))?;
         if plan.is_cancelled() {
             return Ok(QuitPreparation::Cancel);
         }
-        chat_tabs.push(ChatQuitPlan { id, config, plan });
+        chat_tabs.push(ChatQuitPlan { id, plan });
     }
 
-    let code_plan = code_config
-        .conversation
-        .read()
-        .plan_conversation_quit(kind)?;
+    let code_plan = code_config.plan_quit(kind)?;
     if code_plan.is_cancelled() {
         return Ok(QuitPreparation::Cancel);
     }
     Ok(QuitPreparation::Commit(Box::new(QuitTransaction {
         chat_tabs,
-        code_config: code_config.clone(),
         code: code_plan,
     })))
 }
@@ -549,7 +580,7 @@ fn prepare_quit_transaction(
 /// any worker or committing any of the plans prepared so far.
 fn prepare_quit_request(
     registry: &TabRegistry,
-    code_config: &AppContext,
+    code_config: &Arc<dyn TuiContext>,
     kind: QuitKind,
     handle: &TuiHandle,
 ) -> Result<QuitPreparation> {
@@ -577,11 +608,14 @@ fn poll_background_quit(app: &mut TuiApp, action_tx: &UnboundedSender<UserAction
 
 /// Builds a fresh CHAT tab context from `base`, optionally opening `session_name`,
 /// and applies `start.agent` when starting a fresh (not loaded from disk) session.
-fn create_chat_tab_context(base: &AppContext, session_name: Option<&str>) -> Result<AppContext> {
+fn create_chat_tab_context(
+    base: &Arc<dyn TuiContext>,
+    session_name: Option<&str>,
+) -> Result<Arc<dyn TuiContext>> {
     let tab_config = base.fork_chat_tab();
     let mut loaded_existing = false;
     if let Some(name) = session_name {
-        loaded_existing = tab_config.conversation.read().session_file(name).exists();
+        loaded_existing = tab_config.session_file_exists(name);
         tab_config.use_session(Some(name))?;
     }
     if !loaded_existing {
@@ -594,13 +628,13 @@ const FRAME_POLL: Duration = Duration::from_millis(16);
 const STATUS_REFRESH: Duration = Duration::from_millis(500);
 
 pub async fn run(
-    config: &AppContext,
+    config: Arc<dyn TuiContext>,
     enter_code: bool,
     first_message: Option<String>,
     services: TuiServices,
 ) -> Result<()> {
     let code_abort = create_abort_signal();
-    let mut config_watcher = Some((services.start_watcher)(&config.settings));
+    let mut config_watcher = Some((services.start_watcher)(config.settings()));
 
     let (handle, event_rx, _ui_guard) = activate();
     let (action_tx, mut action_rx) = unbounded_channel::<UserAction>();
@@ -611,7 +645,7 @@ pub async fn run(
         (config.clone(), config.fork_code_context(), false)
     };
     let tab1_abort = create_abort_signal();
-    let tab1_title = tab1_config.conversation.read().tab_title();
+    let tab1_title = tab1_config.tab_title();
 
     let registry = Arc::new(RwLock::new(TabRegistry {
         is_dev: false,
@@ -636,8 +670,8 @@ pub async fn run(
     )?;
     let mut next_tab_id: ChatTabId = FIRST_CHAT_TAB + 1;
 
-    let initial_style = EditStyle::from_config(&config.settings.tui.read().keybindings);
-    let initial_prefs = load_initial_display_prefs(config, &*services.load_ui_prefs);
+    let initial_style = EditStyle::from_config(&config.settings().tui.read().keybindings);
+    let initial_prefs = load_initial_display_prefs(&*config, &*services.load_ui_prefs);
     let initial_status = read_status_snapshot(&registry.read());
 
     let thread_registry = registry.clone();
@@ -666,21 +700,15 @@ pub async fn run(
     } else {
         bridge::with_chat_tab(FIRST_CHAT_TAB, || {
             ui_port::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
-            let conv = tab1_config.conversation.read();
-            if let Some(session) = &conv.session
-                && !session.is_empty()
-            {
-                say!(Done, "Session: {}.", session.display_name());
-                session.replay_history();
-            }
+            tab1_config.replay_non_empty_session(true);
         });
     }
 
     // `models.sync_on_startup`: ask the configured providers for their models in the
     // background, and offer to update `clients.yaml` when some changed. Never in ACP mode:
     // `penpen acp` does not come here.
-    if config.settings.run.read().sync_on_startup {
-        let settings = config.settings.clone();
+    if config.settings().run.read().sync_on_startup {
+        let settings = config.settings().clone();
         std::thread::Builder::new()
             .name("penpen-sync-models".into())
             .spawn(move || {
@@ -705,16 +733,16 @@ pub async fn run(
     let mut startup_ok = true;
     if enter_code {
         handle.set_busy(CircuitId::Design, true);
-        if let Err(err) = harness::enter_dev_mode(&code_config).await {
+        if let Err(err) = code_config.enter_dev_mode().await {
             render_error(err);
             startup_ok = false;
-        } else if code_config.conversation.read().working_mode.is_dev() {
+        } else if code_config.is_dev() {
             registry.write().is_dev = true;
             handle.select_circuit(CircuitId::Design);
-            if let Err(err) = harness::flow::pipeline::resume_plan_if_needed(&code_config) {
+            if let Err(err) = code_config.resume_plan_if_needed() {
                 render_error(err);
             }
-            if let Err(err) = harness::flow::pipeline::resume_build_if_needed(&code_config) {
+            if let Err(err) = code_config.resume_build_if_needed() {
                 render_error(err);
             }
         } else if first_message.is_some() {
@@ -729,12 +757,12 @@ pub async fn run(
 
     if startup_ok && let Some(text) = first_message {
         if registry.read().is_dev {
-            let input = Input::from_str(&code_config, &text, None);
-            handle.user_message(CircuitId::Design, input.summary());
+            let summary = code_config.input_summary(&text);
+            handle.user_message(CircuitId::Design, summary);
             code_worker.send(CodeWork::FirstMessage(text));
         } else {
-            let input = Input::from_str(&tab1_config, &text, None);
-            handle.user_message(CircuitId::Chat(FIRST_CHAT_TAB), input.summary());
+            let summary = tab1_config.input_summary(&text);
+            handle.user_message(CircuitId::Chat(FIRST_CHAT_TAB), summary);
             workers[0].send(TabWork::Submit(text));
         }
     }
@@ -789,12 +817,7 @@ pub async fn run(
                         && index >= 1
                         && index <= workers.len()
                     {
-                        let exists_on_disk = workers[0]
-                            .config
-                            .conversation
-                            .read()
-                            .session_file(arg)
-                            .exists();
+                        let exists_on_disk = workers[0].config.session_file_exists(arg);
                         if !exists_on_disk {
                             let target_id = workers[index - 1].id;
                             registry.write().active_chat_tab = target_id;
@@ -815,7 +838,7 @@ pub async fn run(
 
                 let new_id = next_tab_id;
                 next_tab_id += 1;
-                let title = tab_config.conversation.read().tab_title();
+                let title = tab_config.tab_title();
                 let tab_abort = create_abort_signal();
                 let worker = match ChatTabWorker::spawn(
                     new_id,
@@ -840,12 +863,7 @@ pub async fn run(
                 bridge::with_chat_tab(new_id, || {
                     if let Some(name) = opt_arg.as_deref() {
                         say!(Done, "Session: {name}.");
-                        let conv = tab_config.conversation.read();
-                        if let Some(session) = &conv.session
-                            && !session.is_empty()
-                        {
-                            session.replay_history();
-                        }
+                        tab_config.replay_non_empty_session(false);
                     } else {
                         say!(Done, "New chat tab.");
                     }
@@ -861,13 +879,13 @@ pub async fn run(
                 };
                 let worker = workers.remove(pos);
                 let tab_config = worker.stop(&handle).await;
-                if session_will_prompt_on_exit(&tab_config) {
+                if tab_config.session_will_prompt_on_exit() {
                     registry.write().active_chat_tab = id;
                     handle.select_chat_tab(id);
                 }
                 let exit_cfg = tab_config.clone();
                 let exit_res = tokio::task::spawn_blocking(move || {
-                    bridge::with_chat_tab(id, || exit_cfg.conversation.write().exit_session())
+                    bridge::with_chat_tab(id, || exit_cfg.exit_session())
                 })
                 .await;
                 if let Ok(Err(err)) = exit_res {
@@ -903,7 +921,7 @@ pub async fn run(
                     tokio::task::spawn_blocking(move || {
                         let run = || {
                             bridge::with_command_mode(|| {
-                                run_plain_command(&cfg, create_abort_signal(), &cmd_line)
+                                cfg.run_plain_command(create_abort_signal(), &cmd_line)
                             })
                         };
                         let res = match target {
@@ -975,11 +993,9 @@ pub async fn run(
                             );
                             continue;
                         }
-                        let usage =
-                            harness::flow::dev_state::dev_state(&code_config.conversation.read())
-                                .usage_snapshot();
+                        let usage = code_config.dev_usage_snapshot();
                         harness::record_repo_state();
-                        if let Err(err) = code_config.set_working_mode(WorkingMode::Repl) {
+                        if let Err(err) = code_config.set_working_mode_repl() {
                             handle.notice(format!("{err}"));
                             continue;
                         }
@@ -995,12 +1011,7 @@ pub async fn run(
                             if let Some(tab1_cfg) = registry.read().config_for(FIRST_CHAT_TAB) {
                                 let _ = tab1_cfg.apply_start();
                                 bridge::with_chat_tab(FIRST_CHAT_TAB, || {
-                                    let conv = tab1_cfg.conversation.read();
-                                    if let Some(session) = &conv.session
-                                        && !session.is_empty()
-                                    {
-                                        session.replay_history();
-                                    }
+                                    tab1_cfg.replay_non_empty_session(false);
                                 });
                             }
                         }
@@ -1039,7 +1050,7 @@ pub async fn run(
     }
 
     code_worker.stop(&handle).await;
-    let used_harness = code_config.conversation.read().working_mode.is_dev();
+    let used_harness = code_config.is_dev();
     if used_harness {
         harness::flow::plan::stop();
         harness::flow::build::stop();
@@ -1072,7 +1083,8 @@ pub async fn run(
     }
     let last_archive = harness::logs::activity::take_last_log_dir();
     let has_new_log = harness::logs::activity::take_logged_this_run();
-    let code_enabled = harness::logs::activity::activity_log_enabled(&code_config.settings.harness);
+    let code_enabled =
+        harness::logs::activity::activity_log_enabled(&code_config.settings().harness);
     if let Some(dir) = harness::logs::activity::resolve_exit_log_dir(
         code_enabled,
         has_new_log,
@@ -1089,11 +1101,11 @@ pub async fn run(
 }
 
 fn load_initial_display_prefs(
-    config: &AppContext,
+    config: &dyn TuiContext,
     load_ui_prefs: &dyn Fn() -> StoredUiPrefs,
 ) -> DisplayPrefs {
     let ui_state = load_ui_prefs();
-    let display = config.settings.display.read();
+    let display = config.settings().display.read();
     DisplayPrefs {
         show_thinking: ui_state.show_thinking.unwrap_or(display.show_thinking),
         show_tools: ui_state.show_tools.unwrap_or(display.show_tools),
@@ -1104,7 +1116,7 @@ fn load_initial_display_prefs(
 }
 
 fn persist_display_prefs_diff(
-    config: &AppContext,
+    config: &dyn TuiContext,
     save_ui_prefs: &dyn Fn(StoredUiPrefs) -> Result<()>,
     before: DisplayPrefs,
     after: DisplayPrefs,
@@ -1114,11 +1126,11 @@ fn persist_display_prefs_diff(
     }
     let mut patch = StoredUiPrefs::default();
     if before.show_thinking != after.show_thinking {
-        config.settings.display.write().show_thinking = after.show_thinking;
+        config.settings().display.write().show_thinking = after.show_thinking;
         patch.show_thinking = Some(after.show_thinking);
     }
     if before.show_tools != after.show_tools {
-        config.settings.display.write().show_tools = after.show_tools;
+        config.settings().display.write().show_tools = after.show_tools;
         patch.show_tools = Some(after.show_tools);
     }
     if before.show_progress != after.show_progress {
@@ -1224,12 +1236,12 @@ fn run_ui_thread(
                     app.set_status(snapshot);
                 } else {
                     let active = reg.active_config();
-                    refresh_settings_into_status(&active, &mut app.status);
+                    refresh_settings_into_status(&*active, &mut app.status);
                     app.status.is_dev = reg.is_dev;
                     app.status.chat_tab_titles = reg.chat_tab_titles();
                 }
                 let active = reg.active_config();
-                if let Some(tui) = active.settings.tui.try_read() {
+                if let Some(tui) = active.settings().tui.try_read() {
                     app.input
                         .set_style(EditStyle::from_config(&tui.keybindings));
                 }
@@ -1249,7 +1261,7 @@ fn run_ui_thread(
                     let cmd = app.handle_key(key);
                     let active_cfg = registry.read().active_config();
                     persist_display_prefs_diff(
-                        &active_cfg,
+                        &*active_cfg,
                         &*services.save_ui_prefs,
                         prefs_before,
                         app.display_prefs(),
@@ -1267,11 +1279,9 @@ fn run_ui_thread(
                         AppCommand::Complete => {
                             if let Some((line, byte_pos)) = app.input.completion_query() {
                                 let candidates =
-                                    if let Some(conv) = active_cfg.conversation.try_read() {
-                                        complete_line(&conv, line, byte_pos)
-                                    } else {
+                                    active_cfg.complete_line(line, byte_pos).unwrap_or_else(|| {
                                         app.input.fallback_completions(app.status.flags)
-                                    };
+                                    });
                                 app.input.set_completions(candidates);
                                 if app.input.completion.is_none()
                                     && app.input.has_active_at_mention()
@@ -1297,7 +1307,7 @@ fn run_ui_thread(
                             let _ = action_tx.send(UserAction::OpenFiles { target });
                         }
                         AppCommand::OpenEditor => {
-                            open_input_in_editor(&active_cfg, &services, &mut terminal, &mut app);
+                            open_input_in_editor(&*active_cfg, &services, &mut terminal, &mut app);
                             last_status = Instant::now();
                         }
                         AppCommand::Abort => {
@@ -1318,7 +1328,7 @@ fn run_ui_thread(
                             let _ = terminal.set_mouse(enabled);
                         }
                         AppCommand::SetAutoMode(mode) => {
-                            active_cfg.settings.set_auto_mode(mode);
+                            active_cfg.settings().set_auto_mode(mode);
                         }
                         AppCommand::Copy(text) => {
                             if let Err(err) = (services.copy_text)(&text) {
@@ -1348,7 +1358,7 @@ fn run_ui_thread(
                     let cmd = app.handle_mouse(mouse);
                     let active_cfg = registry.read().active_config();
                     persist_display_prefs_diff(
-                        &active_cfg,
+                        &*active_cfg,
                         &*services.save_ui_prefs,
                         prefs_before,
                         app.display_prefs(),
@@ -1374,7 +1384,7 @@ fn run_ui_thread(
                             }
                         }
                         AppCommand::SetAutoMode(mode) => {
-                            active_cfg.settings.set_auto_mode(mode);
+                            active_cfg.settings().set_auto_mode(mode);
                         }
                         AppCommand::Copy(text) => {
                             if let Err(err) = (services.copy_text)(&text) {
@@ -1408,8 +1418,7 @@ fn run_ui_thread(
     Ok(())
 }
 
-fn compact_attachment_names(conv: &crate::chat::Conversation) -> Vec<String> {
-    let sources = conv.attachment_sources();
+fn compact_attachment_names(sources: &[String]) -> Vec<String> {
     if sources.is_empty() {
         return Vec::new();
     }
@@ -1429,20 +1438,21 @@ fn compact_attachment_names(conv: &crate::chat::Conversation) -> Vec<String> {
 
 fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
     let config = registry.active_config();
-    let conv = config.conversation.read();
-    let tui = config.settings.tui.read();
-    let display = config.settings.display.read();
-    let harness_cfg = config.settings.harness.read();
+    let fields = config.status_fields();
+    let settings = config.settings();
+    let tui = settings.tui.read();
+    let display = settings.display.read();
+    let harness_cfg = settings.harness.read();
     let is_dev = registry.is_dev;
     let build_active = harness::flow::build::is_running();
     let in_review = build_active && harness::flow::lanes::build_in_review();
     StatusSnapshot {
-        segments: conv.status_segments(),
+        segments: fields.segments,
         style: tui.status_style.clone(),
         separator: tui.status_separator.clone(),
         palette: display.palette.clone(),
         color: display.highlight && !*NO_COLOR,
-        flags: conv.state(),
+        flags: fields.flags,
         is_dev,
         plan_running: harness::flow::plan::is_running(),
         build_running: build_active && !in_review,
@@ -1452,31 +1462,32 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
         progress: is_dev
             .then(harness::flow::progress::current_snapshot)
             .flatten(),
-        auto_mode: config.settings.auto_mode(),
+        auto_mode: settings.auto_mode(),
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
-        attachments: compact_attachment_names(&conv),
+        attachments: compact_attachment_names(&fields.attachment_sources),
         chat_tab_titles: registry.chat_tab_titles(),
     }
 }
 
 fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
     let config = registry.active_config();
-    let conv = config.conversation.try_read()?;
-    let tui = config.settings.tui.try_read()?;
-    let display = config.settings.display.try_read()?;
-    let auto_mode = config.settings.run.try_read()?.auto_mode;
-    let harness_cfg = config.settings.harness.try_read()?;
+    let fields = config.try_status_fields()?;
+    let settings = config.settings();
+    let tui = settings.tui.try_read()?;
+    let display = settings.display.try_read()?;
+    let auto_mode = settings.run.try_read()?.auto_mode;
+    let harness_cfg = settings.harness.try_read()?;
     let is_dev = registry.is_dev;
     let build_active = harness::flow::build::is_running();
     let in_review = build_active && harness::flow::lanes::build_in_review();
     Some(StatusSnapshot {
-        segments: conv.status_segments(),
+        segments: fields.segments,
         style: tui.status_style.clone(),
         separator: tui.status_separator.clone(),
         palette: display.palette.clone(),
         color: display.highlight && !*NO_COLOR,
-        flags: conv.state(),
+        flags: fields.flags,
         is_dev,
         plan_running: harness::flow::plan::is_running(),
         build_running: build_active && !in_review,
@@ -1489,26 +1500,27 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
         auto_mode,
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
-        attachments: compact_attachment_names(&conv),
+        attachments: compact_attachment_names(&fields.attachment_sources),
         chat_tab_titles: registry.chat_tab_titles(),
     })
 }
 
-fn refresh_settings_into_status(config: &AppContext, status: &mut StatusSnapshot) {
-    if let Some(display) = config.settings.display.try_read() {
+fn refresh_settings_into_status(config: &dyn TuiContext, status: &mut StatusSnapshot) {
+    let settings = config.settings();
+    if let Some(display) = settings.display.try_read() {
         status.palette = display.palette.clone();
         status.color = display.highlight && !*NO_COLOR;
         status.mascot_speech_chance = display.mascot_speech_chance;
     }
-    if let Some(tui) = config.settings.tui.try_read() {
+    if let Some(tui) = settings.tui.try_read() {
         status.style = tui.status_style.clone();
         status.separator = tui.status_separator.clone();
         status.auto_modes = tui.auto_modes.clone();
     }
-    if let Some(run) = config.settings.run.try_read() {
+    if let Some(run) = settings.run.try_read() {
         status.auto_mode = run.auto_mode;
     }
-    if let Some(harness_cfg) = config.settings.harness.try_read() {
+    if let Some(harness_cfg) = settings.harness.try_read() {
         status.reviews_enabled = harness_cfg.reviews_enabled();
         status.code_split = harness_cfg.split.clone();
     }
@@ -1525,12 +1537,12 @@ fn refresh_settings_into_status(config: &AppContext, status: &mut StatusSnapshot
 }
 
 fn open_input_in_editor(
-    config: &AppContext,
+    config: &dyn TuiContext,
     services: &TuiServices,
     terminal: &mut TuiTerminal,
     app: &mut TuiApp,
 ) {
-    let editor = match (services.find_editor)(&config.settings.tui.read()) {
+    let editor = match (services.find_editor)(&config.settings().tui.read()) {
         Ok(cmd) => cmd,
         Err(err) => {
             app.set_notice(format!("Editor unavailable: {err}"));
@@ -1586,11 +1598,12 @@ mod tests {
         trim_trailing_editor_newline,
     };
     use crate::base::create_abort_signal;
-    use crate::chat::{AppContext, Conversation, test_session_store, with_test_sessions_dir};
-    use crate::commands::run_plain_command;
     use crate::domain::client::{Message, MessageContent, MessageRole};
     use crate::domain::session::state::QuitKind;
     use crate::domain::ui_port::{self as ui, recorder};
+    use crate::infra::chat::{
+        AppContext, Conversation, test_session_store, with_test_sessions_dir,
+    };
     use crate::ui::tui::app::AppCommand;
     use crate::ui::tui::bridge::TuiHandle;
     use crate::ui::tui::event::{ChatTabId, FIRST_CHAT_TAB, TuiEvent};
@@ -1650,17 +1663,28 @@ mod tests {
         context
     }
 
-    fn quit_runner_registry(tabs: Vec<AppContext>, code: AppContext) -> TabRegistry {
-        TabRegistry {
+    fn quit_runner_registry(
+        tabs: Vec<AppContext>,
+        code: AppContext,
+    ) -> (TabRegistry, std::sync::Arc<dyn super::TuiContext>) {
+        let code_ctx = crate::tui_context(code);
+        let registry = TabRegistry {
             is_dev: false,
             active_chat_tab: FIRST_CHAT_TAB,
-            code_config: code,
+            code_config: code_ctx.clone(),
             chat_tabs: tabs
                 .into_iter()
                 .enumerate()
-                .map(|(index, config)| ((index + 1) as ChatTabId, config, create_abort_signal()))
+                .map(|(index, config)| {
+                    (
+                        (index + 1) as ChatTabId,
+                        crate::tui_context(config),
+                        create_abort_signal(),
+                    )
+                })
                 .collect(),
-        }
+        };
+        (registry, code_ctx)
     }
 
     fn next_quit_action(actions: &mut UnboundedReceiver<UserAction>) -> UserAction {
@@ -1707,14 +1731,16 @@ mod tests {
         command: &str,
         config: &AppContext,
         registry: &TabRegistry,
-        code: &AppContext,
+        code: &std::sync::Arc<dyn super::TuiContext>,
         handle: &TuiHandle,
         answers: &[&str],
     ) -> QuitPreparation {
         let (action_tx, mut action_rx) = unbounded_channel();
         let mut prepared = None;
         recorder::record(answers, || {
-            let flow = run_plain_command(config, create_abort_signal(), command).unwrap();
+            let flow = crate::tui_context(config.clone())
+                .run_plain_command(create_abort_signal(), command)
+                .unwrap();
             let action = quit_action_for_flow(flow).unwrap();
             action_tx.send(action).unwrap();
             let kind = match next_quit_action(&mut action_rx) {
@@ -1729,7 +1755,7 @@ mod tests {
     #[test]
     fn persist_display_prefs_diff_only_writes_changed_toggles_and_reloads() {
         let saved = std::cell::RefCell::new(StoredUiPrefs::default());
-        let ctx = AppContext::default();
+        let ctx = crate::tui_context(AppContext::default());
         let before = DisplayPrefs {
             show_thinking: true,
             show_tools: true,
@@ -1744,7 +1770,7 @@ mod tests {
         };
 
         persist_display_prefs_diff(
-            &ctx,
+            &*ctx,
             &|patch| {
                 *saved.borrow_mut() = patch;
                 Ok(())
@@ -1752,8 +1778,8 @@ mod tests {
             before,
             after,
         );
-        assert!(!ctx.settings.display.read().show_thinking);
-        assert!(!ctx.settings.display.read().show_tools);
+        assert!(!ctx.settings().display.read().show_thinking);
+        assert!(!ctx.settings().display.read().show_tools);
 
         let saved_val = *saved.borrow();
         assert_eq!(saved_val.show_thinking, Some(false));
@@ -1762,7 +1788,8 @@ mod tests {
         assert_eq!(saved_val.split, None);
         assert_eq!(saved_val.mouse, None);
 
-        let reloaded = load_initial_display_prefs(&AppContext::default(), &|| saved_val);
+        let reloaded =
+            load_initial_display_prefs(&*crate::tui_context(AppContext::default()), &|| saved_val);
         assert_eq!(reloaded, after);
     }
 
@@ -1806,11 +1833,15 @@ mod tests {
         let reg = TabRegistry {
             is_dev: false,
             active_chat_tab: 2,
-            code_config: tab1.fork_code_context(),
+            code_config: crate::tui_context(tab1.fork_code_context()),
             chat_tabs: vec![
-                (FIRST_CHAT_TAB, tab1, create_abort_signal()),
-                (2, tab2, create_abort_signal()),
-                (3, tab3, create_abort_signal()),
+                (
+                    FIRST_CHAT_TAB,
+                    crate::tui_context(tab1),
+                    create_abort_signal(),
+                ),
+                (2, crate::tui_context(tab2), create_abort_signal()),
+                (3, crate::tui_context(tab3), create_abort_signal()),
             ],
         };
         assert_eq!(
@@ -1825,12 +1856,7 @@ mod tests {
         assert_eq!(reg.find_open_session("beta"), Some(2));
         assert_eq!(reg.find_open_session("gamma"), None);
         assert_eq!(
-            reg.active_config()
-                .conversation
-                .read()
-                .session
-                .as_ref()
-                .and_then(|s| s.name()),
+            reg.active_config().open_session_name().as_deref(),
             Some("beta")
         );
     }
@@ -1865,41 +1891,36 @@ mod tests {
             }
         }
 
-        let base = AppContext::new(
-            crate::chat::Conversation::default()
+        let base = crate::tui_context(AppContext::new(
+            crate::infra::chat::Conversation::default()
                 .with_agent_store(std::sync::Arc::new(FakeAgentStore))
                 .with_session_store(test_session_store()),
-        );
-        base.settings.start.write().agent = Some("reviewer".into());
+        ));
+        base.settings().start.write().agent = Some("reviewer".into());
 
         // Fresh unnamed tab inherits `start.agent`.
         let tab = create_chat_tab_context(&base, None).unwrap();
-        assert_eq!(tab.conversation.read().agent_name(), Some("reviewer"));
-        assert_eq!(tab.conversation.read().tab_title(), "@reviewer");
+        assert_eq!(tab.agent_name_for_test().as_deref(), Some("reviewer"));
+        assert_eq!(tab.tab_title(), "@reviewer");
 
         // Fresh named tab (not on disk) also inherits `start.agent`.
         let named = create_chat_tab_context(&base, Some("fresh-default-agent-tab")).unwrap();
-        assert_eq!(named.conversation.read().agent_name(), Some("reviewer"));
-        assert_eq!(
-            named.conversation.read().tab_title(),
-            "fresh-default-agent-tab"
-        );
+        assert_eq!(named.agent_name_for_test().as_deref(), Some("reviewer"));
+        assert_eq!(named.tab_title(), "fresh-default-agent-tab");
 
         // Re-applying `apply_start_agent` must not overwrite an explicitly chosen agent.
-        let loader = named.conversation.read().agent_loader();
-        let coder = loader.load("coder").unwrap();
-        named.conversation.write().use_agent_obj(coder).unwrap();
+        named.use_agent_for_test("coder").unwrap();
         named.apply_start_agent().unwrap();
-        assert_eq!(named.conversation.read().agent_name(), Some("coder"));
+        assert_eq!(named.agent_name_for_test().as_deref(), Some("coder"));
 
         // Without `start.agent`, new tabs start plain.
-        base.settings.start.write().agent = None;
+        base.settings().start.write().agent = None;
         let plain = create_chat_tab_context(&base, None).unwrap();
-        assert_eq!(plain.conversation.read().agent_name(), None);
-        assert_eq!(plain.conversation.read().tab_title(), "Chat");
+        assert_eq!(plain.agent_name_for_test(), None);
+        assert_eq!(plain.tab_title(), "Chat");
 
         // Invalid `start.agent` surfaces a clear error.
-        base.settings.start.write().agent = Some("no-such-agent-xyz".into());
+        base.settings().start.write().agent = Some("no-such-agent-xyz".into());
         let err = create_chat_tab_context(&base, None).unwrap_err();
         assert!(format!("{err:#}").contains("Invalid `start.agent`"));
     }
@@ -1912,7 +1933,8 @@ mod tests {
             let first = quit_runner_tab("first", Some("first tab"), None, true);
             let second = quit_runner_tab("second", Some("second tab"), None, true);
             let code = AppContext::default();
-            let registry = quit_runner_registry(vec![first.clone(), second.clone()], code.clone());
+            let (registry, code) =
+                quit_runner_registry(vec![first.clone(), second.clone()], code.clone());
             let (handle, mut events) = TuiHandle::channel();
             let (action_tx, mut actions) = unbounded_channel();
             let mut workers = registry
@@ -1977,7 +1999,7 @@ mod tests {
         with_test_sessions_dir(dir.clone(), || {
             let tab = quit_runner_tab("discarded", Some("unsaved"), None, true);
             let code = AppContext::default();
-            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (registry, code) = quit_runner_registry(vec![tab.clone()], code.clone());
             let (handle, _events) = TuiHandle::channel();
             let prepared = prepare_plain_quit(":q", &tab, &registry, &code, &handle, &["no"]);
             match prepared {
@@ -1998,7 +2020,7 @@ mod tests {
                 let clean = quit_runner_tab("clean", Some("already saved"), None, false);
                 let empty = quit_runner_tab("empty", None, None, true);
                 let code = AppContext::default();
-                let registry =
+                let (registry, code) =
                     quit_runner_registry(vec![clean.clone(), empty.clone()], code.clone());
                 let (handle, _events) = TuiHandle::channel();
                 // No answers: any prompt would cancel instead of committing immediately.
@@ -2022,7 +2044,7 @@ mod tests {
             with_test_sessions_dir(dir.clone(), || {
                 let tab = quit_runner_tab("policy", Some("dirty"), policy, true);
                 let code = AppContext::default();
-                let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+                let (registry, code) = quit_runner_registry(vec![tab.clone()], code.clone());
                 let (handle, _events) = TuiHandle::channel();
                 let prepared =
                     prepare_plain_quit(":exit", &tab, &registry, &code, &handle, &["yes"]);
@@ -2043,13 +2065,13 @@ mod tests {
         with_test_sessions_dir(dir.clone(), || {
             let tab = quit_runner_tab("worker", None, None, true);
             let code = AppContext::default();
-            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (registry, code) = quit_runner_registry(vec![tab.clone()], code.clone());
             let code_abort = create_abort_signal();
             let (handle, mut events) = TuiHandle::channel();
             let (worker_actions, mut worker_action_rx) = unbounded_channel();
             let worker = ChatTabWorker::spawn(
                 FIRST_CHAT_TAB,
-                tab.clone(),
+                crate::tui_context(tab.clone()),
                 create_abort_signal(),
                 handle.clone(),
                 worker_actions,
@@ -2124,7 +2146,7 @@ mod tests {
                 ));
             }
             let code = quit_runner_tab("code-context", Some("code unsaved"), Some(false), true);
-            let registry = quit_runner_registry(
+            let (registry, code_ctx) = quit_runner_registry(
                 vec![
                     first.clone(),
                     second.clone(),
@@ -2136,7 +2158,7 @@ mod tests {
             );
             let (handle, _events) = TuiHandle::channel();
 
-            let prepared = prepare_plain_quit(":wq", &first, &registry, &code, &handle, &[]);
+            let prepared = prepare_plain_quit(":wq", &first, &registry, &code_ctx, &handle, &[]);
             let transaction = match prepared {
                 QuitPreparation::Commit(transaction) => transaction,
                 QuitPreparation::Cancel => panic!("SaveAndQuit must not be cancellable"),
@@ -2172,7 +2194,7 @@ mod tests {
         with_test_sessions_dir(dir.clone(), || {
             let tab = quit_runner_tab("blocked", Some("do not lose"), Some(false), true);
             let code = AppContext::default();
-            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (registry, code) = quit_runner_registry(vec![tab.clone()], code.clone());
             let (handle, _events) = TuiHandle::channel();
             let prepared = prepare_plain_quit(":wq", &tab, &registry, &code, &handle, &[]);
             let transaction = match prepared {
@@ -2202,7 +2224,7 @@ mod tests {
         with_test_sessions_dir(dir.clone(), || {
             let tab = quit_runner_tab("worker", Some("unsaved"), Some(false), true);
             let code = AppContext::default();
-            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (registry, code) = quit_runner_registry(vec![tab.clone()], code.clone());
             let (handle, _events) = TuiHandle::channel();
             let (action_tx, mut actions) = unbounded_channel();
             let (id, config, abort) = &registry.chat_tabs[0];
@@ -2263,7 +2285,7 @@ mod tests {
         with_test_sessions_dir(dir.clone(), || {
             let tab = quit_runner_tab("retry", Some("unsaved"), None, true);
             let code = AppContext::default();
-            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (registry, code) = quit_runner_registry(vec![tab.clone()], code.clone());
             let (handle, _events) = TuiHandle::channel();
             let (action_tx, mut actions) = unbounded_channel();
             let (id, config, abort) = &registry.chat_tabs[0];

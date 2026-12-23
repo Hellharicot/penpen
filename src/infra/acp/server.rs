@@ -3,8 +3,8 @@ use super::connection::{
 };
 use super::session::Session;
 use super::stdio;
-use crate::chat::NativeTools;
 use crate::domain::ui_port::{self, Kind, Message, Pick, Ui};
+use crate::infra::chat::NativeTools;
 
 use anyhow::Result;
 use serde_json::{Value, json};

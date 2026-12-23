@@ -1,8 +1,8 @@
 //! Top-level chat turn runner, wiring `delegate` into the tool loop without a cycle.
 use crate::base::AbortSignal;
-use crate::chat::delegate::delegate;
-use crate::chat::turn::run_turn_with;
-use crate::chat::{AppContext, Input, maybe_compress_session};
+use crate::infra::chat::delegate::delegate;
+use crate::infra::chat::turn::run_turn_with;
+use crate::infra::chat::{AppContext, Input, maybe_compress_session};
 
 use anyhow::Result;
 

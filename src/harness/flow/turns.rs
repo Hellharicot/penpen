@@ -415,7 +415,7 @@ impl Ui for LaneUi {
 #[cfg(test)]
 mod tests {
     use super::{answer, turn, waiting};
-    use crate::chat::AppContext;
+    use crate::infra::chat::AppContext;
 
     #[test]
     fn a_question_of_the_build_waits_for_answer() {

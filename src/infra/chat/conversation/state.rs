@@ -1,5 +1,3 @@
-use crate::chat::conversation::ContextSize;
-use crate::chat::{LastMessage, RoleLike};
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
@@ -7,6 +5,7 @@ use crate::domain::config::store::ConfigStore;
 use crate::domain::conversation::agents::AgentStore;
 use crate::domain::conversation::attachments::Attachments;
 use crate::domain::conversation::dev_mode::DevMode;
+use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::state_flags::StateFlags;
 use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::conversation::usage::TokenUsage;
@@ -14,6 +13,8 @@ use crate::domain::session::state::Session;
 use crate::domain::session::store::SessionStore;
 use crate::domain::tools::ToolRegistry;
 use crate::domain::tools::store::{ToolRuntime, ToolStore};
+use crate::infra::chat::LastMessage;
+use crate::infra::chat::conversation::ContextSize;
 
 use anyhow::Result;
 
@@ -43,7 +44,7 @@ pub struct Conversation {
     /// Whether another agent called this one.
     pub is_delegate: bool,
     /// Caller's session name inherited by a delegated sub-agent for activity logging.
-    pub(in crate::chat) delegate_subject: Option<String>,
+    pub(in crate::infra::chat) delegate_subject: Option<String>,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
     pub dev: Option<Box<dyn DevMode>>,
     /// Plugged in by the entry point for model lookup, client construction, and debug state.
@@ -64,12 +65,12 @@ pub struct Conversation {
     /// Not persisted: it belongs to the current process.
     pub last_turn_usage: Option<TokenUsage>,
     /// The next request starts another turn.
-    pub(in crate::chat) is_turn_over: bool,
+    pub(in crate::infra::chat) is_turn_over: bool,
     /// For CODE mode, as a session keeps its own.
-    pub(in crate::chat) last_context: Option<ContextSize>,
+    pub(in crate::infra::chat) last_context: Option<ContextSize>,
     /// Lazily resolved base model for the current mode when no role, session or
     /// agent overrides `model`.
-    pub(in crate::chat) base_model_cache: std::sync::RwLock<Option<Model>>,
+    pub(in crate::infra::chat) base_model_cache: std::sync::RwLock<Option<Model>>,
 }
 
 #[cfg(test)]
@@ -308,6 +309,14 @@ impl SystemEnv for UnconfiguredSystemEnv {
         None
     }
 
+    fn current_dir(&self) -> Result<PathBuf> {
+        std::env::current_dir().map_err(Into::into)
+    }
+
+    fn remove_file(&self, _path: &std::path::Path) -> Result<()> {
+        Err(anyhow::anyhow!("No system env configured"))
+    }
+
     fn edit_file(
         &self,
         _tui: &crate::domain::config::settings::TuiSettings,
@@ -425,17 +434,17 @@ impl Conversation {
         self
     }
 
-    pub(in crate::chat) fn list_models(&self) -> Vec<Model> {
+    pub(in crate::infra::chat) fn list_models(&self) -> Vec<Model> {
         self.client_runtime
             .list_models(&self.settings.providers.read())
     }
 
-    pub(in crate::chat) fn retrieve_model(&self, id: &str) -> Result<Model> {
+    pub(in crate::infra::chat) fn retrieve_model(&self, id: &str) -> Result<Model> {
         self.client_runtime
             .retrieve_model(&self.settings.providers.read(), id)
     }
 
-    pub(in crate::chat) fn is_debug(&self) -> bool {
+    pub(in crate::infra::chat) fn is_debug(&self) -> bool {
         self.client_runtime.is_debug()
     }
 
@@ -470,7 +479,7 @@ impl Conversation {
         Session::new(role, save_session, name)
     }
 
-    pub(in crate::chat) fn new_session_with_model(
+    pub(in crate::infra::chat) fn new_session_with_model(
         &self,
         name: Option<&str>,
         base_model: &Model,
@@ -478,7 +487,7 @@ impl Conversation {
         let role = if let Some(session) = self.session.as_ref() {
             session.to_role()
         } else {
-            let mut role = crate::chat::Role::default();
+            let mut role = Role::default();
             role.batch_set(
                 base_model,
                 self.temperature,
@@ -515,7 +524,7 @@ impl Conversation {
 
     /// Transitions working mode and returns the base-model refresh to perform outside
     /// any conversation lock, when one is needed.
-    pub(in crate::chat) fn begin_working_mode(
+    pub(in crate::infra::chat) fn begin_working_mode(
         &mut self,
         mode: WorkingMode,
     ) -> Result<Option<(Arc<dyn ClientRuntime>, String, Model)>> {

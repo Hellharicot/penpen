@@ -177,7 +177,7 @@ fn providers_do_not_use_transport() {
 #[test]
 fn chat_does_not_name_the_harness() {
     let mut files = Vec::new();
-    rust_files(&src_dir().join("chat"), &mut files);
+    rust_files(&src_dir().join("infra").join("chat"), &mut files);
     for file in files.into_iter().filter(|v| !v.ends_with("tests.rs")) {
         let code = production_code(&fs::read_to_string(&file).unwrap());
         for line in code.lines() {
@@ -789,7 +789,7 @@ fn ui_forbidden_paths_for(relative: &str) -> Vec<Vec<&'static str>> {
 #[test]
 fn logic_does_not_import_ui() {
     let mut offenders = Vec::new();
-    for dir in ["chat", "commands", "harness", "infra"] {
+    for dir in ["commands", "harness", "infra"] {
         let mut files = Vec::new();
         rust_files(&src_dir().join(dir), &mut files);
         files.sort();
@@ -809,7 +809,7 @@ fn logic_does_not_import_ui() {
     }
     assert!(
         offenders.is_empty(),
-        "chat/, commands/, harness/, and infra/ must use crate::domain::ui_port instead of crate::ui:\n{}",
+        "commands/, harness/, and infra/ must use crate::domain::ui_port instead of crate::ui:\n{}",
         offenders.join("\n")
     );
 }
@@ -827,6 +827,22 @@ fn logic_ui_scanner_handles_raw_and_relative_paths() {
     "#;
     let found = find_forbidden_paths(bad, &rule_slices);
     assert_eq!(found.len(), 3, "expected 3 matches, got {found:?}");
+
+    let infra_rules = ui_forbidden_paths_for("infra/chat/conversation/foo.rs");
+    let infra_slices: Vec<&[&str]> = infra_rules.iter().map(Vec::as_slice).collect();
+    let infra_bad = r#"
+        use crate::r#ui::Terminal;
+        use super::super::super::super::ui::mascot;
+        fn demo() {
+            let _ = super::super::super::super::r#ui::mascot::head();
+        }
+    "#;
+    let infra_found = find_forbidden_paths(infra_bad, &infra_slices);
+    assert_eq!(
+        infra_found.len(),
+        3,
+        "expected 3 matches for infra/chat depth, got {infra_found:?}"
+    );
 }
 
 /// `src/domain/` must stay pure: no I/O, runtime, logging, UI, or outward crate layer imports.

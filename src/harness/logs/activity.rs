@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(design_phase, "Phase 1 (Spec)");
         let dir_build = dir.clone();
         let handle = crate::harness::flow::lanes::spawn_build(
-            &crate::chat::AppContext::default(),
+            &crate::infra::chat::AppContext::default(),
             move |_| async move {
                 super::set_phase(crate::harness::board::state::Phase::Phase4Exec);
                 let build_phase = super::current_phase_str(&dir_build);
@@ -556,7 +556,7 @@ mod tests {
 
         let (tx_p, rx_p) = std::sync::mpsc::channel();
         let plan_h = crate::harness::flow::lanes::spawn_plan(
-            &crate::chat::AppContext::default(),
+            &crate::infra::chat::AppContext::default(),
             move |_| async move {
                 set_subject("I-2");
                 set_phase(Phase::Phase2Audit);
@@ -571,7 +571,7 @@ mod tests {
         .unwrap();
         let (tx_b, rx_b) = std::sync::mpsc::channel();
         let build_h = crate::harness::flow::lanes::spawn_build(
-            &crate::chat::AppContext::default(),
+            &crate::infra::chat::AppContext::default(),
             move |_| async move {
                 set_subject("D-1/T-3");
                 set_phase(Phase::Phase4Exec);

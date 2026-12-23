@@ -1,6 +1,5 @@
 //! Entering CODE mode: a new session, or the one the project already has.
 use crate::base::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, timestamp};
-use crate::chat::AppContext;
 use crate::domain::config::WorkingMode;
 use crate::domain::ui_port::{choose, confirm, say, show};
 use crate::harness::board::setup::ensure_git_integrity;
@@ -26,6 +25,7 @@ use crate::harness::workspace::git::workbench_branch;
 use crate::harness::workspace::git::workbench_exists;
 use crate::harness::workspace::project;
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::AppContext;
 use crate::infra::sys::{current_branch, git};
 use anyhow::Result;
 use anyhow::bail;

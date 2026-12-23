@@ -2,13 +2,14 @@
 //! evaluate the tools it asks for.
 use super::tools::{DelegateFn, eval_input_calls_with_delegate};
 use crate::base::{AbortSignal, wait_abort_signal};
-use crate::chat::{AppContext, Input, RoleLike, check_invalid_streak};
 use crate::domain::client::{
     ChatCompletionsOutput, Client, SplitThinking, SseEvent, StreamCollector, StreamSink, ToolResult,
 };
 use crate::domain::conversation::editor::{Editor, Shown};
+use crate::domain::conversation::role::RoleLike;
 use crate::domain::conversation::usage::Request;
 use crate::domain::ui_port::{render_error, say, show};
+use crate::infra::chat::{AppContext, Input, check_invalid_streak};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -134,7 +135,7 @@ fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
         if spent.has_unknown_cost {
             detail.push_str(crate::base::activity::WITHOUT_PRICE);
         }
-        crate::chat::activity_log::log_event(
+        crate::infra::chat::activity_log::log_event(
             input.context(),
             "llm_round",
             "",
@@ -261,8 +262,8 @@ pub(super) async fn run_turn_with(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    crate::chat::activity_log::log_rss_event(config, "turn_start");
-    crate::chat::activity_log::log_event(
+    crate::infra::chat::activity_log::log_rss_event(config, "turn_start");
+    crate::infra::chat::activity_log::log_event(
         config,
         "turn_start",
         "",
@@ -276,7 +277,7 @@ pub(super) async fn run_turn_with(
     let client = match input.create_client() {
         Ok(client) => client,
         Err(err) => {
-            crate::chat::activity_log::log_event(
+            crate::infra::chat::activity_log::log_event(
                 config,
                 "turn_end",
                 "",
@@ -324,7 +325,7 @@ pub(super) async fn run_turn_with(
                     render_error(error.context("Failed to keep what the tools did"));
                 }
                 if abort_signal.aborted() {
-                    crate::chat::activity_log::log_event(
+                    crate::infra::chat::activity_log::log_event(
                         config,
                         "interrupted",
                         "",
@@ -336,7 +337,7 @@ pub(super) async fn run_turn_with(
                         0.0,
                     );
                 } else {
-                    crate::chat::activity_log::log_event(
+                    crate::infra::chat::activity_log::log_event(
                         config,
                         "turn_end",
                         "",
@@ -356,8 +357,10 @@ pub(super) async fn run_turn_with(
             .write()
             .after_chat_completion(input.data(), &output, &tool_results)?;
         if tool_results.is_empty() {
-            crate::chat::activity_log::log_rss_event(config, "turn_end");
-            crate::chat::activity_log::log_event(config, "turn_end", "", "ok", "", 0, 0, 0, 0.0);
+            crate::infra::chat::activity_log::log_rss_event(config, "turn_end");
+            crate::infra::chat::activity_log::log_event(
+                config, "turn_end", "", "ok", "", 0, 0, 0, 0.0,
+            );
             return Ok(true);
         }
         input = input.with_tool_round(output, tool_results);
@@ -368,12 +371,12 @@ pub(super) async fn run_turn_with(
 mod tests {
     use super::{call_chat_completions, call_chat_completions_streaming};
     use crate::base::create_abort_signal;
-    use crate::chat::{AppContext, Input};
     use crate::domain::client::{
         ChatCompletionsData, ChatCompletionsOutput, Client, Model, StreamSink, ToolCall,
     };
     use crate::domain::config::WorkingMode;
     use crate::domain::conversation::dev_mode::FakeDevMode;
+    use crate::infra::chat::{AppContext, Input};
 
     use anyhow::{Result, bail};
 

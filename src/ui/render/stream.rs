@@ -1,4 +1,4 @@
-use super::display::{print_markdown, render_options};
+use super::display::render_options;
 use super::markdown::MarkdownRender;
 use crate::base::{AbortSignal, IS_STDOUT_TERMINAL, dimmed_text};
 use crate::domain::client::{SplitThinking, SseEvent};
@@ -19,25 +19,6 @@ use std::{
 };
 use textwrap::core::display_width;
 use tokio::sync::mpsc::UnboundedReceiver;
-
-#[derive(Debug, Clone, Copy)]
-pub struct TerminalRenderer;
-
-#[async_trait::async_trait]
-impl crate::chat::ReplyRenderer for TerminalRenderer {
-    fn print_markdown(&self, settings: &DisplaySettings, text: &str) -> Result<()> {
-        print_markdown(settings, text)
-    }
-
-    async fn render_stream(
-        &self,
-        rx: UnboundedReceiver<SseEvent>,
-        display: &Shared<DisplaySettings>,
-        abort_signal: AbortSignal,
-    ) -> Result<()> {
-        render_stream(rx, display, abort_signal).await
-    }
-}
 
 pub async fn render_stream(
     rx: UnboundedReceiver<SseEvent>,

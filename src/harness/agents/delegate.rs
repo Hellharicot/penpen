@@ -4,13 +4,11 @@
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
 use crate::base::{AbortSignal, strip_think_tag, wait_abort_signal};
-use crate::chat::{
-    ANSWER_CUT, AppContext, RoleLike, compress_code_session, eval_tool_calls, sse_handler,
-};
 use crate::domain::client::{
     ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
     StreamSink,
 };
+use crate::domain::conversation::role::RoleLike;
 use crate::domain::conversation::system_prompt::patch_messages_with_date;
 use crate::domain::conversation::usage::Request;
 use crate::domain::harness::assets::{
@@ -25,6 +23,9 @@ use crate::harness::agents::tester_turn::TesterTurn;
 use crate::harness::board::backlog::{BacklogTask, validate_dispatch_task};
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 use crate::harness::flow::routing::{is_aborted, is_caller_asked};
+use crate::infra::chat::{
+    ANSWER_CUT, AppContext, compress_code_session, eval_tool_calls, sse_handler,
+};
 use crate::infra::tools::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::infra::tools::shell::{describe_listed_commands, is_oracle_tool};
 use crate::infra::tools::web_search::describe_web_search;
@@ -932,7 +933,7 @@ pub(crate) async fn run_subagent_session_inner(
                 MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
                 _ => None,
             });
-        crate::chat::check_invalid_streak(earlier, &results)?;
+        crate::infra::chat::check_invalid_streak(earlier, &results)?;
         // One assistant message holds the calls and their results: each client
         // splits it as its API expects. A separate `Tool` message would be sent
         // as a user message by the Mistral client and break the sequence.

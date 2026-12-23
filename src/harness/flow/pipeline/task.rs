@@ -1,7 +1,6 @@
 //! The tasks of a deliverable, up to their commits.
 use crate::base::AbortSignal;
 use crate::base::icons::OK;
-use crate::chat::AppContext;
 use crate::domain::config::settings::AskBefore;
 use crate::domain::harness::decision::Decision;
 use crate::domain::ui_port::{Eye, say, show};
@@ -17,6 +16,7 @@ use crate::harness::flow::routing::is_aborted;
 use crate::harness::workspace::commit::git_commit_task;
 use crate::harness::workspace::git::{CommitType, conventional_subject, is_git_dirty, repo_root};
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 use serde_json::json;

@@ -1,6 +1,6 @@
 //! Deleting the sessions and agents of the user. A built-in agent cannot be deleted: deleting
 //! the file of the user that replaces it brings it back.
-use crate::chat::Conversation;
+use crate::infra::chat::Conversation;
 
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub(in crate::chat) fn name(self) -> &'static str {
+    pub(in crate::infra::chat) fn name(self) -> &'static str {
         match self {
             Kind::Session => "session",
             Kind::Agent => "agent",
@@ -21,14 +21,14 @@ impl Kind {
 
 impl Conversation {
     /// Those of CODE mode (`_dev`...) are settings, not agents to delete.
-    pub(in crate::chat) fn names_of(&self, kind: Kind) -> Vec<String> {
+    pub(in crate::infra::chat) fn names_of(&self, kind: Kind) -> Vec<String> {
         match kind {
             Kind::Session => self.list_sessions(),
             Kind::Agent => self.agent_store.list_user_agents(),
         }
     }
 
-    pub(in crate::chat) fn current_name_of(&self, kind: Kind) -> Option<String> {
+    pub(in crate::infra::chat) fn current_name_of(&self, kind: Kind) -> Option<String> {
         match kind {
             Kind::Session => self
                 .session
@@ -38,7 +38,7 @@ impl Conversation {
         }
     }
 
-    pub(in crate::chat) fn path_of(&self, kind: Kind, name: &str) -> PathBuf {
+    pub(in crate::infra::chat) fn path_of(&self, kind: Kind, name: &str) -> PathBuf {
         match kind {
             Kind::Session => self.session_file(name),
             Kind::Agent => self.agent_store.agent_file(name),

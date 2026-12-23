@@ -8,7 +8,7 @@ use crate::domain::config::settings::TuiSettings;
 use anyhow::Result;
 
 use std::fmt::Debug;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn patch_messages(messages: &mut Vec<Message>, model: &Model, system_prompt_date: bool) {
     if system_prompt_date {
@@ -88,6 +88,12 @@ pub trait SystemEnv: Debug + Send + Sync {
 
     /// Current Git branch, if inside a repository.
     fn current_branch(&self) -> Option<String>;
+
+    /// Current working directory of the process.
+    fn current_dir(&self) -> Result<PathBuf>;
+
+    /// Deletes a file at `path`.
+    fn remove_file(&self, path: &Path) -> Result<()>;
 
     /// Opens `path` in the user's configured editor.
     fn edit_file(&self, tui: &TuiSettings, path: &Path) -> Result<()>;

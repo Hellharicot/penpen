@@ -2,7 +2,6 @@
 //! and the menu starts a pilot again. What never calls back into that loop is in `pipeline/`.
 use crate::base::icons::{NEXT, OK};
 use crate::base::{AbortSignal, dimmed_text};
-use crate::chat::AppContext;
 use crate::domain::config::settings::AuditMode;
 use crate::domain::ui_port::{Eye, choose, confirm, edit_text, say, show};
 use crate::harness::agents::lead;
@@ -22,6 +21,7 @@ use crate::harness::flow::gate::{Answer, ask_gate};
 use crate::harness::flow::routing::{is_aborted, route_free_message};
 use crate::harness::workspace::git::{is_git_dirty, workbench_branch};
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;

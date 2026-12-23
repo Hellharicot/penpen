@@ -50,8 +50,8 @@ fn last_reply(config: &AppContext) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::load_attachments;
-    use crate::chat::{AppContext, Input};
     use crate::domain::conversation::attachments::{AttachmentLoader, Attachments};
+    use crate::infra::chat::{AppContext, Input};
 
     use anyhow::Result;
 

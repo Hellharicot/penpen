@@ -1,11 +1,12 @@
 use super::set_command::SETTABLE;
-use crate::chat::{Conversation, RoleLike};
+use crate::domain::conversation::role::RoleLike;
+use crate::infra::chat::Conversation;
 
 use anyhow::Result;
 
 use std::path::Path;
 
-pub(in crate::chat) fn format_option_value<T>(value: &Option<T>) -> String
+pub(in crate::infra::chat) fn format_option_value<T>(value: &Option<T>) -> String
 where
     T: std::fmt::Display,
 {

@@ -1612,7 +1612,7 @@ mod tests {
         assert_eq!(design("_explorer"), "second design");
         let (sender, receiver) = std::sync::mpsc::channel();
         let build_dir = dir.clone();
-        let config = crate::chat::AppContext::default();
+        let config = crate::infra::chat::AppContext::default();
         crate::harness::flow::lanes::spawn_build(&config, move |_| async move {
             let out = eval_versioned_in(
                 &build_dir,
@@ -1728,7 +1728,7 @@ mod tests {
         let dir_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = crate::harness::flow::lanes::spawn_plan(
-            &crate::chat::AppContext::default(),
+            &crate::infra::chat::AppContext::default(),
             move |_| async move {
                 let specs_ver =
                     super::version_read_by(&dir_plan, "read_specs", Some("_explorer")).unwrap();

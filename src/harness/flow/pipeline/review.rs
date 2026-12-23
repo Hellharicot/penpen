@@ -1,7 +1,6 @@
 //! The review of a deliverable, and what corrects it.
 use crate::base::AbortSignal;
 use crate::base::icons::{COMMENT, OK, PAUSED};
-use crate::chat::AppContext;
 use crate::domain::ui_port::{Eye, choose, edit_text, say, show};
 use crate::harness::agents::lead;
 use crate::harness::board::backlog::{Deliverable, load_backlog, load_deliverables};
@@ -9,6 +8,7 @@ use crate::harness::board::folders::execution_file;
 use crate::harness::board::run;
 use crate::harness::board::run::DeliverableStatus;
 use crate::harness::flow::gate::{open_document, read_label};
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 use serde_json::json;

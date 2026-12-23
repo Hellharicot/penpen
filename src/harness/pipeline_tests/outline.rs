@@ -1,6 +1,5 @@
 //! Tasks from their outline to their commit, with a scripted model.
 use crate::base::create_abort_signal;
-use crate::chat::{AppContext, eval_tool_calls};
 use crate::domain::client::ToolCall;
 use crate::domain::config::settings::AskBefore;
 use crate::harness::agents::tools::HarnessTools;
@@ -12,6 +11,7 @@ use crate::harness::flow::close::current_review_verdict;
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::flow::pipeline::run_deliverables;
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::{AppContext, eval_tool_calls};
 use crate::infra::sys::git;
 
 use serde_json::{Value, json};

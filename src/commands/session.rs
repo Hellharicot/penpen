@@ -1,9 +1,9 @@
 //! Sessions: conversations kept across messages, and saved on demand.
 use super::types::{Flow, Invocation, show_data_window};
-use crate::chat::Kind;
 use crate::domain::commands::menu::{Choice, choose};
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::{self as ui, say};
+use crate::infra::chat::Kind;
 use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::Result;
@@ -87,7 +87,7 @@ pub fn clear(call: &Invocation) -> Result<Flow> {
 
 pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        let compress = crate::chat::compress_session(&call.config);
+        let compress = crate::infra::chat::compress_session(&call.config);
         abortable_run_with_spinner(compress, "Compressing", call.abort_signal.clone()).await?;
         say!(Done, "Successfully compressed the session.");
         Ok(Flow::Continue)
@@ -112,7 +112,7 @@ pub fn save_and_exit(_call: &Invocation) -> Result<Flow> {
 }
 
 pub fn delete(call: &Invocation) -> Result<Flow> {
-    crate::chat::delete_item(&call.config, Kind::Session, call.args())?;
+    crate::infra::chat::delete_item(&call.config, Kind::Session, call.args())?;
     Ok(Flow::Continue)
 }
 

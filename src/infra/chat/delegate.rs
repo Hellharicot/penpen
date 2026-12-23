@@ -2,12 +2,12 @@
 //!
 //! The file of an agent lists those it may call. An agent that was called cannot call others.
 use crate::base::{AbortSignal, create_abort_signal, strip_think_tag};
-use crate::chat::{
-    AppContext, Conversation, Input, call_chat_completions, call_chat_completions_streaming,
-};
 use crate::domain::conversation::editor::{Delegated, Editor};
 use crate::domain::tools::{DELEGATE, truncate_tool_output};
 use crate::domain::ui_port::say;
+use crate::infra::chat::{
+    AppContext, Conversation, Input, call_chat_completions, call_chat_completions_streaming,
+};
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
@@ -43,7 +43,7 @@ pub fn delegate<'a>(
             bail!("`{name}` cannot be called. Can be: {}", agents.join(", "));
         }
         let signal = abort_signal.unwrap_or_else(create_abort_signal);
-        let caller_subject = crate::chat::activity_log::subject_for_context(context);
+        let caller_subject = crate::infra::chat::activity_log::subject_for_context(context);
         let callee = fresh_context(context);
         let loader = {
             let mut conv = callee.conversation.write();
@@ -52,7 +52,7 @@ pub fn delegate<'a>(
         };
         let agent = loader.load(name)?;
         callee.conversation.write().use_agent_obj(agent)?;
-        crate::chat::activity_log::log_event_with_role(
+        crate::infra::chat::activity_log::log_event_with_role(
             context,
             &caller_subject,
             name,
@@ -71,7 +71,7 @@ pub fn delegate<'a>(
             Ok(res) => res,
             Err(err) => {
                 if signal.aborted() {
-                    crate::chat::activity_log::log_event_with_role(
+                    crate::infra::chat::activity_log::log_event_with_role(
                         context,
                         &caller_subject,
                         name,
@@ -85,7 +85,7 @@ pub fn delegate<'a>(
                         0.0,
                     );
                 } else {
-                    crate::chat::activity_log::log_event_with_role(
+                    crate::infra::chat::activity_log::log_event_with_role(
                         context,
                         &caller_subject,
                         name,
@@ -102,7 +102,7 @@ pub fn delegate<'a>(
                 return Err(err);
             }
         };
-        crate::chat::activity_log::log_event_with_role(
+        crate::infra::chat::activity_log::log_event_with_role(
             context,
             &caller_subject,
             name,
@@ -210,11 +210,11 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::{delegate, fresh_context};
-    use crate::chat::{AppContext, Conversation};
     use crate::domain::conversation::agents::AgentStore;
     use crate::domain::tools::delegate::{
         DELEGATE, declare_agents as declare, delegate_declaration,
     };
+    use crate::infra::chat::{AppContext, Conversation};
 
     use serde_json::json;
 
@@ -314,7 +314,7 @@ mod tests {
             #[derive(Debug)]
             struct NoopRenderer;
             #[async_trait::async_trait]
-            impl crate::chat::ReplyRenderer for NoopRenderer {
+            impl crate::infra::chat::ReplyRenderer for NoopRenderer {
                 fn print_markdown(
                     &self,
                     _settings: &crate::domain::config::settings::DisplaySettings,

@@ -1,4 +1,4 @@
-use crate::chat::Conversation;
+use crate::infra::chat::Conversation;
 
 use anyhow::{Result, anyhow};
 

@@ -1,12 +1,12 @@
 //! What the harness remembers in DEV mode, kept in the conversation through
 //! `chat::DevMode`. Only meaningful in `WorkingMode::Dev`, never persisted as such.
-use crate::chat::Conversation;
 use crate::domain::conversation::dev_mode::DevMode;
 use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
 use crate::harness::agents::pilot_session::phase_session_name;
 use crate::harness::board::state::pilot_phase;
 use crate::harness::sandbox::tester::TesterCopy;
+use crate::infra::chat::Conversation;
 
 use parking_lot::Mutex;
 
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn a_chat_after_code_mode_has_no_pilot() {
-        let mut conversation = crate::chat::Conversation::default();
+        let mut conversation = crate::infra::chat::Conversation::default();
         conversation.working_mode = crate::domain::config::WorkingMode::Dev;
         super::dev_state_mut(&mut conversation).pilot = Some("_specifier".to_string());
         conversation

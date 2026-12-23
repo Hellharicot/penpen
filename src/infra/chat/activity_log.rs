@@ -1,6 +1,6 @@
 //! Logging CHAT events using the active `AppContext` and `Conversation`.
-use crate::chat::{AppContext, Conversation};
 use crate::domain::conversation::activity::{ActivityEvent, DEFAULT_CHAT_ROLE};
+use crate::infra::chat::{AppContext, Conversation};
 
 fn activity_log_enabled(context: &AppContext) -> bool {
     context.settings.chat.read().activity_log
@@ -144,8 +144,9 @@ mod tests {
         activity_log_enabled, log_event, log_event_with_role, log_rss_event, role_for, should_log,
         subject_for, subject_for_context,
     };
-    use crate::chat::{AppContext, Conversation, RoleLike};
     use crate::domain::conversation::activity::{ActivityEvent, ActivityLog};
+    use crate::domain::conversation::role::{Role, RoleLike};
+    use crate::infra::chat::{AppContext, Conversation};
 
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -198,7 +199,7 @@ mod tests {
         assert_eq!(role_for(&conv), "chat");
 
         let mut session = conv.new_session(Some("bench-session"));
-        let mut role = crate::chat::Role::parse("coder", "");
+        let mut role = Role::parse("coder", "");
         role.set_model(conv.model.clone());
         session.set_role(role);
         conv.session = Some(session);
@@ -213,7 +214,7 @@ mod tests {
             ..Default::default()
         };
         let mut sub_session = callee.new_session(None);
-        let mut sub_role = crate::chat::Role::parse("researcher", "");
+        let mut sub_role = Role::parse("researcher", "");
         sub_role.set_model(callee.model.clone());
         sub_session.set_role(sub_role);
         callee.session = Some(sub_session);

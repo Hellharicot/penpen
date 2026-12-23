@@ -8,10 +8,10 @@
 //! The rest of what it shows is dropped from the screen: it is in the log and in the
 //! sessions of its agents.
 use crate::base::{AbortSignal, create_abort_signal};
-use crate::chat::AppContext;
 use crate::harness::flow::lanes;
 use crate::harness::flow::turns;
 use crate::harness::lane::Lane;
+use crate::infra::chat::AppContext;
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -105,9 +105,9 @@ pub fn take_stopped_on() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::chat::AppContext;
     use crate::harness::flow::turns::{set_signal, turn_async, waiting};
     use crate::harness::lane::Lane;
+    use crate::infra::chat::AppContext;
 
     #[tokio::test]
     async fn a_reply_is_drained_until_done_while_its_sender_lives() {
@@ -115,7 +115,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         tx.send(SseEvent::Text("hello".into())).unwrap();
         tx.send(SseEvent::Done).unwrap();
-        let drained = crate::chat::drain_stream(rx);
+        let drained = crate::infra::chat::drain_stream(rx);
         let drained = tokio::time::timeout(std::time::Duration::from_secs(1), drained);
         assert!(drained.await.is_ok(), "it waited for the sender to go");
         drop(tx);

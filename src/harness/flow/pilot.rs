@@ -1,6 +1,6 @@
 //! Which agent of CODE mode is in charge, and what entering its turn changes.
-use crate::chat::AppContext;
 use crate::harness::flow::dev_state::dev_state_mut;
+use crate::infra::chat::AppContext;
 
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     select_dev_pilot(config, pilot);
@@ -68,7 +68,7 @@ mod tests {
     fn pilot_api_parameters_follow_code_agents_on_reload() {
         use crate::domain::config::settings::AgentSettings;
 
-        let config = crate::chat::AppContext::default();
+        let config = crate::infra::chat::AppContext::default();
         config.settings.harness.write().agents.insert(
             "reviewer".to_string(),
             AgentSettings {
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_new_blackboard_starts_from_zero_without_blocking() {
-        let config = crate::chat::AppContext::default();
+        let config = crate::infra::chat::AppContext::default();
         {
             let mut conversation = config.conversation.write();
             let usage = crate::domain::conversation::usage::TokenUsage {

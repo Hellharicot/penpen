@@ -2,10 +2,11 @@
 //! palette. It becomes the status bar of the terminal UI.
 #[cfg(test)]
 use crate::base::style::{Color, Role, Style, paint, paint_with};
-use crate::chat::{Conversation, RoleLike};
 use crate::domain::config::settings::StatusSegment;
+use crate::domain::conversation::role::RoleLike;
 use crate::domain::conversation::usage::{cache_hit_rate, format_cost};
 use crate::domain::ui_port;
+use crate::infra::chat::Conversation;
 
 use std::collections::HashMap;
 
@@ -95,7 +96,7 @@ impl Conversation {
         out
     }
 
-    pub(in crate::chat) fn generate_prompt_context(&self) -> HashMap<&str, String> {
+    pub(in crate::infra::chat) fn generate_prompt_context(&self) -> HashMap<&str, String> {
         let mut output = HashMap::new();
         if self.working_mode.is_dev() {
             output.insert("mode.code", "true".to_string());

@@ -2,10 +2,10 @@
 //! to call.
 use super::reply::ask;
 use super::types::{Flow, Invocation, show_data_window};
-use crate::chat::{AppContext, Input, Kind};
 use crate::domain::commands::menu::{Choice, choose};
 use crate::domain::conversation::agents::is_internal_agent_name;
 use crate::domain::ui_port::say;
+use crate::infra::chat::{AppContext, Input, Kind};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -118,15 +118,15 @@ pub fn leave(call: &Invocation) -> Result<Flow> {
 }
 
 pub fn delete(call: &Invocation) -> Result<Flow> {
-    crate::chat::delete_item(&call.config, Kind::Agent, call.args())?;
+    crate::infra::chat::delete_item(&call.config, Kind::Agent, call.args())?;
     Ok(Flow::Continue)
 }
 
 #[cfg(test)]
 mod tests {
     use super::switch;
-    use crate::chat::AppContext;
     use crate::domain::conversation::agents::AgentStore;
+    use crate::infra::chat::AppContext;
 
     use anyhow::Result;
 
@@ -135,7 +135,7 @@ mod tests {
 
     #[derive(Debug)]
     struct ReentrantAgentStore {
-        conversation: crate::domain::config::settings::Shared<crate::chat::Conversation>,
+        conversation: crate::domain::config::settings::Shared<crate::infra::chat::Conversation>,
         check_unlocked: std::sync::atomic::AtomicBool,
     }
 
@@ -210,7 +210,7 @@ mod tests {
 
         #[derive(Debug)]
         struct MutatingAgentStore {
-            conversation: crate::domain::config::settings::Shared<crate::chat::Conversation>,
+            conversation: crate::domain::config::settings::Shared<crate::infra::chat::Conversation>,
             mutated_once: std::sync::atomic::AtomicBool,
             calls: std::sync::atomic::AtomicUsize,
         }

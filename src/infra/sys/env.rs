@@ -3,9 +3,9 @@ use crate::base::{AbortSignal, IS_STDOUT_TERMINAL, wait_abort_signal};
 use crate::domain::config::settings::TuiSettings;
 use crate::domain::conversation::system_prompt::SystemEnv;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Default [`SystemEnv`] delegating to the host system helpers in `infra::sys`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -19,6 +19,14 @@ impl SystemEnv for InfraSystemEnv {
 
     fn current_branch(&self) -> Option<String> {
         super::git::current_branch().ok()
+    }
+
+    fn current_dir(&self) -> Result<PathBuf> {
+        std::env::current_dir().context("Unable to read current directory")
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<()> {
+        std::fs::remove_file(path).with_context(|| format!("Failed to delete '{}'", path.display()))
     }
 
     fn edit_file(&self, tui: &TuiSettings, path: &Path) -> Result<()> {

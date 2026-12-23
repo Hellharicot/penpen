@@ -1,11 +1,11 @@
 use super::set_command::SETTABLE;
 use crate::base::fuzzy_filter;
-use crate::chat::Conversation;
 use crate::domain::config::settings::AutoMode;
+use crate::infra::chat::Conversation;
 
 use std::collections::HashSet;
 
-pub(in crate::chat) fn map_completion_values<T: ToString>(
+pub(in crate::infra::chat) fn map_completion_values<T: ToString>(
     value: Vec<T>,
 ) -> Vec<(String, Option<String>)> {
     value.into_iter().map(|v| (v.to_string(), None)).collect()

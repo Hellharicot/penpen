@@ -1,7 +1,6 @@
 //! One deliverable after the other: built, checked, reviewed, merged.
 use crate::base::AbortSignal;
 use crate::base::icons::OK;
-use crate::chat::AppContext;
 use crate::domain::config::settings::AskBefore;
 use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::{Eye, confirm, say, show};
@@ -18,6 +17,7 @@ use crate::harness::board::run::DeliverableStatus;
 use crate::harness::sandbox::oracle::run_acceptance_command;
 use crate::harness::workspace::git::head_commit;
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;
@@ -431,9 +431,9 @@ mod tests {
     #[test]
     fn single_deliverable_skips_deliverable_review_when_global_review_runs() {
         use super::should_review_deliverable;
-        use crate::chat::AppContext;
         use crate::domain::config::settings::MergeAfter;
         use crate::harness::board::backlog::{Deliverable, save_deliverables};
+        use crate::infra::chat::AppContext;
 
         let dir = tmp_bb("single-deliv-review");
         let make = |id: &str| Deliverable {

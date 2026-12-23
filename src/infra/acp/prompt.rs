@@ -1,7 +1,7 @@
 //! The content of `session/prompt`, as a message.
 use super::connection::Failure;
-use crate::chat::{AppContext, Input};
 use crate::domain::conversation::attachments::Attachments;
+use crate::infra::chat::{AppContext, Input};
 use crate::infra::storage::attachments::attach_file;
 
 use reqwest::Url;

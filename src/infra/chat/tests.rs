@@ -1,8 +1,8 @@
-use crate::chat::role::RoleLike;
-use crate::chat::{AppContext, Conversation, Input, Role};
 use crate::domain::client::Model;
 use crate::domain::config::WorkingMode;
+use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::state_flags::StateFlags;
+use crate::infra::chat::{AppContext, Conversation, Input};
 use crate::infra::storage::paths;
 
 use serde_json::json;
@@ -275,7 +275,7 @@ fn test_dev_mode_sessions_are_ram_only() {
     assert!(config.save_session(Some("x")).is_err());
 
     let global = AppContext::new(config.clone());
-    crate::chat::maybe_compress_session(global);
+    crate::infra::chat::maybe_compress_session(global);
 }
 
 #[tokio::test]
@@ -301,7 +301,7 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
     config.session = Some(session);
 
     let global = AppContext::new(config);
-    crate::chat::maybe_compress_session(global.clone());
+    crate::infra::chat::maybe_compress_session(global.clone());
 
     assert!(
         global
@@ -319,7 +319,7 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
         crate::infra::storage::session::InfraSessionStore,
     ));
     conv.settings.sessions.write().compress_threshold = 1;
-    let role = crate::chat::Role::parse("coder", "---\ncompress_threshold: 0\n---\nCode.");
+    let role = Role::parse("coder", "---\ncompress_threshold: 0\n---\nCode.");
     conv.use_agent_obj(role).unwrap();
     {
         let s = conv.session.as_mut().unwrap();
@@ -368,7 +368,9 @@ async fn compress_session_fails_cleanly_on_unknown_compress_model() {
     global.settings.sessions.write().compress_model =
         Some("unknown-client:unknown-model".to_string());
 
-    let err = crate::chat::compress_session(&global).await.unwrap_err();
+    let err = crate::infra::chat::compress_session(&global)
+        .await
+        .unwrap_err();
     let msg = format!("{err:#}");
     assert!(
         msg.contains("Unable to resolve compress model 'unknown-client:unknown-model'"),
@@ -449,7 +451,7 @@ fn test_use_session_switches_without_saving() {
     {
         let mut cfg = config.clone();
         let global = AppContext::new(cfg.clone());
-        let input = crate::chat::Input::from_str(&global, "hello", None);
+        let input = crate::infra::chat::Input::from_str(&global, "hello", None);
         cfg.session
             .as_mut()
             .unwrap()
@@ -646,11 +648,11 @@ fn test_chat_command_applies_the_start_after_dev() {
 #[cfg(test)]
 mod e2e_tests {
 
-    use crate::chat::AppContext;
+    use crate::infra::chat::AppContext;
 
-    use crate::chat::Conversation;
+    use crate::infra::chat::Conversation;
 
-    use crate::chat::Input;
+    use crate::infra::chat::Input;
 
     #[test]
     fn full_flow_outside_session_shows_thinking_in_prompt() {
@@ -1070,7 +1072,7 @@ fn retry_after_a_failure_sends_the_message_that_failed() {
 
 #[test]
 fn a_failed_turn_keeps_what_its_tools_did() {
-    use crate::chat::conversation::STOPPED;
+    use crate::infra::chat::conversation::STOPPED;
     for has_session in [true, false] {
         let mut conversation = Conversation::default();
         if has_session {
@@ -1203,9 +1205,9 @@ fn code_model_default_uses_the_client_model_reasoning() {
 // OBJ-2: CODE does not invent a reasoning level absent from clients.yaml
 #[test]
 fn obj_2_code_mode_default_model_reasoning() {
-    use crate::chat::conversation::Conversation;
     use crate::domain::config::providers::{ModelData, ProviderEntry};
     use crate::domain::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
+    use crate::infra::chat::conversation::Conversation;
 
     let mut config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),

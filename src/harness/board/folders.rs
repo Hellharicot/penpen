@@ -126,7 +126,7 @@ mod tests {
         let dir_for_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = crate::harness::flow::lanes::spawn_plan(
-            &crate::chat::AppContext::default(),
+            &crate::infra::chat::AppContext::default(),
             move |_| async move {
                 tx.send(explorations_dir(
                     &crate::harness::flow::actor::capture(),

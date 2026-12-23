@@ -1,5 +1,5 @@
 //! Handling `:set <key> <value>` against the live `AppContext`.
-use crate::chat::AppContext;
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 
@@ -55,7 +55,7 @@ pub fn update_setting(config: &AppContext, data: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::update_setting;
-    use crate::chat::AppContext;
+    use crate::infra::chat::AppContext;
 
     #[test]
     fn only_the_model_is_tuned_here() {

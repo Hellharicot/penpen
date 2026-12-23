@@ -1,8 +1,8 @@
-use crate::chat::Conversation;
 use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::{QuitKind, Session};
 use crate::domain::session::store::{QuitAction, SessionQuitPlan, check_session_name};
 use crate::domain::session::usage::SOME_WITHOUT_PRICE;
+use crate::infra::chat::Conversation;
 
 use anyhow::{Error, Result, bail};
 
@@ -46,7 +46,7 @@ impl Conversation {
         }
     }
 
-    pub(in crate::chat) fn install_session(&mut self, session: Session) {
+    pub(in crate::infra::chat) fn install_session(&mut self, session: Session) {
         self.session = Some(session);
         self.settings.apply_default_auto_mode(self.working_mode);
         self.forget_turn();
@@ -293,13 +293,9 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::Conversation;
-    use crate::chat::compress::{
-        MERGE_PROMPT, SUMMARIZE_PROMPT, compress_code_session, compress_session,
-        format_compress_transcript, wrap_session_state,
-    };
-    use crate::chat::role::RoleLike;
     use crate::domain::client::{Message, MessageContent, MessageRole, Model};
     use crate::domain::config::WorkingMode;
+    use crate::domain::conversation::role::RoleLike;
     use crate::domain::conversation::usage::TokenUsage;
     use crate::domain::session::compress::{
         SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
@@ -307,6 +303,10 @@ mod tests {
     use crate::domain::session::state::{QuitKind, Session};
     use crate::domain::session::store::QuitAction;
     use crate::domain::ui_port::recorder;
+    use crate::infra::chat::compress::{
+        MERGE_PROMPT, SUMMARIZE_PROMPT, compress_code_session, compress_session,
+        format_compress_transcript, wrap_session_state,
+    };
     use crate::infra::storage::session::{InfraSessionStore, list_sessions_in};
 
     use std::fs;
@@ -809,7 +809,7 @@ mod tests {
 
     #[tokio::test]
     async fn compress_session_wraps_summary_and_prefixes_transcript() {
-        use crate::chat::AppContext;
+        use crate::infra::chat::AppContext;
         let mut config = Conversation::default();
         config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
@@ -854,8 +854,8 @@ mod tests {
 
     /// Builds an AppContext whose session already holds `block` as the last
     /// System message of its compressed history (a prior compression).
-    fn config_with_compressed_state_block(block: &str) -> crate::chat::AppContext {
-        use crate::chat::AppContext;
+    fn config_with_compressed_state_block(block: &str) -> crate::infra::chat::AppContext {
+        use crate::infra::chat::AppContext;
         let mut config = Conversation::default();
         config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
@@ -961,7 +961,7 @@ mod tests {
 
     #[tokio::test]
     async fn compress_session_without_prior_block_does_not_merge() {
-        use crate::chat::AppContext;
+        use crate::infra::chat::AppContext;
         let mut config = Conversation::default();
         config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
@@ -1062,7 +1062,7 @@ mod tests {
             config.settings.providers.write().clients =
                 vec![ProviderEntry::new("openai", vec![data])];
         }
-        let ctx = crate::chat::AppContext::new(config);
+        let ctx = crate::infra::chat::AppContext::new(config);
 
         let tool_msg = |name: &str, out: &str| {
             let call = ToolCall::new(name.into(), serde_json::json!({}), None);

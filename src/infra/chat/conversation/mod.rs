@@ -16,7 +16,7 @@ mod usage;
 pub use self::delete::Kind;
 pub use self::history::LastMessage;
 #[cfg(test)]
-pub(in crate::chat) use self::history::STOPPED;
+pub(in crate::infra::chat) use self::history::STOPPED;
 pub(crate) use self::sessions::ConversationQuitPlan;
 #[cfg(test)]
 pub(crate) use self::sessions::{test_session_store, with_test_sessions_dir};

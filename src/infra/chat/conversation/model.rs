@@ -1,6 +1,7 @@
-use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
+use crate::domain::conversation::role::{Role, RoleLike};
+use crate::infra::chat::Conversation;
 
 use anyhow::Result;
 
@@ -42,7 +43,7 @@ impl Conversation {
 
     /// Model id selected by the working mode when no role/session/agent overrides it:
     /// `chat_model` in CHAT, `code_model` (fallback `chat_model`) in CODE.
-    pub(in crate::chat) fn base_model_id(&self) -> &str {
+    pub(in crate::infra::chat) fn base_model_id(&self) -> &str {
         if self.working_mode.is_dev() {
             self.code_model_id()
         } else {
@@ -52,7 +53,7 @@ impl Conversation {
 
     /// Returns either the already-resolved base model or the handles needed to resolve it
     /// outside any conversation lock.
-    pub(in crate::chat) fn base_model_plan(
+    pub(in crate::infra::chat) fn base_model_plan(
         &self,
     ) -> Result<Model, (Arc<dyn ClientRuntime>, String, Model)> {
         let id = self.base_model_id();
@@ -74,7 +75,7 @@ impl Conversation {
 
     /// Base `Model` for the current working mode (no role/session/agent override).
     /// Falls back on `self.model` when the id cannot be resolved to a known model.
-    pub(in crate::chat) fn base_model(&self) -> Model {
+    pub(in crate::infra::chat) fn base_model(&self) -> Model {
         match self.base_model_plan() {
             Ok(model) => model,
             Err((runtime, id, fallback)) => {

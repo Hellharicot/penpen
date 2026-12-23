@@ -1,7 +1,6 @@
 //! One turn of a pilot, and one call of an agent.
 use crate::base::icons::NEXT;
 use crate::base::{AbortSignal, dimmed_text};
-use crate::chat::AppContext;
 use crate::domain::client::{Message, MessageContent, MessageRole};
 use crate::domain::conversation::agents::internal_agent_role;
 use crate::domain::ui_port::{say, show};
@@ -14,6 +13,7 @@ use crate::harness::board::seen::Seen;
 use crate::harness::board::state::Phase;
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::AppContext;
 
 use anyhow::Result;
 use crossterm::cursor;

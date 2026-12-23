@@ -516,8 +516,8 @@ pub fn activate() -> (TuiHandle, UnboundedReceiver<TuiEvent>, ActiveGuard) {
 #[cfg(test)]
 mod tests {
     use super::{TuiHandle, TuiUi};
-    use crate::chat::AppContext;
     use crate::domain::ui_port::{Kind, Message, Ui};
+    use crate::infra::chat::AppContext;
     use crate::ui::tui::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
 
     #[test]

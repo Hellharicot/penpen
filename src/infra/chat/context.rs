@@ -1,13 +1,13 @@
 //! Settings plus the live conversation, for code that coordinates several parts.
 //! Take a narrower handle when one part is enough.
 use crate::base::AbortSignal;
-use crate::chat::Conversation;
 use crate::domain::client::{Client, FunctionDeclaration, Model, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
 use crate::domain::conversation::activity::ActivityLog;
 use crate::domain::conversation::attachments::AttachmentLoader;
 use crate::domain::conversation::editor::Editor;
 use crate::domain::tools::{ToolRegistry, Toolkit};
+use crate::infra::chat::Conversation;
 
 use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
@@ -429,7 +429,7 @@ impl AppContext {
     }
 
     /// Runs `task` behind the active UI's spinner, aborting via `system_env`.
-    pub(in crate::chat) async fn run_with_spinner<F, T>(
+    pub(in crate::infra::chat) async fn run_with_spinner<F, T>(
         &self,
         task: F,
         message: &str,
@@ -453,10 +453,13 @@ impl AppContext {
 
     /// Where its tools work: the folder of the conversation, or else of the process.
     pub fn project(&self) -> Result<PathBuf> {
-        let workdir = self.conversation.read().workdir.clone();
+        let (workdir, system_env) = {
+            let conv = self.conversation.read();
+            (conv.workdir.clone(), conv.system_env.clone())
+        };
         match workdir {
             Some(workdir) => Ok(workdir),
-            None => std::env::current_dir().context("Unable to read current directory"),
+            None => system_env.current_dir(),
         }
     }
 

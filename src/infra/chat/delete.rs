@@ -1,10 +1,8 @@
 //! Deleting the sessions and agents of the user.
-use crate::chat::{AppContext, Kind};
 use crate::domain::ui_port::{self as ui, say, show};
+use crate::infra::chat::{AppContext, Kind};
 
-use anyhow::{Context, Result, bail};
-
-use std::fs::remove_file;
+use anyhow::{Result, bail};
 
 /// Deletes `name`, or those the user chooses, once they have agreed.
 pub fn delete_item(config: &AppContext, kind: Kind, name: Option<&str>) -> Result<()> {
@@ -45,8 +43,9 @@ pub fn delete_item(config: &AppContext, kind: Kind, name: Option<&str>) -> Resul
         show!("Nothing was deleted.");
         return Ok(());
     }
+    let system_env = config.conversation.read().system_env.clone();
     for path in &paths {
-        remove_file(path).with_context(|| format!("Failed to delete '{}'", path.display()))?;
+        system_env.remove_file(path)?;
     }
     say!(Done, "Deleted {}.", chosen.join(", "));
     Ok(())
@@ -55,16 +54,17 @@ pub fn delete_item(config: &AppContext, kind: Kind, name: Option<&str>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::delete_item;
-    use crate::chat::{AppContext, Kind, Role};
+    use crate::domain::conversation::role::Role;
+    use crate::infra::chat::{AppContext, Kind};
     use crate::infra::storage::paths;
 
     #[test]
     fn what_is_unknown_or_in_use_is_not_deleted() {
         std::fs::create_dir_all(paths::agents_dir()).unwrap();
         std::fs::write(paths::agent_file("in-use"), "prompt").unwrap();
-        let conv = crate::chat::Conversation::default().with_agent_store(std::sync::Arc::new(
-            crate::infra::storage::agents::InfraAgentStore,
-        ));
+        let conv = crate::infra::chat::Conversation::default().with_agent_store(
+            std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
+        );
         let config = AppContext::new(conv);
         config
             .conversation
@@ -81,5 +81,53 @@ mod tests {
         assert!(delete("in-use").contains("`:agent leave`"));
         assert!(paths::agent_file("in-use").exists());
         std::fs::remove_file(paths::agent_file("in-use")).unwrap();
+    }
+
+    #[test]
+    fn confirmed_delete_removes_file_and_missing_file_reports_path() {
+        let dir = std::env::temp_dir().join(format!("penpen-delete-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("gone.md");
+        std::fs::write(&target, "prompt").unwrap();
+
+        #[derive(Debug)]
+        struct TempAgentStore(std::path::PathBuf);
+        impl crate::domain::conversation::agents::AgentStore for TempAgentStore {
+            fn list_agents(&self) -> Vec<String> {
+                vec!["gone".into()]
+            }
+            fn list_user_agents(&self) -> Vec<String> {
+                vec!["gone".into()]
+            }
+            fn agent_text(&self, _name: &str) -> Option<String> {
+                None
+            }
+            fn agent_file(&self, name: &str) -> std::path::PathBuf {
+                self.0.join(format!("{name}.md"))
+            }
+            fn seed_user_agent_if_built_in(
+                &self,
+                name: &str,
+            ) -> anyhow::Result<std::path::PathBuf> {
+                Ok(self.agent_file(name))
+            }
+        }
+
+        let mut conv = crate::infra::chat::Conversation::default()
+            .with_agent_store(std::sync::Arc::new(TempAgentStore(dir.clone())));
+        conv.system_env = std::sync::Arc::new(crate::infra::sys::InfraSystemEnv);
+        let config = AppContext::new(conv);
+
+        crate::domain::ui_port::recorder::record(&["yes"], || {
+            delete_item(&config, Kind::Agent, Some("gone")).unwrap();
+        });
+        assert!(!target.exists());
+
+        let env = crate::infra::sys::InfraSystemEnv;
+        let err = crate::domain::conversation::system_prompt::SystemEnv::remove_file(&env, &target)
+            .unwrap_err();
+        assert!(format!("{err:#}").contains(&target.display().to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

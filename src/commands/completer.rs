@@ -1,8 +1,8 @@
 use super::dispatch::{REPL_COMMANDS, canonical_command};
 use crate::base::{fuzzy_filter, resolve_home_dir};
-use crate::chat::Conversation;
 use crate::domain::commands::parse::{last_word, quote_word};
 use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
+use crate::infra::chat::Conversation;
 use crate::infra::sys::complete_path;
 use crate::infra::sys::files::list_workspace_files;
 

@@ -1,11 +1,11 @@
 //! Evaluates the tool calls a model asks for.
 use crate::base::{AbortSignal, wait_abort_signal};
-use crate::chat::{AppContext, Input};
 use crate::domain::client::{ToolCall, ToolResult};
 use crate::domain::conversation::editor::{Proposal, Shown, ask_editor};
 use crate::domain::tools::store::ToolCommand;
 use crate::domain::tools::{DELEGATE, format_tool_detail, truncate_tool_output};
 use crate::domain::ui_port;
+use crate::infra::chat::{AppContext, Input};
 
 use anyhow::{Result, anyhow, bail};
 use futures_util::future::BoxFuture;
@@ -92,7 +92,7 @@ async fn eval_calls(
             .tool_runtime
             .builtin_call_title(&call.name, &context.settings.search.read())
             .unwrap_or_else(|| call.name.clone());
-        crate::chat::activity_log::log_event(
+        crate::infra::chat::activity_log::log_event(
             context,
             "tool_call",
             &call.name,
@@ -133,7 +133,7 @@ async fn eval_calls(
         } else {
             crate::domain::ui_port::tool_end();
         }
-        crate::chat::activity_log::log_event(
+        crate::infra::chat::activity_log::log_event(
             context,
             "tool_result",
             &call.name,
@@ -337,10 +337,10 @@ mod tests {
     use super::super::context::{NativeToolkit, NativeTools};
     use super::{eval_input_calls, eval_tool_calls};
     use crate::base::{AbortSignal, create_abort_signal};
-    use crate::chat::{AppContext, Input};
     use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
     use crate::domain::config::settings::Settings;
     use crate::domain::tools::Toolkit;
+    use crate::infra::chat::{AppContext, Input};
     use crate::infra::storage::tools::load_toolkits;
 
     use parking_lot::Mutex;

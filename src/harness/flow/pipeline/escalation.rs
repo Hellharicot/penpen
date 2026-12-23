@@ -1,7 +1,6 @@
 //! After a failure: who goes on, up to the user.
 use crate::base::AbortSignal;
 use crate::base::icons::{COMMENT, EDIT, OK, PAUSED};
-use crate::chat::AppContext;
 use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::{choose, edit_text, say, show};
 use crate::harness::agents::blackboard_tools::eval_blackboard_tool;
@@ -16,6 +15,7 @@ use crate::harness::board::folders::fix_file;
 use crate::harness::flow::gate::{open_document, read_label};
 use crate::harness::flow::routing::Caller;
 use crate::harness::sandbox::oracle::run_success_command;
+use crate::infra::chat::AppContext;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};

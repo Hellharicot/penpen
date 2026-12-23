@@ -7,8 +7,8 @@
 //! and the activity log knows what each row is about. Each background lane gets its own copy
 //! of the conversation (its pilot, its sessions) while sharing token usage and the blackboard
 //! (whose files have one writer at a time via `lock`).
-use crate::chat::AppContext;
 use crate::harness::lane::{Lane, current, mark};
+use crate::infra::chat::AppContext;
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
@@ -146,9 +146,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::{build_context, spawn_build, spawn_plan};
-    use crate::chat::AppContext;
     use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
     use crate::harness::lane::{Lane, current};
+    use crate::infra::chat::AppContext;
 
     #[test]
     fn global_prompts_guard_is_per_lane_visible_across_blocking_and_resets_on_drop() {

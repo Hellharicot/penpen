@@ -1,4 +1,3 @@
-use crate::chat::Conversation;
 use crate::domain::client::ClientRuntime;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{ModelDefaults, Settings};
@@ -7,13 +6,14 @@ use crate::domain::conversation::agents::AgentStore;
 use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::session::store::SessionStore;
 use crate::domain::tools::store::{ToolRuntime, ToolStore};
+use crate::infra::chat::Conversation;
 
 use anyhow::{Result, bail};
 
 use std::sync::Arc;
 
 impl Conversation {
-    pub(in crate::chat) fn from_parts(
+    pub(in crate::infra::chat) fn from_parts(
         (settings, defaults): (Settings, ModelDefaults),
         client_runtime: Arc<dyn ClientRuntime>,
         agent_store: Arc<dyn AgentStore>,
@@ -107,7 +107,7 @@ impl Conversation {
         Ok(config)
     }
 
-    pub(in crate::chat) fn load_functions(&mut self) -> Result<()> {
+    pub(in crate::infra::chat) fn load_functions(&mut self) -> Result<()> {
         let mut functions = self.tool_store.load_functions()?;
         let mut toolkits = self.tool_store.load_toolkits()?;
         self.tool_runtime.register_builtin_tools(
@@ -121,7 +121,7 @@ impl Conversation {
         Ok(())
     }
 
-    pub(in crate::chat) fn setup_model(&mut self) -> Result<()> {
+    pub(in crate::infra::chat) fn setup_model(&mut self) -> Result<()> {
         let mut model_id = if self.working_mode.is_dev() {
             self.code_model
                 .clone()

@@ -6,7 +6,6 @@ mod conversation;
 mod delegate;
 mod delete;
 mod input;
-mod role;
 mod run;
 mod set_command;
 mod tools;
@@ -27,7 +26,6 @@ pub use self::conversation::{Conversation, Kind, LastMessage};
 pub(crate) use self::conversation::{test_session_store, with_test_sessions_dir};
 pub use self::delete::delete_item;
 pub use self::input::Input;
-pub use self::role::{Role, RoleLike};
 pub use self::run::run_turn;
 pub use self::set_command::update_setting;
 #[cfg(test)]

@@ -2,7 +2,6 @@
 //! dispatch of every harness tool.
 use crate::base::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
 use crate::base::{AbortSignal, IS_STDIN_TERMINAL, create_abort_signal};
-use crate::chat::{AppContext, NativeToolkit, NativeTools};
 use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::domain::config::settings::{
     AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
@@ -35,6 +34,7 @@ use crate::harness::sandbox::tester::TesterCopy;
 use crate::harness::workspace::commit::task_scope;
 use crate::harness::workspace::git::{BranchGuard, CommitType, conventional_subject, repo_root};
 use crate::harness::workspace::project::project_harness_dir;
+use crate::infra::chat::{AppContext, NativeToolkit, NativeTools};
 use crate::infra::tools::command_runner::Job;
 use crate::infra::tools::edit::{Edit, is_edit_tool, is_ignored, risk};
 use crate::infra::tools::lsp::{
@@ -1168,12 +1168,12 @@ mod tests {
         Caller, HarnessTools, ask_commit, describe_backlog_change, is_test_run, names_branch,
     };
     use crate::base::create_abort_signal;
-    use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::domain::client::ToolCall;
     use crate::domain::config::settings::{AskBefore, Settings};
     use crate::harness::flow::dev_state::dev_state_mut;
     use crate::harness::flow::routing::is_caller_asked;
     use crate::harness::test_support::CWD_TEST_LOCK;
+    use crate::infra::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::infra::sys::git;
 
     use serde_json::{Value, json};

@@ -1,8 +1,8 @@
 //! Asking the model, and what to do with its last reply.
 use super::types::{Flow, Invocation};
 use crate::base::AbortSignal;
-use crate::chat::{AppContext, Input, LastMessage, attach, run_turn};
 use crate::domain::ui_port::{self as ui, Pick, say};
+use crate::infra::chat::{AppContext, Input, LastMessage, attach, run_turn};
 use crate::infra::sys::files::list_workspace_files;
 use crate::infra::sys::set_text;
 

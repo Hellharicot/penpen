@@ -1,21 +1,22 @@
 //! Summarizing and compressing long CHAT and CODE sessions.
 use crate::base::icons::WORKING;
 use crate::base::strip_think_tag;
-use crate::chat::{AppContext, Input, Role, RoleLike, chat_completions};
 use crate::domain::client::{MessageContent, MessageRole, Model};
+use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::usage::Request;
 use crate::domain::session::compress::{
     SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
 };
 use crate::domain::session::messages::mask_old_tool_outputs;
 use crate::domain::session::state::Session;
+use crate::infra::chat::{AppContext, Input, chat_completions};
 
 use anyhow::{Context, Result, bail};
 use log::warn;
 
 const MAX_TRANSCRIPT_TOOL_CHARS: usize = 600;
 
-pub(in crate::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
+pub(in crate::infra::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
 "turn N TOOL:" lines are the tool calls that ran, with their results, shortened.
 Extract only the current state needed to resume work without re-reading prior turns. Keep the latest valid state; drop abandoned plans, resolved errors, duplicates.
 Preserve verbatim: file paths, symbol names, CLI commands, config keys, active error messages. Line numbers only in NEXT.
@@ -29,7 +30,7 @@ Output ONLY bullet lines, one concise clause per bullet, tags in this order, omi
 No prose, no headers, no other text. Wrap the bullets in <session_state>…</session_state>.
 "#;
 
-pub(in crate::chat) const MERGE_PROMPT: &str = r#"You merge two state blocks into one. Block A (older) and block B (newer) follow inside <block_a>…</block_a> and <block_b>…</block_b>.
+pub(in crate::infra::chat) const MERGE_PROMPT: &str = r#"You merge two state blocks into one. Block A (older) and block B (newer) follow inside <block_a>…</block_a> and <block_b>…</block_b>.
 Rules per tag: INTENT keep A unless B explicitly shifts it; GOAL keep only B's; FACTS dedupe, on conflict for the same symbol/file/value keep B; CONSTRAINTS keep both unless B revokes one; DONE keep A+B unless B reverted an item; NEXT drop A items present in B's DONE or dropped by B, keep the rest, add B's.
 Output ONLY bullet lines with the same tags and order as the compression format (- INTENT:, - GOAL:, - FACTS:, - CONSTRAINTS:, - DONE:, - NEXT:), omit empty tags. No prose.
 "#;
@@ -37,7 +38,7 @@ Output ONLY bullet lines with the same tags and order as the compression format 
 /// Formats session messages as a transcript for the compression prompt:
 /// one line per message, `turn N USER:` / `turn N ASSISTANT:` (turns share N), and
 /// `turn N TOOL:` for each call, shortened. System messages are skipped.
-pub(in crate::chat) fn format_compress_transcript(
+pub(in crate::infra::chat) fn format_compress_transcript(
     messages: &[crate::domain::client::Message],
 ) -> String {
     let mut lines = Vec::new();
@@ -83,7 +84,7 @@ fn shorten(text: &str) -> String {
 }
 
 /// Wraps a summary in `<session_state>…</session_state>` (idempotent).
-pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
+pub(in crate::infra::chat) fn wrap_session_state(summary: &str) -> String {
     let trimmed = summary.trim();
     if trimmed.starts_with(SESSION_STATE_OPEN_TAG) && trimmed.ends_with(SESSION_STATE_CLOSE_TAG) {
         return trimmed.to_string();
@@ -144,7 +145,7 @@ async fn call_compress_model(
         if spent.has_unknown_cost {
             detail.push_str(crate::base::activity::WITHOUT_PRICE);
         }
-        crate::chat::activity_log::log_event(
+        crate::infra::chat::activity_log::log_event(
             config,
             "llm_round",
             "",
@@ -237,7 +238,7 @@ pub async fn compress_session(config: &AppContext) -> Result<()> {
     };
     if let Some(after) = after {
         let delta = after as isize - before as isize;
-        crate::chat::activity_log::log_event(
+        crate::infra::chat::activity_log::log_event(
             config,
             "compress",
             "",
@@ -393,9 +394,9 @@ pub(crate) async fn compress_code_session(
 #[cfg(test)]
 mod tests {
     use super::summarize_for_compression;
-    use crate::chat::{AppContext, Conversation};
     use crate::domain::client::{Message, MessageContent, MessageRole, Model};
     use crate::domain::conversation::agents::AgentStore;
+    use crate::infra::chat::{AppContext, Conversation};
 
     use anyhow::Result;
 

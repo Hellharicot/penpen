@@ -1,15 +1,15 @@
-use crate::chat::role::{Role, RoleLike};
-use crate::chat::{AppContext, Conversation};
 use crate::domain::client::{
     ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent,
     MessageContentToolCalls, MessageRole, Model, ToolResult,
 };
 use crate::domain::conversation::attachments::Attachments;
 use crate::domain::conversation::input_data::InputData;
+use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::system_prompt::{patch_messages, patch_messages_with_date};
 use crate::domain::session::messages::{Exchange, mask_old_tool_outputs};
 use crate::domain::session::state::Session;
 use crate::domain::tools::delegate_declaration;
+use crate::infra::chat::{AppContext, Conversation};
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -300,8 +300,8 @@ fn resolve_role(config: &Conversation, role: Option<Role>) -> (Role, bool, bool)
 #[cfg(test)]
 mod tests {
     use super::Input;
-    use crate::chat::AppContext;
     use crate::domain::client::{ToolCall, ToolResult};
+    use crate::infra::chat::AppContext;
 
     use serde_json::{Value, json};
 

@@ -7,7 +7,6 @@
 )]
 
 mod base;
-mod chat;
 mod commands;
 mod domain;
 mod harness;
@@ -18,11 +17,13 @@ use crate::base::{
     CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
     ensure_parent_exists, get_env_name,
 };
-use crate::chat::{AppContext, Conversation, Input};
+use crate::domain::client::SseEvent;
 use crate::domain::config::WorkingMode;
+use crate::domain::config::settings::{DisplaySettings, Shared};
 use crate::domain::conversation::agents::is_internal_agent_name;
 use crate::domain::ui_port::{self, Kind, render_error};
 use crate::harness::agents::tools::HarnessTools;
+use crate::infra::chat::{AppContext, Conversation, Input, ReplyRenderer};
 use crate::infra::client::{InfraClientRuntime, list_models, set_debug};
 use crate::infra::storage::activity::GlobalChatActivityLog;
 use crate::infra::storage::agents::{InfraAgentStore, list_agents};
@@ -34,9 +35,11 @@ use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
 use crate::infra::storage::{InfraConfigStore, load_env_file, log_config, paths};
 use crate::infra::sys::{completion, first_run, model_picker};
 use crate::ui::cli::{Cli, Command, Completers, set_completers};
-use crate::ui::render::TerminalRenderer;
+use crate::ui::render::{print_markdown, render_stream};
 use crate::ui::terminal::Terminal;
-use crate::ui::tui::runner::{StoredUiPrefs, TuiServices};
+use crate::ui::tui::runner::{
+    StoredUiPrefs, TabStatusFields, TuiContext, TuiFlow, TuiFuture, TuiQuitPlan, TuiServices,
+};
 
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
@@ -44,6 +47,25 @@ use clap_complete::CompleteEnv;
 use simplelog::{ConfigBuilder, LevelFilter, WriteLogger, format_description};
 use std::env;
 use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy)]
+struct TerminalRenderer;
+
+#[async_trait::async_trait]
+impl ReplyRenderer for TerminalRenderer {
+    fn print_markdown(&self, settings: &DisplaySettings, text: &str) -> Result<()> {
+        print_markdown(settings, text)
+    }
+
+    async fn render_stream(
+        &self,
+        rx: tokio::sync::mpsc::UnboundedReceiver<SseEvent>,
+        display: &Shared<DisplaySettings>,
+        abort_signal: crate::base::AbortSignal,
+    ) -> Result<()> {
+        render_stream(rx, display, abort_signal).await
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -114,6 +136,265 @@ async fn main() -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+#[derive(Debug)]
+struct MainTuiContext(AppContext);
+
+struct MainTuiQuitPlan {
+    context: AppContext,
+    plan: crate::infra::chat::ConversationQuitPlan,
+}
+
+impl TuiQuitPlan for MainTuiQuitPlan {
+    fn is_cancelled(&self) -> bool {
+        self.plan.is_cancelled()
+    }
+
+    fn commit(self: Box<Self>) -> Result<()> {
+        self.context
+            .conversation
+            .write()
+            .commit_conversation_quit(self.plan)
+    }
+}
+
+fn to_tui_flow(flow: crate::commands::Flow) -> TuiFlow {
+    match flow {
+        crate::commands::Flow::Continue => TuiFlow::Continue,
+        crate::commands::Flow::Silent => TuiFlow::Silent,
+        crate::commands::Flow::Quit(kind) => TuiFlow::Quit(kind),
+    }
+}
+
+impl TuiContext for MainTuiContext {
+    fn settings(&self) -> &crate::domain::config::settings::Settings {
+        &self.0.settings
+    }
+
+    fn tab_title(&self) -> String {
+        self.0.conversation.read().tab_title()
+    }
+
+    fn try_tab_title(&self) -> Option<String> {
+        self.0.conversation.try_read().map(|c| c.tab_title())
+    }
+
+    fn open_session_name(&self) -> Option<String> {
+        self.0
+            .conversation
+            .read()
+            .session
+            .as_ref()
+            .and_then(|s| s.name().map(str::to_string))
+    }
+
+    fn session_file_exists(&self, name: &str) -> bool {
+        self.0.conversation.read().session_file(name).exists()
+    }
+
+    fn session_will_prompt_on_exit(&self) -> bool {
+        let conv = self.0.conversation.read();
+        let Some(session) = &conv.session else {
+            return false;
+        };
+        !session.is_empty() && session.save_session().is_none()
+    }
+
+    fn replay_non_empty_session(&self, announce: bool) {
+        let display_name = {
+            let conv = self.0.conversation.read();
+            conv.session
+                .as_ref()
+                .filter(|session| !session.is_empty())
+                .map(|session| session.display_name().to_string())
+        };
+        let Some(name) = display_name else {
+            return;
+        };
+        if announce {
+            ui_port::say!(Done, "Session: {name}.");
+        }
+        let conv = self.0.conversation.read();
+        if let Some(session) = &conv.session
+            && !session.is_empty()
+        {
+            session.replay_history();
+        }
+    }
+
+    fn is_dev(&self) -> bool {
+        self.0.conversation.read().working_mode.is_dev()
+    }
+
+    fn set_working_mode_repl(&self) -> Result<()> {
+        self.0.set_working_mode(WorkingMode::Repl)
+    }
+
+    fn dev_usage_snapshot(&self) -> crate::domain::conversation::usage::TokenUsage {
+        crate::harness::flow::dev_state::dev_state(&self.0.conversation.read()).usage_snapshot()
+    }
+
+    fn input_summary(&self, text: &str) -> String {
+        Input::from_str(&self.0, text, None).summary()
+    }
+
+    fn status_fields(&self) -> TabStatusFields {
+        let conv = self.0.conversation.read();
+        TabStatusFields {
+            segments: conv.status_segments(),
+            flags: conv.state(),
+            attachment_sources: conv.attachment_sources().to_vec(),
+        }
+    }
+
+    fn try_status_fields(&self) -> Option<TabStatusFields> {
+        let conv = self.0.conversation.try_read()?;
+        Some(TabStatusFields {
+            segments: conv.status_segments(),
+            flags: conv.state(),
+            attachment_sources: conv.attachment_sources().to_vec(),
+        })
+    }
+
+    fn fork_chat_tab(&self) -> Arc<dyn TuiContext> {
+        tui_context(self.0.fork_chat_tab())
+    }
+
+    fn fork_code_context(&self) -> Arc<dyn TuiContext> {
+        tui_context(self.0.fork_code_context())
+    }
+
+    fn use_session(&self, name: Option<&str>) -> Result<()> {
+        self.0.use_session(name)
+    }
+
+    fn apply_start(&self) -> Result<()> {
+        self.0.apply_start()
+    }
+
+    fn apply_start_agent(&self) -> Result<()> {
+        self.0.apply_start_agent()
+    }
+
+    fn exit_session(&self) -> Result<()> {
+        self.0.conversation.write().exit_session()
+    }
+
+    fn plan_quit(
+        &self,
+        kind: crate::domain::session::state::QuitKind,
+    ) -> Result<Box<dyn TuiQuitPlan>> {
+        let plan = self.0.conversation.read().plan_conversation_quit(kind)?;
+        Ok(Box::new(MainTuiQuitPlan {
+            context: self.0.clone(),
+            plan,
+        }))
+    }
+
+    fn take_chat_log_dir(&self) -> Option<std::path::PathBuf> {
+        self.0.take_chat_log_dir()
+    }
+
+    fn manage_attachments(
+        &self,
+        abort_signal: crate::base::AbortSignal,
+    ) -> TuiFuture<'_, Result<()>> {
+        Box::pin(async move { crate::commands::manage_attachments(&self.0, abort_signal).await })
+    }
+
+    fn run_repl_command_flow(
+        &self,
+        abort_signal: crate::base::AbortSignal,
+        line: &str,
+    ) -> TuiFuture<'_, Result<TuiFlow>> {
+        let line = line.to_string();
+        Box::pin(async move {
+            crate::commands::run_repl_command_flow(&self.0, abort_signal, &line)
+                .await
+                .map(to_tui_flow)
+        })
+    }
+
+    fn run_plain_command(
+        &self,
+        abort_signal: crate::base::AbortSignal,
+        line: &str,
+    ) -> Result<TuiFlow> {
+        crate::commands::run_plain_command(&self.0, abort_signal, line).map(to_tui_flow)
+    }
+
+    fn send_message(
+        &self,
+        abort_signal: crate::base::AbortSignal,
+        text: &str,
+    ) -> TuiFuture<'_, Result<()>> {
+        let text = text.to_string();
+        Box::pin(async move { crate::commands::send_message(&self.0, abort_signal, &text).await })
+    }
+
+    fn complete_line(
+        &self,
+        line: &str,
+        byte_pos: usize,
+    ) -> Option<Vec<crate::commands::CompletionCandidate>> {
+        let conv = self.0.conversation.try_read()?;
+        Some(crate::commands::complete_line(&conv, line, byte_pos))
+    }
+
+    fn enter_dev_mode(&self) -> TuiFuture<'_, Result<()>> {
+        Box::pin(async move { crate::harness::enter_dev_mode(&self.0).await })
+    }
+
+    fn set_dev_pilot(&self, pilot: &str) {
+        crate::harness::set_dev_pilot(&self.0, pilot);
+    }
+
+    fn resume_plan_if_needed(&self) -> Result<bool> {
+        crate::harness::flow::pipeline::resume_plan_if_needed(&self.0)
+    }
+
+    fn resume_build_if_needed(&self) -> Result<()> {
+        crate::harness::flow::pipeline::resume_build_if_needed(&self.0)
+    }
+
+    fn start_pilot_session(
+        &self,
+        abort_signal: crate::base::AbortSignal,
+        pilot: &str,
+        kickoff: String,
+    ) -> TuiFuture<'_, Result<()>> {
+        let pilot = pilot.to_string();
+        Box::pin(async move {
+            crate::harness::flow::pipeline::start_pilot_session(
+                &self.0,
+                abort_signal,
+                &pilot,
+                &kickoff,
+            )
+            .await
+        })
+    }
+
+    fn sync_new_feature(&self) -> Result<()> {
+        crate::harness::flow::pipeline::sync_new_feature(&self.0).map(|_| ())
+    }
+
+    #[cfg(test)]
+    fn agent_name_for_test(&self) -> Option<String> {
+        self.0.conversation.read().agent_name().map(str::to_string)
+    }
+
+    #[cfg(test)]
+    fn use_agent_for_test(&self, name: &str) -> Result<()> {
+        let loader = self.0.conversation.read().agent_loader();
+        let agent = loader.load(name)?;
+        self.0.conversation.write().use_agent_obj(agent)
+    }
+}
+
+pub(crate) fn tui_context(context: AppContext) -> Arc<dyn TuiContext> {
+    Arc::new(MainTuiContext(context))
 }
 
 fn tui_services() -> TuiServices {
@@ -225,14 +506,15 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         return Ok(());
     }
     if !cli.file.is_empty() {
-        crate::chat::attach(&config, cli.file, abort_signal).await?;
+        crate::infra::chat::attach(&config, cli.file, abort_signal).await?;
         if first_message.is_none() {
             println!("They go with your next message.");
         }
     }
     config.apply_start()?;
     if *IS_STDIN_TERMINAL && *IS_STDOUT_TERMINAL {
-        return crate::ui::tui::run(&config, cli.code, first_message, tui_services()).await;
+        return crate::ui::tui::run(tui_context(config), cli.code, first_message, tui_services())
+            .await;
     }
     if cli.code {
         bail!("{CODE_NEEDS_TERMINAL}");

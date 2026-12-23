@@ -1,10 +1,11 @@
 //! The agent the current session talks with.
-use crate::chat::{Conversation, Role, RoleLike};
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::settings::{ProviderSettings, Shared, TuiSettings};
 use crate::domain::conversation::agents::{AgentStore, check_agent_name};
+use crate::domain::conversation::role::{Role, RoleLike};
 use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::ui_port::{self as ui, say};
+use crate::infra::chat::Conversation;
 
 use anyhow::{Error, Result, anyhow, bail};
 
@@ -96,7 +97,7 @@ impl AgentLoader {
 }
 
 /// Snapshot of state needed to seed and edit an agent file without holding any lock.
-pub(in crate::chat) struct AgentEditor {
+pub(in crate::infra::chat) struct AgentEditor {
     name: String,
     agent_store: Arc<dyn AgentStore>,
     system_env: Arc<dyn SystemEnv>,
@@ -105,11 +106,11 @@ pub(in crate::chat) struct AgentEditor {
 }
 
 impl AgentEditor {
-    pub(in crate::chat) fn name(&self) -> &str {
+    pub(in crate::infra::chat) fn name(&self) -> &str {
         &self.name
     }
 
-    pub(in crate::chat) fn run(&self) -> Result<()> {
+    pub(in crate::infra::chat) fn run(&self) -> Result<()> {
         // It can come from the file of a session.
         check_agent_name(&self.name).map_err(Error::msg)?;
         let path = self.agent_store.seed_user_agent_if_built_in(&self.name)?;
@@ -204,7 +205,7 @@ impl Conversation {
     }
 
     /// Captures handles needed to create and edit a named agent outside any lock.
-    pub(in crate::chat) fn new_agent_editor(&self, name: &str) -> Result<AgentEditor> {
+    pub(in crate::infra::chat) fn new_agent_editor(&self, name: &str) -> Result<AgentEditor> {
         // Before the question, which would be for nothing.
         check_agent_name(name).map_err(Error::msg)?;
         Ok(AgentEditor {
@@ -217,7 +218,7 @@ impl Conversation {
     }
 
     /// Captures the editable agent and handles needed to run the editor outside any lock.
-    pub(in crate::chat) fn agent_editor(&self) -> Result<AgentEditor> {
+    pub(in crate::infra::chat) fn agent_editor(&self) -> Result<AgentEditor> {
         let name = match self.session.as_ref() {
             Some(session) if !session.is_empty() => {
                 bail!("The session has messages: its agent can no longer change")
