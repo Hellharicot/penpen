@@ -2810,7 +2810,6 @@ mod tests {
 
         // Diff preview window alongside inline choice menu
         app.apply_event(TuiEvent::DiffPreview {
-            circuit: CircuitId::Build,
             preview: Some((
                 "Proposed change".into(),
                 vec!["diff src/main.rs".into(), "-old".into(), "+new".into()],

@@ -41,23 +41,6 @@ impl CircuitId {
         }
     }
 
-    pub fn code_index(self) -> Option<usize> {
-        match self {
-            Self::Design => Some(0),
-            Self::Plan => Some(1),
-            Self::Build => Some(2),
-            Self::Review => Some(3),
-            Self::Chat(_) => None,
-        }
-    }
-
-    pub fn chat_id(self) -> Option<ChatTabId> {
-        match self {
-            Self::Chat(id) => Some(id),
-            _ => None,
-        }
-    }
-
     pub fn is_chat(self) -> bool {
         matches!(self, Self::Chat(_))
     }
@@ -262,9 +245,8 @@ pub enum TuiEvent {
     CancelPrompts {
         circuit: CircuitId,
     },
-    /// Sets or clears a non-blocking diff preview window for `circuit` (e.g. beside edit approval).
+    /// Sets or clears a non-blocking diff preview window (e.g. beside edit approval).
     DiffPreview {
-        circuit: CircuitId,
         preview: Option<(String, Vec<String>)>,
     },
     /// Marks the most recent running tool call on `circuit` as finished.
@@ -295,8 +277,6 @@ pub enum TuiEvent {
     },
     /// Displays a transient notice in the status bar.
     Notice(String),
-    /// Opens the next queued Build prompt modal (triggered by `:answer`).
-    OpenBuildPrompt,
     /// Signals the TUI event loop to exit cleanly and restore the terminal.
     Shutdown,
     /// Clears the Ctrl+D/background quit latch after a cancelled transaction.

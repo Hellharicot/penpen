@@ -63,7 +63,6 @@ pub enum MascotPose {
 
 #[derive(Debug, Clone)]
 pub struct DiffPreview {
-    pub circuit: CircuitId,
     pub title: String,
     pub lines: Vec<String>,
     pub copy_lines: Vec<CopyLine>,
@@ -1397,11 +1396,10 @@ impl TuiApp {
             TuiEvent::CancelPrompts { circuit } => {
                 self.cancel_prompts_for(circuit);
             }
-            TuiEvent::DiffPreview { circuit, preview } => {
+            TuiEvent::DiffPreview { preview } => {
                 self.diff_preview = preview.map(|(title, lines)| {
                     let copy_lines = lines.iter().cloned().map(CopyLine::plain).collect();
                     DiffPreview {
-                        circuit,
                         title,
                         lines,
                         copy_lines,
@@ -1442,11 +1440,6 @@ impl TuiApp {
                     self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
                 }
                 self.set_notice(text);
-            }
-            TuiEvent::OpenBuildPrompt => {
-                if !self.open_next_background_prompt() {
-                    self.set_notice("No pending prompt.");
-                }
             }
             TuiEvent::Shutdown => {
                 self.should_quit = true;
@@ -2960,7 +2953,6 @@ mod tests {
 
         let diff_lines: Vec<String> = (0..60).map(|i| format!("+line {i}")).collect();
         app.apply_event(TuiEvent::DiffPreview {
-            circuit: CircuitId::Build,
             preview: Some(("Proposed change".into(), diff_lines)),
         });
         let (tx, _rx) = sync_channel(1);

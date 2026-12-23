@@ -48,10 +48,6 @@ impl TuiTerminal {
         &mut self.terminal
     }
 
-    pub fn mouse_enabled(&self) -> bool {
-        self.mouse
-    }
-
     /// Toggles mouse capture at runtime (for switching to full-keyboard mode).
     pub fn set_mouse(&mut self, enabled: bool) -> Result<()> {
         if self.mouse == enabled {

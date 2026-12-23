@@ -83,8 +83,8 @@ impl TuiHandle {
         self.send(TuiEvent::CancelPrompts { circuit });
     }
 
-    pub fn set_diff_preview(&self, circuit: CircuitId, preview: Option<(String, Vec<String>)>) {
-        self.send(TuiEvent::DiffPreview { circuit, preview });
+    pub fn set_diff_preview(&self, preview: Option<(String, Vec<String>)>) {
+        self.send(TuiEvent::DiffPreview { preview });
     }
 
     pub fn tool_end(&self, circuit: CircuitId) {
@@ -117,10 +117,6 @@ impl TuiHandle {
 
     pub fn notice(&self, text: impl Into<String>) {
         self.send(TuiEvent::Notice(text.into()));
-    }
-
-    pub fn open_build_prompt(&self) {
-        self.send(TuiEvent::OpenBuildPrompt);
     }
 
     pub fn shutdown(&self) {
@@ -469,7 +465,7 @@ impl Ui for TuiUi {
 
     fn set_diff_preview(&self, preview: Option<(&str, &[String])>) {
         let owned = preview.map(|(t, l)| (t.to_string(), l.to_vec()));
-        self.handle.set_diff_preview(current_circuit(), owned);
+        self.handle.set_diff_preview(owned);
     }
 
     fn tool_end(&self) {

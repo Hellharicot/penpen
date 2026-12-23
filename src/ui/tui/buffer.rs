@@ -97,14 +97,6 @@ impl RenderedLine {
         }
     }
 
-    fn plain(rat: RatLine<'static>) -> Self {
-        let text = rat.to_string();
-        Self {
-            rat,
-            copy: CopyLine::plain(text),
-        }
-    }
-
     fn chrome(rat: RatLine<'static>) -> Self {
         let text = rat.to_string();
         Self {
@@ -248,10 +240,6 @@ impl CircuitBuffer {
             Some(prev) => prev.min(idx),
             None => idx,
         });
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     pub fn is_active(&self) -> bool {
@@ -620,10 +608,6 @@ impl CircuitBuffer {
         self.scroll_from_bottom = 0;
     }
 
-    pub fn scroll_to_top(&mut self, total_lines: usize, view_height: usize) {
-        self.scroll_from_bottom = total_lines.saturating_sub(view_height);
-    }
-
     /// Computes `scroll_top` for the current frame while anchoring the viewport whenever the
     /// user has scrolled up: new lines streaming in below never pull the view downward.
     pub fn resolve_scroll_top(
@@ -735,6 +719,7 @@ impl CircuitBuffer {
 
     /// Renders all entries into pre-wrapped visual lines of at most `width` cells.
     /// User prompts are rendered as right-aligned chat blocks of `user_block_width` cells.
+    #[cfg(test)]
     pub fn render_lines(
         &mut self,
         width: u16,

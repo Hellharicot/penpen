@@ -249,20 +249,6 @@ impl InputBox {
         (count as u16).clamp(3, 8)
     }
 
-    /// Number of visible rows desired inside the input box (clamped to 3..=8).
-    pub fn desired_inner_height(&self) -> u16 {
-        self.desired_inner_height_for(self.wrap_width)
-    }
-
-    /// Visual column (in terminal cells) of the cursor on `lines[row]`.
-    pub fn cursor_visual_col(&self) -> u16 {
-        self.lines[self.row]
-            .chars()
-            .take(self.col)
-            .map(char_display_width)
-            .sum::<usize>() as u16
-    }
-
     pub fn has_active_at_mention(&self) -> bool {
         if self.is_vi_command() {
             return false;
