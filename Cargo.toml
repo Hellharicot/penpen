@@ -2,7 +2,7 @@
 name = "penpen"
 version = "0.1.1"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.100"
 authors = ["hellharicot"]
 description = "Lightweight TUI for multi-provider LLM chat and a parallel multi-agent coding harness."
 readme = "README.md"
