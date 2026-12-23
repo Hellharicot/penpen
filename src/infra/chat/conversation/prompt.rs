@@ -99,59 +99,12 @@ impl Conversation {
     pub(in crate::infra::chat) fn generate_prompt_context(&self) -> HashMap<&str, String> {
         let mut output = HashMap::new();
         if self.working_mode.is_dev() {
-            output.insert("mode.code", "true".to_string());
-            if let Some(dev) = &self.dev {
-                output.extend(dev.prompt_variables());
-            }
-            // Same variables as in chat: the prompt template works in both modes.
-            let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
-            output.insert("cached_tokens", u.cached_tokens.to_string());
-            output.insert(
-                "cache_hit_rate",
-                format!("{:.0}%", u.cache_hit_rate() * 100.0),
-            );
-            output.insert(
-                "round",
-                self.dev
-                    .as_ref()
-                    .map(|v| v.rounds())
-                    .unwrap_or(0)
-                    .to_string(),
-            );
-            if self.session.is_none() {
-                output.insert(
-                    "consume_tokens",
-                    (u.input_tokens + u.output_tokens).to_string(),
-                );
-                let percent = self.last_context.map_or(0.0, |v| v.percent());
-                output.insert("consume_percent", percent.to_string());
-                if u.input_tokens + u.output_tokens > 0 || u.cost_usd > 0.0 {
-                    output.insert("consume_cost", format_cost(u.cost_usd));
-                }
-            }
-            output.insert(
-                "code_branch",
-                self.system_env.current_branch().unwrap_or_default(),
-            );
+            self.insert_dev_prompt_vars(&mut output);
         } else {
             output.insert("mode.chat", "true".to_string());
         }
         let role = self.extract_role();
-        // The model the harness runs, never that of a CHAT session left active.
-        let mut prompt_model = if self.working_mode.is_dev() {
-            let model_id = self
-                .dev
-                .as_ref()
-                .and_then(|v| v.model_id())
-                .unwrap_or_else(|| self.code_model_id());
-            self.retrieve_model(model_id)
-                .unwrap_or_else(|_| self.base_model())
-        } else {
-            role.model().clone()
-        };
-        if let Some(reasoning) = self.dev.as_ref().and_then(|v| v.reasoning()) {
-            prompt_model.data_mut().reasoning = Some(reasoning.clone());
-        }
+        let prompt_model = self.resolve_prompt_model(&role);
         output.insert("model", prompt_model.id());
         output.insert(
             "reasoning",
@@ -179,7 +132,6 @@ impl Conversation {
         if self.settings.run.read().stream {
             output.insert("stream", "true".to_string());
         }
-
         if let Some(wrap) = &self.settings.display.read().wrap
             && wrap != "no"
         {
@@ -188,52 +140,116 @@ impl Conversation {
         if !role.is_derived() {
             output.insert("agent", role.name().to_string());
         }
-        if let Some(session) = &self.session {
-            if let Some(name) = session.name() {
-                output.insert("session", name.to_string());
-            }
-            output.insert("dirty", session.dirty().to_string());
-            let (billed_in, billed_cached, billed_out) = session.usage_tokens();
-            // Billed totals, same as `:stats`: no context estimation here.
-            output.insert("consume_tokens", (billed_in + billed_out).to_string());
-            // The only figure that is not a total.
-            let percent = session.context_size().percent();
-            output.insert("consume_percent", percent.to_string());
-            output.insert("user_messages_len", session.user_messages_len().to_string());
-            if let Some(cost) = session.total_cost() {
-                output.insert("consume_cost", format_cost(cost));
-            }
-            output.insert("billed_input_tokens", billed_in.to_string());
-            output.insert("billed_cached_tokens", billed_cached.to_string());
-            output.insert("billed_output_tokens", billed_out.to_string());
-            output.insert("cached_tokens", billed_cached.to_string());
+        self.insert_session_prompt_vars(&mut output);
+        output
+    }
+
+    fn insert_dev_prompt_vars(&self, output: &mut HashMap<&str, String>) {
+        output.insert("mode.code", "true".to_string());
+        if let Some(dev) = &self.dev {
+            output.extend(dev.prompt_variables());
+        }
+        // Same variables as in chat: the prompt template works in both modes.
+        let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
+        output.insert("cached_tokens", u.cached_tokens.to_string());
+        output.insert(
+            "cache_hit_rate",
+            format!("{:.0}%", u.cache_hit_rate() * 100.0),
+        );
+        output.insert(
+            "round",
+            self.dev
+                .as_ref()
+                .map(|v| v.rounds())
+                .unwrap_or(0)
+                .to_string(),
+        );
+        if self.session.is_none() {
             output.insert(
-                "cache_hit_rate",
-                format!("{:.0}%", cache_hit_rate(billed_in, billed_cached) * 100.0),
+                "consume_tokens",
+                (u.input_tokens + u.output_tokens).to_string(),
             );
-            output.insert("round", session.user_messages_len().to_string());
-            let thinking = session
-                .messages()
-                .iter()
-                .rev()
-                .find(|m| m.role.is_assistant())
-                .and_then(|m| match &m.content {
-                    crate::domain::client::MessageContent::Text(text) => {
-                        crate::base::extract_think_tag(text)
-                    }
-                    _ => None,
-                })
+            let percent = self.last_context.map_or(0.0, |v| v.percent());
+            output.insert("consume_percent", percent.to_string());
+            if u.input_tokens + u.output_tokens > 0 || u.cost_usd > 0.0 {
+                output.insert("consume_cost", format_cost(u.cost_usd));
+            }
+        }
+        output.insert(
+            "code_branch",
+            self.system_env.current_branch().unwrap_or_default(),
+        );
+    }
+
+    fn resolve_prompt_model(
+        &self,
+        role: &crate::domain::conversation::role::Role,
+    ) -> crate::domain::client::Model {
+        // The model the harness runs, never that of a CHAT session left active.
+        let mut prompt_model = if self.working_mode.is_dev() {
+            let model_id = self
+                .dev
+                .as_ref()
+                .and_then(|v| v.model_id())
+                .unwrap_or_else(|| self.code_model_id());
+            self.retrieve_model(model_id)
+                .unwrap_or_else(|_| self.base_model())
+        } else {
+            role.model().clone()
+        };
+        if let Some(reasoning) = self.dev.as_ref().and_then(|v| v.reasoning()) {
+            prompt_model.data_mut().reasoning = Some(reasoning.clone());
+        }
+        prompt_model
+    }
+
+    fn insert_session_prompt_vars(&self, output: &mut HashMap<&str, String>) {
+        let Some(session) = &self.session else {
+            // Without a session, the last reply is the only place to find it.
+            let thinking = self
+                .last_message
+                .as_ref()
+                .and_then(|m| crate::base::extract_think_tag(&m.output))
                 .unwrap_or_default();
             output.insert("thinking", thinking);
-        } else if let Some(last_message) = &self.last_message {
-            // Without a session, the last reply is the only place to find it.
-            let thinking = crate::base::extract_think_tag(&last_message.output).unwrap_or_default();
-            output.insert("thinking", thinking);
-        } else {
-            output.insert("thinking", String::new());
+            return;
+        };
+        if let Some(name) = session.name() {
+            output.insert("session", name.to_string());
         }
-
-        output
+        output.insert("dirty", session.dirty().to_string());
+        let (billed_in, billed_cached, billed_out) = session.usage_tokens();
+        // Billed totals, same as `:stats`: no context estimation here.
+        output.insert("consume_tokens", (billed_in + billed_out).to_string());
+        // The only figure that is not a total.
+        let percent = session.context_size().percent();
+        output.insert("consume_percent", percent.to_string());
+        output.insert("user_messages_len", session.user_messages_len().to_string());
+        if let Some(cost) = session.total_cost() {
+            output.insert("consume_cost", format_cost(cost));
+        }
+        output.insert("billed_input_tokens", billed_in.to_string());
+        output.insert("billed_cached_tokens", billed_cached.to_string());
+        output.insert("billed_output_tokens", billed_out.to_string());
+        output.insert("cached_tokens", billed_cached.to_string());
+        output.insert(
+            "cache_hit_rate",
+            format!("{:.0}%", cache_hit_rate(billed_in, billed_cached) * 100.0),
+        );
+        output.insert("round", session.user_messages_len().to_string());
+        let thinking = session
+            .messages()
+            .iter()
+            .rev()
+            .find(|m| m.role.is_assistant())
+            .and_then(|m| match &m.content {
+                crate::domain::client::MessageContent::Text(text) => {
+                    crate::base::extract_think_tag(text)
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        output.insert("thinking", thinking);
     }
 }
 

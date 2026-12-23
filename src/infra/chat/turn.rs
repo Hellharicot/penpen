@@ -256,38 +256,13 @@ pub(super) async fn run_turn_with(
     if input.is_empty() {
         return Ok(false);
     }
-    while config.conversation.read().is_compressing_session() {
-        if abort_signal.aborted() {
-            bail!("Aborted.");
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    wait_for_compression(config, &abort_signal).await?;
     crate::infra::chat::activity_log::log_rss_event(config, "turn_start");
-    crate::infra::chat::activity_log::log_event(
-        config,
-        "turn_start",
-        "",
-        "turn started",
-        "",
-        0,
-        0,
-        0,
-        0.0,
-    );
+    log_turn_event(config, "turn_start", "turn started");
     let client = match input.create_client() {
         Ok(client) => client,
         Err(err) => {
-            crate::infra::chat::activity_log::log_event(
-                config,
-                "turn_end",
-                "",
-                &format!("error: {err:#}"),
-                "",
-                0,
-                0,
-                0,
-                0.0,
-            );
+            log_turn_event(config, "turn_end", &format!("error: {err:#}"));
             return Err(err);
         }
     };
@@ -297,58 +272,11 @@ pub(super) async fn run_turn_with(
             .conversation
             .write()
             .before_chat_completion(input.data())?;
-        let reply = if abort_signal.aborted() {
-            // Such as during its tools: nothing more is sent.
-            Err(anyhow::anyhow!("Aborted."))
-        } else if input.stream() {
-            call_chat_completions_streaming_with(
-                &input,
-                client.as_ref(),
-                abort_signal.clone(),
-                delegate_fn,
-            )
-            .await
-        } else {
-            call_chat_completions_with(
-                &input,
-                true,
-                client.as_ref(),
-                abort_signal.clone(),
-                delegate_fn,
-            )
-            .await
-        };
+        let reply = send_turn_request(&input, client.as_ref(), &abort_signal, delegate_fn).await;
         let (output, tool_results) = match reply {
             Ok(reply) => reply,
             Err(err) => {
-                if let Err(error) = config.conversation.write().keep_failed_turn(input.data()) {
-                    render_error(error.context("Failed to keep what the tools did"));
-                }
-                if abort_signal.aborted() {
-                    crate::infra::chat::activity_log::log_event(
-                        config,
-                        "interrupted",
-                        "",
-                        "aborted",
-                        "",
-                        0,
-                        0,
-                        0,
-                        0.0,
-                    );
-                } else {
-                    crate::infra::chat::activity_log::log_event(
-                        config,
-                        "turn_end",
-                        "",
-                        &format!("error: {err:#}"),
-                        "",
-                        0,
-                        0,
-                        0,
-                        0.0,
-                    );
-                }
+                record_turn_failure(config, &input, &abort_signal, &err);
                 return Err(err);
             }
         };
@@ -358,12 +286,57 @@ pub(super) async fn run_turn_with(
             .after_chat_completion(input.data(), &output, &tool_results)?;
         if tool_results.is_empty() {
             crate::infra::chat::activity_log::log_rss_event(config, "turn_end");
-            crate::infra::chat::activity_log::log_event(
-                config, "turn_end", "", "ok", "", 0, 0, 0, 0.0,
-            );
+            log_turn_event(config, "turn_end", "ok");
             return Ok(true);
         }
         input = input.with_tool_round(output, tool_results);
+    }
+}
+
+async fn wait_for_compression(config: &AppContext, abort_signal: &AbortSignal) -> Result<()> {
+    while config.conversation.read().is_compressing_session() {
+        if abort_signal.aborted() {
+            bail!("Aborted.");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+fn log_turn_event(config: &AppContext, kind: &str, detail: &str) {
+    crate::infra::chat::activity_log::log_event(config, kind, "", detail, "", 0, 0, 0, 0.0);
+}
+
+async fn send_turn_request(
+    input: &Input,
+    client: &dyn Client,
+    abort_signal: &AbortSignal,
+    delegate_fn: Option<DelegateFn>,
+) -> Result<(String, Vec<ToolResult>)> {
+    if abort_signal.aborted() {
+        // Such as during its tools: nothing more is sent.
+        bail!("Aborted.");
+    }
+    if input.stream() {
+        call_chat_completions_streaming_with(input, client, abort_signal.clone(), delegate_fn).await
+    } else {
+        call_chat_completions_with(input, true, client, abort_signal.clone(), delegate_fn).await
+    }
+}
+
+fn record_turn_failure(
+    config: &AppContext,
+    input: &Input,
+    abort_signal: &AbortSignal,
+    err: &anyhow::Error,
+) {
+    if let Err(error) = config.conversation.write().keep_failed_turn(input.data()) {
+        render_error(error.context("Failed to keep what the tools did"));
+    }
+    if abort_signal.aborted() {
+        log_turn_event(config, "interrupted", "aborted");
+    } else {
+        log_turn_event(config, "turn_end", &format!("error: {err:#}"));
     }
 }
 

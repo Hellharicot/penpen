@@ -134,14 +134,32 @@ fn apply_auto_default(config: &AppContext, rest: &str) -> Result<Option<(bool, S
         let conv = config.conversation.read();
         (conv.working_mode.is_dev(), conv.config_store.clone())
     };
-    let (scope, mode_arg) = match parts.as_slice() {
+    let (scope, mode_arg) = parse_auto_default_args(&parts, is_dev)?;
+    let is_reset = matches!(
+        mode_arg.to_ascii_lowercase().as_str(),
+        "reset" | "default" | "null"
+    );
+    if is_reset {
+        let msg = reset_auto_default(config, config_store.as_ref(), scope, is_dev)?;
+        return Ok(Some((false, msg)));
+    }
+    let parsed = AutoMode::parse(mode_arg)?;
+    let msg = set_auto_default(config, config_store.as_ref(), scope, is_dev, parsed)?;
+    Ok(Some((parsed == AutoMode::Yolo, msg)))
+}
+
+fn parse_auto_default_args<'a>(
+    parts: &[&'a str],
+    is_dev: bool,
+) -> Result<(AutoDefaultScope, &'a str)> {
+    match parts {
         [single] => {
             let scope = if is_dev {
                 AutoDefaultScope::Code
             } else {
                 AutoDefaultScope::Chat
             };
-            (scope, *single)
+            Ok((scope, *single))
         }
         [target, value] => {
             let scope = match target.to_ascii_lowercase().as_str() {
@@ -152,54 +170,65 @@ fn apply_auto_default(config: &AppContext, rest: &str) -> Result<Option<(bool, S
                     "Unknown mode target `{other}`: use `chat`, `code`, or `all` (e.g. `:auto default code test`)"
                 ),
             };
-            (scope, *value)
+            Ok((scope, *value))
         }
         _ => bail!("Usage: `:auto default [chat|code|all] <normal|test|yes_man|yolo|reset>`"),
-    };
-
-    let settings = &config.settings;
-    let is_reset = matches!(
-        mode_arg.to_ascii_lowercase().as_str(),
-        "reset" | "default" | "null"
-    );
-    if is_reset {
-        config_store.set_default_auto_mode(scope, None)?;
-        let restored = {
-            let mut tui = settings.tui.write();
-            let cfg = tui.config_default_auto_mode;
-            match scope {
-                AutoDefaultScope::Chat => tui.default_auto_mode.chat = cfg.chat,
-                AutoDefaultScope::Code => tui.default_auto_mode.code = cfg.code,
-                AutoDefaultScope::All => tui.default_auto_mode = cfg,
-            }
-            tui.default_auto_mode
-        };
-        let applies_now = match scope {
-            AutoDefaultScope::Chat => !is_dev,
-            AutoDefaultScope::Code => is_dev,
-            AutoDefaultScope::All => true,
-        };
-        if applies_now {
-            let active = if is_dev { restored.code } else { restored.chat };
-            settings.set_auto_mode(active);
-        }
-        let msg = match scope {
-            AutoDefaultScope::Chat => {
-                format!("Default CHAT auto-mode reset to {}.", restored.chat.badge())
-            }
-            AutoDefaultScope::Code => {
-                format!("Default CODE auto-mode reset to {}.", restored.code.badge())
-            }
-            AutoDefaultScope::All => format!(
-                "Default auto-modes reset (CHAT: {}, CODE: {}).",
-                restored.chat.badge(),
-                restored.code.badge()
-            ),
-        };
-        return Ok(Some((false, msg)));
     }
+}
 
-    let parsed = AutoMode::parse(mode_arg)?;
+fn auto_default_applies_now(scope: AutoDefaultScope, is_dev: bool) -> bool {
+    match scope {
+        AutoDefaultScope::Chat => !is_dev,
+        AutoDefaultScope::Code => is_dev,
+        AutoDefaultScope::All => true,
+    }
+}
+
+fn reset_auto_default(
+    config: &AppContext,
+    config_store: &dyn crate::domain::config::store::ConfigStore,
+    scope: AutoDefaultScope,
+    is_dev: bool,
+) -> Result<String> {
+    let settings = &config.settings;
+    config_store.set_default_auto_mode(scope, None)?;
+    let restored = {
+        let mut tui = settings.tui.write();
+        let cfg = tui.config_default_auto_mode;
+        match scope {
+            AutoDefaultScope::Chat => tui.default_auto_mode.chat = cfg.chat,
+            AutoDefaultScope::Code => tui.default_auto_mode.code = cfg.code,
+            AutoDefaultScope::All => tui.default_auto_mode = cfg,
+        }
+        tui.default_auto_mode
+    };
+    if auto_default_applies_now(scope, is_dev) {
+        let active = if is_dev { restored.code } else { restored.chat };
+        settings.set_auto_mode(active);
+    }
+    Ok(match scope {
+        AutoDefaultScope::Chat => {
+            format!("Default CHAT auto-mode reset to {}.", restored.chat.badge())
+        }
+        AutoDefaultScope::Code => {
+            format!("Default CODE auto-mode reset to {}.", restored.code.badge())
+        }
+        AutoDefaultScope::All => format!(
+            "Default auto-modes reset (CHAT: {}, CODE: {}).",
+            restored.chat.badge(),
+            restored.code.badge()
+        ),
+    })
+}
+
+fn set_auto_default(
+    config: &AppContext,
+    config_store: &dyn crate::domain::config::store::ConfigStore,
+    scope: AutoDefaultScope,
+    is_dev: bool,
+    parsed: AutoMode,
+) -> Result<String> {
+    let settings = &config.settings;
     config_store.set_default_auto_mode(scope, Some(parsed))?;
     {
         let mut tui = settings.tui.write();
@@ -212,11 +241,7 @@ fn apply_auto_default(config: &AppContext, rest: &str) -> Result<Option<(bool, S
             }
         }
     }
-    let applies_now = match scope {
-        AutoDefaultScope::Chat => !is_dev,
-        AutoDefaultScope::Code => is_dev,
-        AutoDefaultScope::All => true,
-    };
+    let applies_now = auto_default_applies_now(scope, is_dev);
     if applies_now {
         settings.set_auto_mode(parsed);
     }
@@ -226,12 +251,11 @@ fn apply_auto_default(config: &AppContext, rest: &str) -> Result<Option<(bool, S
         AutoDefaultScope::All => "CHAT & CODE",
     };
     let active_note = if applies_now { " (active now)" } else { "" };
-    let msg = format!(
+    Ok(format!(
         "Default {scope_label} auto-mode set to {} — {}{active_note}.",
         parsed.badge(),
         parsed.description()
-    );
-    Ok(Some((parsed == AutoMode::Yolo, msg)))
+    ))
 }
 
 /// `:auto [normal|test|yes_man|yolo|next|default ...]`: inspect or change auto-approval mode.

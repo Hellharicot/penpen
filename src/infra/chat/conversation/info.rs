@@ -44,14 +44,13 @@ impl Conversation {
     }
 
     fn info_items(&self) -> Vec<(&'static str, String)> {
-        let display_path = |path: &Path| path.display().to_string();
-        let wrap = self
-            .settings
-            .display
-            .read()
-            .wrap
-            .clone()
-            .map_or_else(|| String::from("no"), |v| v.to_string());
+        let mut items = self.model_and_session_info_items();
+        self.push_display_info_items(&mut items);
+        self.push_path_info_items(&mut items);
+        items
+    }
+
+    fn model_and_session_info_items(&self) -> Vec<(&'static str, String)> {
         let role = self.extract_role();
         let (compress_threshold, compress_keep_last, compress_merge, compress_model) = {
             let sessions = self.settings.sessions.read();
@@ -69,8 +68,7 @@ impl Conversation {
                 sessions.compress_model.clone(),
             )
         };
-        let paths = self.config_store.paths();
-        let mut items = vec![
+        vec![
             ("model", role.model().id()),
             (
                 "temperature",
@@ -106,6 +104,19 @@ impl Conversation {
             ("compress_keep_last", compress_keep_last.to_string()),
             ("compress_model", format_option_value(&compress_model)),
             ("compress_merge", compress_merge.to_string()),
+        ]
+    }
+
+    fn push_display_info_items(&self, items: &mut Vec<(&'static str, String)>) {
+        let wrap = self
+            .settings
+            .display
+            .read()
+            .wrap
+            .clone()
+            .map_or_else(|| String::from("no"), |v| v.to_string());
+        let default_auto = self.settings.tui.read().default_auto_mode;
+        items.extend([
             ("debug", self.is_debug().to_string()),
             (
                 "function_calling",
@@ -132,10 +143,21 @@ impl Conversation {
             ),
             ("ask_before", self.settings.ask_before().name().to_string()),
             ("auto_mode", self.settings.auto_mode().name().to_string()),
-            ("default_auto_mode", {
-                let d = self.settings.tui.read().default_auto_mode;
-                format!("chat={}, code={}", d.chat.name(), d.code.name())
-            }),
+            (
+                "default_auto_mode",
+                format!(
+                    "chat={}, code={}",
+                    default_auto.chat.name(),
+                    default_auto.code.name()
+                ),
+            ),
+        ]);
+    }
+
+    fn push_path_info_items(&self, items: &mut Vec<(&'static str, String)>) {
+        let display_path = |path: &Path| path.display().to_string();
+        let paths = self.config_store.paths();
+        items.extend([
             ("config_file", display_path(&paths.config_file)),
             ("clients_file", display_path(&paths.clients_file)),
             (
@@ -146,10 +168,9 @@ impl Conversation {
             ("sessions_dir", display_path(&self.sessions_dir())),
             ("tools_dir", display_path(&paths.tools_dir)),
             ("agents_dir", display_path(&paths.agents_dir)),
-        ];
+        ]);
         if let Some(log_path) = &paths.log_path {
             items.push(("log_path", display_path(log_path)));
         }
-        items
     }
 }

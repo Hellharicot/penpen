@@ -944,112 +944,153 @@ fn matches_char(pattern: &[(char, bool)], c: char) -> Option<usize> {
 
 /// Cuts a line into pipelines of commands. Refuses all it does not handle.
 fn parse_line(line: &str) -> Result<Vec<Pipeline<RawCommand>>, Reason> {
-    let mut chars = line.trim().chars().peekable();
-    let mut pipelines = vec![];
-    let mut joint = Joint::Always;
-    let mut is_negated = false;
-    let mut commands = vec![];
-    let mut command = RawCommand::new();
-    let mut word: Option<Word> = None;
-    let incomplete = || Reason::from("the command is incomplete");
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' | '\t' => command.words.extend(word.take()),
-            '\n' | '\r' => return Err("only one line is accepted: join commands with `&&`".into()),
-            '\'' => {
-                let word = word.get_or_insert_default();
-                loop {
-                    match chars.next().ok_or_else(incomplete)? {
-                        '\'' => break,
-                        c => word.0.push((c, true)),
-                    }
-                }
+    LineParser::new(line).parse()
+}
+
+struct LineParser<'a> {
+    chars: Peekable<Chars<'a>>,
+    pipelines: Vec<Pipeline<RawCommand>>,
+    joint: Joint,
+    is_negated: bool,
+    commands: Vec<RawCommand>,
+    command: RawCommand,
+    word: Option<Word>,
+}
+
+impl<'a> LineParser<'a> {
+    fn new(line: &'a str) -> Self {
+        Self {
+            chars: line.trim().chars().peekable(),
+            pipelines: vec![],
+            joint: Joint::Always,
+            is_negated: false,
+            commands: vec![],
+            command: RawCommand::new(),
+            word: None,
+        }
+    }
+
+    fn incomplete() -> Reason {
+        Reason::from("the command is incomplete")
+    }
+
+    fn parse(mut self) -> Result<Vec<Pipeline<RawCommand>>, Reason> {
+        while let Some(c) = self.chars.next() {
+            if self.step(c)? {
+                return Ok(self.pipelines);
             }
-            '"' => read_double_quotes(&mut chars, word.get_or_insert_default())?,
-            '\\' => match chars.next() {
-                None | Some('\n' | '\r') => return Err(incomplete()),
-                Some(c) => word.get_or_insert_default().0.push((c, true)),
+        }
+        self.command.words.extend(self.word);
+        if self.command.words.is_empty() {
+            return Err(Self::incomplete());
+        }
+        self.commands.push(self.command);
+        self.pipelines.push(Pipeline {
+            joint: self.joint,
+            is_negated: self.is_negated,
+            commands: self.commands,
+        });
+        Ok(self.pipelines)
+    }
+
+    /// Returns `true` when a trailing `;` terminates the line.
+    fn step(&mut self, c: char) -> Result<bool, Reason> {
+        match c {
+            ' ' | '\t' => self.command.words.extend(self.word.take()),
+            '\n' | '\r' => return Err("only one line is accepted: join commands with `&&`".into()),
+            '\'' => self.read_single_quotes()?,
+            '"' => read_double_quotes(&mut self.chars, self.word.get_or_insert_default())?,
+            '\\' => match self.chars.next() {
+                None | Some('\n' | '\r') => return Err(Self::incomplete()),
+                Some(c) => self.word.get_or_insert_default().0.push((c, true)),
             },
             '`' => return Err(substitution()),
-            '$' if !matches!(chars.peek(), None | Some(' ' | '\t')) => {
-                return Err(dollar(chars.peek()));
+            '$' if !matches!(self.chars.peek(), None | Some(' ' | '\t')) => {
+                return Err(dollar(self.chars.peek()));
             }
             '(' | ')' => return Err("parentheses are not accepted, quote them if needed".into()),
             '<' => return Err("`<` is not accepted: give the file as an argument".into()),
-            '~' if word.is_none() => {
+            '~' if self.word.is_none() => {
                 return Err("`~` is not accepted: use a path inside the project".into());
             }
-            '!' if !is_negated
-                && word.is_none()
-                && command.words.is_empty()
-                && commands.is_empty()
-                && matches!(chars.peek(), Some(' ' | '\t')) =>
+            '!' if !self.is_negated
+                && self.word.is_none()
+                && self.command.words.is_empty()
+                && self.commands.is_empty()
+                && matches!(self.chars.peek(), Some(' ' | '\t')) =>
             {
-                is_negated = true;
+                self.is_negated = true;
             }
-            '#' if word.is_none() => return Err("comments are not accepted".into()),
-            '>' => {
-                let from_stderr = matches!(word.as_ref().map(|v| &v.0[..]), Some([('2', false)]));
-                let is_numbered =
-                    from_stderr || matches!(word.as_ref().map(|v| &v.0[..]), Some([('1', false)]));
-                if is_numbered {
-                    word = None;
-                }
-                command.words.extend(word.take());
-                let target = read_redirection(&mut chars, &command)?;
-                if from_stderr {
-                    command.stderr = target;
-                } else {
-                    command.stdout = target;
-                }
+            '#' if self.word.is_none() => return Err("comments are not accepted".into()),
+            '>' => self.handle_redirection()?,
+            '&' if self.chars.next_if_eq(&'>').is_some() => self.handle_and_redirection()?,
+            '|' | '&' | ';' => return self.handle_separator(c),
+            c => self.word.get_or_insert_default().0.push((c, false)),
+        }
+        Ok(false)
+    }
+
+    fn read_single_quotes(&mut self) -> Result<(), Reason> {
+        let word = self.word.get_or_insert_default();
+        loop {
+            match self.chars.next().ok_or_else(Self::incomplete)? {
+                '\'' => return Ok(()),
+                c => word.0.push((c, true)),
             }
-            '&' if chars.next_if_eq(&'>').is_some() => {
-                command.words.extend(word.take());
-                if read_redirection(&mut chars, &command)? != Stream::Null {
-                    return Err(writes_file());
-                }
-                (command.stdout, command.stderr) = (Stream::Null, Stream::Null);
-            }
-            '|' | '&' | ';' => {
-                command.words.extend(word.take());
-                if command.words.is_empty() {
-                    return Err(incomplete());
-                }
-                commands.push(std::mem::replace(&mut command, RawCommand::new()));
-                let next_joint = match (c, chars.next_if_eq(&c).is_some()) {
-                    ('|', false) if chars.peek() == Some(&'&') => {
-                        return Err("`|&` is not accepted: use `2>&1 |`".into());
-                    }
-                    ('|', false) => continue,
-                    ('|', true) => Joint::IfFailed,
-                    ('&', true) => Joint::IfOk,
-                    ('&', false) => return Err("running in the background is not accepted".into()),
-                    _ => Joint::Always,
-                };
-                pipelines.push(Pipeline {
-                    joint,
-                    is_negated: std::mem::take(&mut is_negated),
-                    commands: std::mem::take(&mut commands),
-                });
-                joint = next_joint;
-                if c == ';' && chars.peek().is_none() {
-                    return Ok(pipelines);
-                }
-            }
-            c => word.get_or_insert_default().0.push((c, false)),
         }
     }
-    command.words.extend(word);
-    if command.words.is_empty() {
-        return Err(incomplete());
+
+    fn handle_redirection(&mut self) -> Result<(), Reason> {
+        let from_stderr = matches!(self.word.as_ref().map(|v| &v.0[..]), Some([('2', false)]));
+        let is_numbered =
+            from_stderr || matches!(self.word.as_ref().map(|v| &v.0[..]), Some([('1', false)]));
+        if is_numbered {
+            self.word = None;
+        }
+        self.command.words.extend(self.word.take());
+        let target = read_redirection(&mut self.chars, &self.command)?;
+        if from_stderr {
+            self.command.stderr = target;
+        } else {
+            self.command.stdout = target;
+        }
+        Ok(())
     }
-    commands.push(command);
-    pipelines.push(Pipeline {
-        joint,
-        is_negated,
-        commands,
-    });
-    Ok(pipelines)
+
+    fn handle_and_redirection(&mut self) -> Result<(), Reason> {
+        self.command.words.extend(self.word.take());
+        if read_redirection(&mut self.chars, &self.command)? != Stream::Null {
+            return Err(writes_file());
+        }
+        (self.command.stdout, self.command.stderr) = (Stream::Null, Stream::Null);
+        Ok(())
+    }
+
+    fn handle_separator(&mut self, c: char) -> Result<bool, Reason> {
+        self.command.words.extend(self.word.take());
+        if self.command.words.is_empty() {
+            return Err(Self::incomplete());
+        }
+        self.commands
+            .push(std::mem::replace(&mut self.command, RawCommand::new()));
+        let next_joint = match (c, self.chars.next_if_eq(&c).is_some()) {
+            ('|', false) if self.chars.peek() == Some(&'&') => {
+                return Err("`|&` is not accepted: use `2>&1 |`".into());
+            }
+            ('|', false) => return Ok(false),
+            ('|', true) => Joint::IfFailed,
+            ('&', true) => Joint::IfOk,
+            ('&', false) => return Err("running in the background is not accepted".into()),
+            _ => Joint::Always,
+        };
+        self.pipelines.push(Pipeline {
+            joint: self.joint,
+            is_negated: std::mem::take(&mut self.is_negated),
+            commands: std::mem::take(&mut self.commands),
+        });
+        self.joint = next_joint;
+        Ok(c == ';' && self.chars.peek().is_none())
+    }
 }
 
 fn read_double_quotes(chars: &mut Peekable<Chars>, word: &mut Word) -> Result<(), Reason> {

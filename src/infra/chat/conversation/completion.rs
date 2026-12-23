@@ -18,138 +18,154 @@ impl Conversation {
         args: &[&str],
         _line: &str,
     ) -> Vec<(String, Option<String>)> {
-        let mut values: Vec<(String, Option<String>)> = vec![];
         let filter = args.last().unwrap_or(&"");
-        if args.len() == 1 {
-            values = match cmd {
-                ":session" | ":tab" => {
-                    if args[0].starts_with("_/") {
-                        map_completion_values(
-                            self.list_saved_temp_sessions()
-                                .iter()
-                                .rev()
-                                .map(|v| format!("_/{v}"))
-                                .collect::<Vec<String>>(),
-                        )
-                    } else {
-                        map_completion_values(self.list_sessions())
-                    }
-                }
-                ":agent" | ":a" => map_completion_values(self.agent_store.list_agents()),
-                ":auto" => {
-                    let mut opts: Vec<_> = AutoMode::ALL
-                        .iter()
-                        .map(|m| (m.name().to_string(), Some(m.description().to_string())))
-                        .collect();
-                    opts.push((
-                        "default ".to_string(),
-                        Some("set default auto-mode for new sessions (chat / code)".to_string()),
-                    ));
-                    opts
-                }
-                ":set" => {
-                    let mut values = SETTABLE.to_vec();
-                    values.sort_unstable();
-                    values
-                        .into_iter()
-                        .map(|v| {
-                            let desc = match v {
-                                "temperature" => Some("sampling randomness (0.0..2.0 or null)"),
-                                "top_p" => Some("nucleus sampling (0.0..1.0 or null)"),
-                                "max_output_tokens" => Some("max tokens per reply (or null)"),
-                                "reasoning" => Some("reasoning effort (none, low, medium, high)"),
-                                "use_tools" => Some("enabled tools/toolkits (all or comma list)"),
-                                _ => None,
-                            };
-                            (format!("{v} "), desc.map(str::to_string))
-                        })
-                        .collect()
-                }
-                _ => vec![],
-            };
+        let values = if args.len() == 1 {
+            self.complete_single_arg(cmd, args[0])
         } else if cmd == ":set" && args.len() == 2 {
-            let candidates = match args[0] {
-                "max_output_tokens" => match self.current_model().max_output_tokens() {
-                    Some(v) => vec![v.to_string()],
-                    None => vec![],
-                },
-                "use_tools" => {
-                    let mut prefix = String::new();
-                    let mut ignores = HashSet::new();
-                    if let Some((v, _)) = args[1].rsplit_once(',') {
-                        ignores = v.split(',').collect();
-                        prefix = format!("{v},");
-                    }
-                    let mut values = vec![];
-                    if prefix.is_empty() {
-                        values.push("all".to_string());
-                    }
-                    let tools = self.tool_registry.read();
-                    values.extend(tools.toolkits.names().map(|v| v.to_string()));
-                    let declared = tools.functions.declarations().iter();
-                    values.extend(declared.map(|v| v.name.clone()));
-                    values
-                        .into_iter()
-                        .filter(|v| !ignores.contains(v.as_str()))
-                        .map(|v| format!("{prefix}{v}"))
-                        .collect()
-                }
-                // Common reasoning levels; arbitrary provider values remain accepted.
-                "reasoning" => vec![
-                    "none".to_string(),
-                    "minimal".to_string(),
-                    "low".to_string(),
-                    "medium".to_string(),
-                    "high".to_string(),
-                    "xhigh".to_string(),
-                    "max".to_string(),
-                    "null".to_string(),
-                ],
-                "temperature" | "top_p" => vec!["null".to_string()],
-                _ => vec![],
-            };
-            values = candidates.into_iter().map(|v| (v, None)).collect();
+            self.complete_set_value(args[0], args[1])
         } else if cmd == ":auto" && args[0] == "default" && args.len() == 2 {
-            values = vec![
-                (
-                    "chat ".to_string(),
-                    Some("default for CHAT mode".to_string()),
-                ),
-                (
-                    "code ".to_string(),
-                    Some("default for CODE mode".to_string()),
-                ),
-                (
-                    "all ".to_string(),
-                    Some("default for both CHAT and CODE".to_string()),
-                ),
-                (
-                    "reset".to_string(),
-                    Some("reset interactive default to config.yaml".to_string()),
-                ),
-            ];
-            values.extend(
-                AutoMode::ALL
-                    .iter()
-                    .map(|m| (m.name().to_string(), Some(m.description().to_string()))),
-            );
+            auto_default_targets()
         } else if cmd == ":auto" && args[0] == "default" && args.len() == 3 {
-            values = AutoMode::ALL
-                .iter()
-                .map(|m| (m.name().to_string(), Some(m.description().to_string())))
-                .collect();
-            values.push((
-                "reset".to_string(),
-                Some("reset interactive default to config.yaml".to_string()),
-            ));
+            auto_default_modes()
         } else if args[0] == "delete" {
             // The only action that takes the name of what is there.
-            values = match cmd {
+            match cmd {
                 ":session" => map_completion_values(self.list_sessions()),
                 ":agent" => map_completion_values(self.agent_store.list_user_agents()),
                 _ => vec![],
-            };
-        }
+            }
+        } else {
+            vec![]
+        };
         fuzzy_filter(values, |v| v.0.as_str(), filter)
     }
+
+    fn complete_single_arg(&self, cmd: &str, arg: &str) -> Vec<(String, Option<String>)> {
+        match cmd {
+            ":session" | ":tab" if arg.starts_with("_/") => map_completion_values(
+                self.list_saved_temp_sessions()
+                    .iter()
+                    .rev()
+                    .map(|v| format!("_/{v}"))
+                    .collect::<Vec<String>>(),
+            ),
+            ":session" | ":tab" => map_completion_values(self.list_sessions()),
+            ":agent" | ":a" => map_completion_values(self.agent_store.list_agents()),
+            ":auto" => {
+                let mut opts = auto_mode_options();
+                opts.push((
+                    "default ".to_string(),
+                    Some("set default auto-mode for new sessions (chat / code)".to_string()),
+                ));
+                opts
+            }
+            ":set" => settable_key_options(),
+            _ => vec![],
+        }
+    }
+
+    fn complete_set_value(&self, key: &str, typed: &str) -> Vec<(String, Option<String>)> {
+        let candidates = match key {
+            "max_output_tokens" => self
+                .current_model()
+                .max_output_tokens()
+                .map(|v| vec![v.to_string()])
+                .unwrap_or_default(),
+            "use_tools" => self.complete_use_tools(typed),
+            // Common reasoning levels; arbitrary provider values remain accepted.
+            "reasoning" => vec![
+                "none".to_string(),
+                "minimal".to_string(),
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string(),
+                "xhigh".to_string(),
+                "max".to_string(),
+                "null".to_string(),
+            ],
+            "temperature" | "top_p" => vec!["null".to_string()],
+            _ => vec![],
+        };
+        candidates.into_iter().map(|v| (v, None)).collect()
+    }
+
+    fn complete_use_tools(&self, typed: &str) -> Vec<String> {
+        let mut prefix = String::new();
+        let mut ignores = HashSet::new();
+        if let Some((v, _)) = typed.rsplit_once(',') {
+            ignores = v.split(',').collect();
+            prefix = format!("{v},");
+        }
+        let mut values = vec![];
+        if prefix.is_empty() {
+            values.push("all".to_string());
+        }
+        let tools = self.tool_registry.read();
+        values.extend(tools.toolkits.names().map(|v| v.to_string()));
+        let declared = tools.functions.declarations().iter();
+        values.extend(declared.map(|v| v.name.clone()));
+        values
+            .into_iter()
+            .filter(|v| !ignores.contains(v.as_str()))
+            .map(|v| format!("{prefix}{v}"))
+            .collect()
+    }
+}
+
+fn auto_mode_options() -> Vec<(String, Option<String>)> {
+    AutoMode::ALL
+        .iter()
+        .map(|m| (m.name().to_string(), Some(m.description().to_string())))
+        .collect()
+}
+
+fn settable_key_options() -> Vec<(String, Option<String>)> {
+    let mut values = SETTABLE.to_vec();
+    values.sort_unstable();
+    values
+        .into_iter()
+        .map(|v| {
+            let desc = match v {
+                "temperature" => Some("sampling randomness (0.0..2.0 or null)"),
+                "top_p" => Some("nucleus sampling (0.0..1.0 or null)"),
+                "max_output_tokens" => Some("max tokens per reply (or null)"),
+                "reasoning" => Some("reasoning effort (none, low, medium, high)"),
+                "use_tools" => Some("enabled tools/toolkits (all or comma list)"),
+                _ => None,
+            };
+            (format!("{v} "), desc.map(str::to_string))
+        })
+        .collect()
+}
+
+fn auto_default_targets() -> Vec<(String, Option<String>)> {
+    let mut values = vec![
+        (
+            "chat ".to_string(),
+            Some("default for CHAT mode".to_string()),
+        ),
+        (
+            "code ".to_string(),
+            Some("default for CODE mode".to_string()),
+        ),
+        (
+            "all ".to_string(),
+            Some("default for both CHAT and CODE".to_string()),
+        ),
+        (
+            "reset".to_string(),
+            Some("reset interactive default to config.yaml".to_string()),
+        ),
+    ];
+    values.extend(auto_mode_options());
+    values
+}
+
+fn auto_default_modes() -> Vec<(String, Option<String>)> {
+    let mut values = auto_mode_options();
+    values.push((
+        "reset".to_string(),
+        Some("reset interactive default to config.yaml".to_string()),
+    ));
+    values
 }

@@ -3,6 +3,7 @@ use crate::domain::commands::catalog::{COMMAND_SPECS, canonical_command};
 use crate::domain::commands::completion::{CompletionCandidate, active_at_token};
 use crate::domain::commands::parse::{last_word, quote_word};
 use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
+use crate::domain::conversation::state_flags::StateFlags;
 use crate::infra::chat::Conversation;
 use crate::infra::sys::complete_path;
 use crate::infra::sys::files::list_workspace_files;
@@ -43,11 +44,125 @@ pub fn complete_line(
     }
 
     let state = conversation.state();
+    let mut out = Vec::new();
+    if parts.len() > 1 {
+        let span_start = parts[parts.len() - 1].1;
+        let args_line = &line[parts[1].1..];
+        let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
+        if args.len() == 1 {
+            out.extend(complete_subcommands(
+                canonical_cmd,
+                state,
+                args[0],
+                span_start,
+                pos,
+            ));
+            if canonical_cmd == ":model" {
+                let choices = conversation.model_choices();
+                out.extend(complete_models(choices, args[0], span_start, pos));
+            }
+            if canonical_cmd == ":open"
+                && conversation.working_mode.is_dev()
+                && let Some(dir) = harness_dir()
+            {
+                out.extend(complete_open_args(&dir, args[0], span_start, pos));
+            }
+        }
+        let values = conversation.repl_complete(canonical_cmd, &args, args_line);
+        out.extend(map_repl_values(values, span_start, pos));
+    }
+
+    if out.is_empty() && parts.len() > 1 {
+        out = complete_inline_path(line, pos);
+    }
+    if out.is_empty() {
+        out = complete_command_names(&parts, state, cmd_start, pos);
+    }
+    out
+}
+
+fn complete_subcommands(
+    canonical_cmd: &str,
+    state: StateFlags,
+    typed: &str,
+    span_start: usize,
+    pos: usize,
+) -> Vec<CompletionCandidate> {
+    COMMAND_SPECS
+        .iter()
+        .filter_map(|command| {
+            let action = command
+                .name
+                .strip_prefix(canonical_cmd)
+                .and_then(|s| s.strip_prefix(' '))?;
+            (action.starts_with(typed) && command.is_valid(state)).then(|| CompletionCandidate {
+                display: action.to_string(),
+                value: action.to_string(),
+                description: command.description.to_string(),
+                span_start,
+                span_end: pos,
+                append_whitespace: false,
+            })
+        })
+        .collect()
+}
+
+fn complete_open_args(
+    dir: &Path,
+    typed: &str,
+    span_start: usize,
+    pos: usize,
+) -> Vec<CompletionCandidate> {
+    let entries = super::dev::blackboard_file_entries(dir);
+    let filtered = if typed.is_empty() {
+        entries
+    } else {
+        fuzzy_filter(entries, |(name, _)| name.as_str(), typed)
+    };
+    filtered
+        .into_iter()
+        .map(|(name, desc)| CompletionCandidate {
+            display: name.clone(),
+            value: name,
+            description: desc,
+            span_start,
+            span_end: pos,
+            append_whitespace: false,
+        })
+        .collect()
+}
+
+fn map_repl_values(
+    values: Vec<(String, Option<String>)>,
+    span_start: usize,
+    pos: usize,
+) -> Vec<CompletionCandidate> {
+    values
+        .into_iter()
+        .map(|(value, description)| {
+            let display = value.trim_end().to_string();
+            CompletionCandidate {
+                display,
+                value,
+                description: description.unwrap_or_default(),
+                span_start,
+                span_end: pos,
+                append_whitespace: false,
+            }
+        })
+        .collect()
+}
+
+fn complete_command_names(
+    parts: &[(&str, usize)],
+    state: StateFlags,
+    cmd_start: usize,
+    pos: usize,
+) -> Vec<CompletionCandidate> {
     let mut groups: HashMap<&'static str, usize> = HashMap::new();
     for c in COMMAND_SPECS.iter() {
         *groups.entry(c.name).or_insert(0) += 1;
     }
-
     let command_filter = parts
         .iter()
         .take(2)
@@ -63,81 +178,9 @@ pub fn complete_line(
                 && (command_filter.len() == 1 || c.name.starts_with(&command_filter[..2]))
         })
         .collect();
-    let commands = fuzzy_filter(commands, |v| v.name, &command_filter);
-
-    let mut out = Vec::new();
-    if parts.len() > 1 {
-        let span_start = parts[parts.len() - 1].1;
-        let args_line = &line[parts[1].1..];
-        let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
-        if args.len() == 1 {
-            for command in COMMAND_SPECS.iter() {
-                if let Some(action) = command
-                    .name
-                    .strip_prefix(canonical_cmd)
-                    .and_then(|s| s.strip_prefix(' '))
-                    && action.starts_with(args[0])
-                    && command.is_valid(state)
-                {
-                    out.push(CompletionCandidate {
-                        display: action.to_string(),
-                        value: action.to_string(),
-                        description: command.description.to_string(),
-                        span_start,
-                        span_end: pos,
-                        append_whitespace: false,
-                    });
-                }
-            }
-        }
-        if canonical_cmd == ":model" && args.len() == 1 {
-            let choices = conversation.model_choices();
-            out.extend(complete_models(choices, args[0], span_start, pos));
-        }
-        if canonical_cmd == ":open"
-            && args.len() == 1
-            && conversation.working_mode.is_dev()
-            && let Some(dir) = harness_dir()
-        {
-            let entries = super::dev::blackboard_file_entries(&dir);
-            let typed = args[0];
-            let filtered = if typed.is_empty() {
-                entries
-            } else {
-                fuzzy_filter(entries, |(name, _)| name.as_str(), typed)
-            };
-            out.extend(
-                filtered
-                    .into_iter()
-                    .map(|(name, desc)| CompletionCandidate {
-                        display: name.clone(),
-                        value: name,
-                        description: desc,
-                        span_start,
-                        span_end: pos,
-                        append_whitespace: false,
-                    }),
-            );
-        }
-        let values = conversation.repl_complete(canonical_cmd, &args, args_line);
-        out.extend(values.into_iter().map(|(value, description)| {
-            let display = value.trim_end().to_string();
-            CompletionCandidate {
-                display,
-                value,
-                description: description.unwrap_or_default(),
-                span_start,
-                span_end: pos,
-                append_whitespace: false,
-            }
-        }));
-    }
-
-    if out.is_empty() && parts.len() > 1 {
-        out = complete_inline_path(line, pos);
-    }
-    if out.is_empty() {
-        out.extend(commands.into_iter().map(|c| {
+    fuzzy_filter(commands, |v| v.name, &command_filter)
+        .into_iter()
+        .map(|c| {
             let has_group = groups.get(c.name).copied().unwrap_or_default() > 1;
             let value = if has_group {
                 c.name.to_string()
@@ -152,9 +195,8 @@ pub fn complete_line(
                 span_end: pos,
                 append_whitespace: false,
             }
-        }));
-    }
-    out
+        })
+        .collect()
 }
 
 fn is_path_separator(c: char) -> bool {
