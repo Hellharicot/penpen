@@ -62,8 +62,12 @@ impl Session {
         conversation.start_unsaved_session();
         let agent = conversation.settings.start.read().agent.clone();
         if let Some(name) = agent {
+            let role = conversation
+                .agent_loader()
+                .load(&name)
+                .with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
             conversation
-                .use_agent(&name)
+                .use_agent_obj(role)
                 .with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
         }
 
@@ -142,27 +146,54 @@ impl Session {
         if option["currentValue"] == value {
             return Ok(());
         }
-        let mut conversation = self.context.conversation.write();
         match id {
-            "model" => conversation.set_model(value)?,
+            "model" => self.context.conversation.write().set_model(value)?,
             _ => {
-                if conversation.session.as_ref().is_some_and(|v| !v.is_empty()) {
+                const MAX_ATTEMPTS: usize = 3;
+                let mut applied = false;
+                for _ in 0..MAX_ATTEMPTS {
+                    let loader = {
+                        let conversation = self.context.conversation.read();
+                        if conversation.session.as_ref().is_some_and(|v| !v.is_empty()) {
+                            return Err(Failure::params(
+                                "The agent of a conversation cannot change: start a new chat",
+                            ));
+                        }
+                        conversation.agent_loader()
+                    };
+                    let loaded = match value {
+                        NO_AGENT => None,
+                        name => Some(loader.load(name)),
+                    };
+                    let mut conversation = self.context.conversation.write();
+                    if self.is_running() {
+                        return Err(Failure::params("Wait for the turn to end, or cancel it"));
+                    }
+                    if conversation.session.as_ref().is_some_and(|v| !v.is_empty()) {
+                        return Err(Failure::params(
+                            "The agent of a conversation cannot change: start a new chat",
+                        ));
+                    }
+                    let agent = loaded.transpose()?;
+                    if agent.is_some() && !loader.is_fresh(&conversation) {
+                        continue;
+                    }
+                    let model = conversation.current_model().id();
+                    conversation.session = None;
+                    conversation.set_model(&model)?;
+                    conversation.start_unsaved_session();
+                    if let Some(agent) = agent {
+                        conversation.use_agent_obj(agent)?;
+                    }
+                    conversation.tool_registry.write().active_toolkits.clear();
+                    applied = true;
+                    break;
+                }
+                if !applied {
                     return Err(Failure::params(
-                        "The agent of a conversation cannot change: start a new chat",
+                        "Conversation changed while switching agent; please retry",
                     ));
                 }
-                let agent = match value {
-                    NO_AGENT => None,
-                    name => Some(conversation.retrieve_agent(name)?),
-                };
-                let model = conversation.current_model().id();
-                conversation.session = None;
-                conversation.set_model(&model)?;
-                conversation.start_unsaved_session();
-                if let Some(agent) = agent {
-                    conversation.use_agent_obj(agent)?;
-                }
-                conversation.tool_registry.write().active_toolkits.clear();
             }
         }
         Ok(())

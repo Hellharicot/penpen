@@ -70,7 +70,7 @@ pub struct NetworkOptions {
     pub read_timeout: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelData {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -201,7 +201,9 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
             if is_internal_agent_name(name) {
                 bail!("`{name}` belongs to CODE mode: its agents only run there");
             }
-            config.conversation.write().use_agent(name)?;
+            let loader = config.conversation.read().agent_loader();
+            let agent = loader.load(name)?;
+            config.conversation.write().use_agent_obj(agent)?;
         }
     }
     if cli.list_sessions {

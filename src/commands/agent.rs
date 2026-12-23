@@ -35,7 +35,8 @@ pub async fn use_agent(call: &Invocation, args: &str) -> Result<()> {
     check_name(name)?;
     match text {
         Some(text) => {
-            let agent = config.conversation.read().retrieve_agent(name)?;
+            let loader = config.conversation.read().agent_loader();
+            let agent = loader.load(name)?;
             let input = Input::from_str(config, text, Some(agent));
             ask(config, call.abort_signal.clone(), input).await
         }
@@ -48,9 +49,19 @@ fn switch(config: &AppContext, name: &str) -> Result<()> {
     if !agent_store.has_agent(name) {
         config.conversation.write().new_agent(name)?;
     }
-    config.conversation.write().use_agent(name)?;
-    say!(Done, "Agent: {name}.");
-    Ok(())
+    const MAX_ATTEMPTS: usize = 3;
+    for _ in 0..MAX_ATTEMPTS {
+        let loader = config.conversation.read().agent_loader();
+        let agent = loader.load(name)?;
+        let mut conv = config.conversation.write();
+        if loader.is_fresh(&conv) {
+            conv.use_agent_obj(agent)?;
+            drop(conv);
+            say!(Done, "Agent: {name}.");
+            return Ok(());
+        }
+    }
+    bail!("Conversation changed while loading agent `{name}`; please retry")
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -189,11 +200,83 @@ mod tests {
         });
         assert_eq!(chosen.as_deref(), Some("custom"));
 
-        // `Conversation::use_agent(&mut self)` holds `&mut Conversation` when called from `switch`.
-        store
-            .check_unlocked
-            .store(false, std::sync::atomic::Ordering::Relaxed);
         switch(&context, "custom").unwrap();
         assert_eq!(context.conversation.read().agent_name(), Some("custom"));
+    }
+
+    #[test]
+    fn switch_retries_when_conversation_changes_during_agent_load() {
+        use crate::domain::client::Model;
+
+        #[derive(Debug)]
+        struct MutatingAgentStore {
+            conversation: crate::domain::config::settings::Shared<crate::chat::Conversation>,
+            mutated_once: std::sync::atomic::AtomicBool,
+            calls: std::sync::atomic::AtomicUsize,
+        }
+
+        impl AgentStore for MutatingAgentStore {
+            fn list_agents(&self) -> Vec<String> {
+                vec!["custom".into()]
+            }
+
+            fn list_user_agents(&self) -> Vec<String> {
+                Vec::new()
+            }
+
+            fn agent_text(&self, name: &str) -> Option<String> {
+                let call = self
+                    .calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if name == "custom"
+                    && call == 1
+                    && !self
+                        .mutated_once
+                        .swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    let mut conv = self
+                        .conversation
+                        .try_write()
+                        .expect("conversation lock must not be held during agent_text");
+                    conv.model.data_mut().reasoning = Some(serde_json::json!("high"));
+                }
+                (name == "custom").then(|| "Custom prompt.".into())
+            }
+
+            fn agent_file(&self, name: &str) -> PathBuf {
+                PathBuf::from(format!("{name}.md"))
+            }
+
+            fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf> {
+                Ok(self.agent_file(name))
+            }
+        }
+
+        let context = AppContext::default();
+        let store = Arc::new(MutatingAgentStore {
+            conversation: context.conversation.clone(),
+            mutated_once: std::sync::atomic::AtomicBool::new(false),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        {
+            let mut conv = context.conversation.write();
+            conv.model = Model::new("provider", "same-model");
+            conv.agent_store = store.clone();
+        }
+
+        switch(&context, "custom").unwrap();
+        let conv = context.conversation.read();
+        assert_eq!(conv.agent_name(), Some("custom"));
+        assert_eq!(conv.current_model().id(), "provider:same-model");
+        assert_eq!(
+            conv.current_model().reasoning(),
+            Some(&serde_json::json!("high"))
+        );
+        assert!(
+            store
+                .mutated_once
+                .load(std::sync::atomic::Ordering::Relaxed)
+        );
+        assert!(store.calls.load(std::sync::atomic::Ordering::Relaxed) >= 3);
     }
 }

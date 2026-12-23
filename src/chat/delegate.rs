@@ -46,8 +46,13 @@ pub fn delegate<'a>(
         let signal = abort_signal.unwrap_or_else(create_abort_signal);
         let caller_subject = crate::chat::activity_log::subject_for_context(context);
         let callee = fresh_context(context);
-        callee.conversation.write().delegate_subject = Some(caller_subject.clone());
-        callee.conversation.write().use_agent(name)?;
+        let loader = {
+            let mut conv = callee.conversation.write();
+            conv.delegate_subject = Some(caller_subject.clone());
+            conv.agent_loader()
+        };
+        let agent = loader.load(name)?;
+        callee.conversation.write().use_agent_obj(agent)?;
         crate::chat::activity_log::log_event_with_role(
             context,
             &caller_subject,
@@ -260,7 +265,9 @@ mod tests {
     async fn with_agents(test: impl AsyncFnOnce(AppContext)) {
         let conv = Conversation::default().with_agent_store(fake_agents());
         let context = AppContext::new(conv);
-        context.conversation.write().use_agent("boss").unwrap();
+        let loader = context.conversation.read().agent_loader();
+        let agent = loader.load("boss").unwrap();
+        context.conversation.write().use_agent_obj(agent).unwrap();
         test(context).await;
     }
 
@@ -334,7 +341,9 @@ mod tests {
             ));
             assert!(callee.renderer.is_some());
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
-            callee.conversation.write().use_agent("worker").unwrap();
+            let loader = callee.conversation.read().agent_loader();
+            let agent = loader.load("worker").unwrap();
+            callee.conversation.write().use_agent_obj(agent).unwrap();
             let (agent_store, is_delegate, delegates) = {
                 let conv = callee.conversation.read();
                 (

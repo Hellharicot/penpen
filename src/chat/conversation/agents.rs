@@ -1,13 +1,98 @@
 //! The agent the current session talks with.
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::domain::conversation::agents::check_agent_name;
+use crate::domain::client::{ClientRuntime, Model};
+use crate::domain::config::settings::{ProviderSettings, Shared};
+use crate::domain::conversation::agents::{AgentStore, check_agent_name};
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::sys::edit_file;
 
 use anyhow::{Error, Result, anyhow, bail};
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
 /// The agent that `--prompt` makes, until `:agent save` names it.
 pub const TEMP_AGENT_NAME: &str = "%%";
+
+/// Snapshot of conversation state needed to load an agent without holding any lock.
+pub struct AgentLoader {
+    agent_store: Arc<dyn AgentStore>,
+    client_runtime: Arc<dyn ClientRuntime>,
+    providers: Shared<ProviderSettings>,
+    workdir: Option<PathBuf>,
+    session_model: Option<Model>,
+    base_model_id: String,
+    cached_base_model: Option<Model>,
+    fallback_model: Model,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+}
+
+impl AgentLoader {
+    fn resolve_current_model(&self) -> Model {
+        if let Some(model) = &self.session_model {
+            return model.clone();
+        }
+        if self.base_model_id == self.fallback_model.id() {
+            return self.fallback_model.clone();
+        }
+        if let Some(model) = &self.cached_base_model
+            && model.id() == self.base_model_id
+        {
+            return model.clone();
+        }
+        match self
+            .client_runtime
+            .retrieve_model(&self.providers.read(), &self.base_model_id)
+        {
+            Ok(model) if model.id() == self.base_model_id => model,
+            _ => self.fallback_model.clone(),
+        }
+    }
+
+    /// Whether the conversation fields this snapshot depends on are unchanged.
+    pub fn is_fresh(&self, conversation: &Conversation) -> bool {
+        self.workdir == conversation.workdir
+            && self.temperature == conversation.temperature
+            && self.top_p == conversation.top_p
+            && self.base_model_id == conversation.base_model_id()
+            && self.fallback_model == conversation.model
+            && self.session_model.as_ref() == conversation.session.as_ref().map(RoleLike::model)
+    }
+
+    /// Reads the agent definition and resolves its model without holding any conversation lock.
+    pub fn load(&self, name: &str) -> Result<Role> {
+        let Some(mut text) = self.agent_store.agent_text(name) else {
+            bail!("Unknown agent `{name}`");
+        };
+        if let Some(workdir) = &self.workdir {
+            // Before `Role::new`, which would put the folder of the process.
+            text = text.replace("{{__cwd__}}", &workdir.display().to_string());
+        }
+        let mut agent = Role::new(name, &text);
+        let current_model = self.resolve_current_model();
+        let mut model = match agent.model_id() {
+            Some(id) if id != current_model.id() => self
+                .client_runtime
+                .retrieve_model(&self.providers.read(), id)?,
+            Some(_) => current_model,
+            None => {
+                if agent.temperature().is_none() {
+                    agent.set_temperature(self.temperature);
+                }
+                if agent.top_p().is_none() {
+                    agent.set_top_p(self.top_p);
+                }
+                current_model
+            }
+        };
+        if let Some(reasoning) = agent.reasoning() {
+            model.data_mut().reasoning = Some(reasoning.clone());
+        }
+        agent.set_model(model);
+        Ok(agent)
+    }
+}
 
 impl Conversation {
     pub fn use_prompt(&mut self, prompt: &str) -> Result<()> {
@@ -16,9 +101,23 @@ impl Conversation {
         self.use_agent_obj(agent)
     }
 
-    pub fn use_agent(&mut self, name: &str) -> Result<()> {
-        let agent = self.retrieve_agent(name)?;
-        self.use_agent_obj(agent)
+    /// Captures the handles and defaults needed to load an agent after releasing any lock.
+    /// Does not call `AgentStore` or `ClientRuntime` while held.
+    pub fn agent_loader(&self) -> AgentLoader {
+        let base_model_id = self.base_model_id().to_string();
+        let cached_base_model = self.base_model_cache.read().unwrap().clone();
+        AgentLoader {
+            agent_store: self.agent_store.clone(),
+            client_runtime: self.client_runtime.clone(),
+            providers: self.settings.providers.clone(),
+            workdir: self.workdir.clone(),
+            session_model: self.session.as_ref().map(|s| s.model().clone()),
+            base_model_id,
+            cached_base_model,
+            fallback_model: self.model.clone(),
+            temperature: self.temperature,
+            top_p: self.top_p,
+        }
     }
 
     pub fn use_agent_obj(&mut self, agent: Role) -> Result<()> {
@@ -68,33 +167,7 @@ impl Conversation {
 
     /// With its model and reasoning, or else the current ones.
     pub fn retrieve_agent(&self, name: &str) -> Result<Role> {
-        let Some(mut text) = self.agent_store.agent_text(name) else {
-            bail!("Unknown agent `{name}`");
-        };
-        if let Some(workdir) = &self.workdir {
-            // Before `Role::new`, which would put the folder of the process.
-            text = text.replace("{{__cwd__}}", &workdir.display().to_string());
-        }
-        let mut agent = Role::new(name, &text);
-        let current_model = self.current_model().clone();
-        let mut model = match agent.model_id() {
-            Some(id) if id != current_model.id() => self.retrieve_model(id)?,
-            Some(_) => current_model,
-            None => {
-                if agent.temperature().is_none() {
-                    agent.set_temperature(self.temperature);
-                }
-                if agent.top_p().is_none() {
-                    agent.set_top_p(self.top_p);
-                }
-                current_model
-            }
-        };
-        if let Some(reasoning) = agent.reasoning() {
-            model.data_mut().reasoning = Some(reasoning.clone());
-        }
-        agent.set_model(model);
-        Ok(agent)
+        self.agent_loader().load(name)
     }
 
     pub fn new_agent(&mut self, name: &str) -> Result<()> {
@@ -118,7 +191,8 @@ impl Conversation {
             .filter(|v| v != TEMP_AGENT_NAME)
             .ok_or_else(|| anyhow!("No agent to edit: `:agent save` names this one first"))?;
         self.upsert_agent(&name)?;
-        self.use_agent(&name)
+        let agent = self.agent_loader().load(&name)?;
+        self.use_agent_obj(agent)
     }
 
     /// A built-in agent is copied to the folder of the user first: the copy replaces it.

@@ -1890,7 +1890,9 @@ mod tests {
         );
 
         // Re-applying `apply_start_agent` must not overwrite an explicitly chosen agent.
-        named.conversation.write().use_agent("coder").unwrap();
+        let loader = named.conversation.read().agent_loader();
+        let coder = loader.load("coder").unwrap();
+        named.conversation.write().use_agent_obj(coder).unwrap();
         named.conversation.write().apply_start_agent().unwrap();
         assert_eq!(named.conversation.read().agent_name(), Some("coder"));
 

@@ -19,7 +19,11 @@ impl Conversation {
         }
         let agent = self.settings.start.read().agent.clone();
         if let Some(name) = agent {
-            self.use_agent(&name)
+            let role = self
+                .agent_loader()
+                .load(&name)
+                .with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
+            self.use_agent_obj(role)
                 .with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
         }
         Ok(())

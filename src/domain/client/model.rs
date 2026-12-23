@@ -9,7 +9,7 @@ use anyhow::{Result, bail};
 const PER_MESSAGES_TOKENS: usize = 5;
 const BASIS_TOKENS: usize = 2;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     client_name: String,
     data: ModelData,
