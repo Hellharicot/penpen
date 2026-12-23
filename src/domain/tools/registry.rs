@@ -51,16 +51,20 @@ impl ToolRegistry {
         }
 
         for (name, toolkit, declarations) in incoming {
-            for declaration in declarations {
-                let decl_name = declaration.name.clone();
-                self.functions.add_built_in(declaration);
-                if self.functions.is_built_in(&decl_name) {
-                    self.native_functions.insert(decl_name);
-                }
-            }
+            self.register_native_declarations(declarations);
             if !self.toolkits.contains_user(name) {
                 self.toolkits.add_built_in(name, toolkit);
                 self.native_toolkits.insert(name.to_string());
+            }
+        }
+    }
+
+    fn register_native_declarations(&mut self, declarations: Vec<FunctionDeclaration>) {
+        for declaration in declarations {
+            let decl_name = declaration.name.clone();
+            self.functions.add_built_in(declaration);
+            if self.functions.is_built_in(&decl_name) {
+                self.native_functions.insert(decl_name);
             }
         }
     }

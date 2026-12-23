@@ -47,44 +47,42 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
     let chars: Vec<char> = line.chars().collect();
 
     for (i, char) in chars.iter().cloned().enumerate() {
-        match unbalance {
-            Some(ub_char) if ub_char == char => {
-                word.push(char);
+        if let Some(ub_char) = unbalance {
+            word.push(char);
+            if ub_char == char {
                 unbalance = None;
             }
-            Some(_) => {
+            prev_char = Some(char);
+            continue;
+        }
+        match char {
+            ' ' | '\t' | '\r' | '\n' => {
+                if char == '\r' && chars.get(i + 1) == Some(&'\n') {
+                    continue;
+                }
+                if let Some('\\') = prev_char.filter(|_| !is_win) {
+                    word.push(char);
+                } else if word == "--" {
+                    word.clear();
+                    text_starts_at = Some(i + 1);
+                    break;
+                } else if !word.is_empty() {
+                    words.push(unquote_word(&word));
+                    word.clear();
+                }
+            }
+            '\'' | '"' | '`' => {
+                word.push(char);
+                unbalance = Some(char);
+            }
+            '\\' => {
+                if is_win || prev_char.map(|c| c == '\\').unwrap_or_default() {
+                    word.push(char);
+                }
+            }
+            _ => {
                 word.push(char);
             }
-            None => match char {
-                ' ' | '\t' | '\r' | '\n' => {
-                    if char == '\r' && chars.get(i + 1) == Some(&'\n') {
-                        continue;
-                    }
-                    if let Some('\\') = prev_char.filter(|_| !is_win) {
-                        word.push(char);
-                    } else if !word.is_empty() {
-                        if word == "--" {
-                            word.clear();
-                            text_starts_at = Some(i + 1);
-                            break;
-                        }
-                        words.push(unquote_word(&word));
-                        word.clear();
-                    }
-                }
-                '\'' | '"' | '`' => {
-                    word.push(char);
-                    unbalance = Some(char);
-                }
-                '\\' => {
-                    if is_win || prev_char.map(|c| c == '\\').unwrap_or_default() {
-                        word.push(char);
-                    }
-                }
-                _ => {
-                    word.push(char);
-                }
-            },
         }
         prev_char = Some(char);
     }

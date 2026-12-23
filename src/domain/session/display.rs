@@ -148,23 +148,8 @@ impl Session {
 
         let has_compressed = !self.compressed_messages.is_empty();
         if has_compressed {
-            let compressed_turns = self
-                .compressed_messages
-                .iter()
-                .filter(|m| m.role == MessageRole::User)
-                .count();
-            let label = if compressed_turns > 0 {
-                let unit = if compressed_turns == 1 {
-                    "turn"
-                } else {
-                    "turns"
-                };
-                format!("Compressed history ({compressed_turns} {unit})")
-            } else {
-                "Compressed history".to_string()
-            };
             ui::show_message(UiMessage::HistoryDivider {
-                label,
+                label: turn_divider_label("Compressed history", &self.compressed_messages),
                 compressed: true,
             });
             for message in &self.compressed_messages {
@@ -173,19 +158,8 @@ impl Session {
             if let Some(summary) = extract_summary_body(&self.messages) {
                 ui::show_message(UiMessage::HistoryCompressedSummary(summary));
             }
-            let active_turns = self
-                .messages
-                .iter()
-                .filter(|m| m.role == MessageRole::User)
-                .count();
-            let active_label = if active_turns > 0 {
-                let unit = if active_turns == 1 { "turn" } else { "turns" };
-                format!("Active context ({active_turns} {unit})")
-            } else {
-                "Active context".to_string()
-            };
             ui::show_message(UiMessage::HistoryDivider {
-                label: active_label,
+                label: turn_divider_label("Active context", &self.messages),
                 compressed: false,
             });
         }
@@ -205,38 +179,62 @@ impl Session {
 
         lines.push(String::new());
 
-        if !self.is_empty() {
-            let resolve_url_fn = |url: &str| resolve_data_url(&self.data_urls, url.to_string());
+        if self.is_empty() {
+            return Ok(lines.join("\n"));
+        }
 
-            if !self.compressed_messages.is_empty() {
-                lines.push("───── Compressed history ─────".into());
-                for message in &self.compressed_messages {
-                    if message.role == MessageRole::System {
-                        continue;
-                    }
-                    render_plain_message(message, render, &resolve_url_fn, &mut lines);
-                }
-                if let Some(summary) = extract_summary_body(&self.messages) {
-                    lines.push("───── Compressed summary ─────".into());
-                    lines.push(render(&summary));
-                    lines.push(String::new());
-                }
-                lines.push("───── Active context ─────".into());
-            }
+        let resolve_url_fn = |url: &str| resolve_data_url(&self.data_urls, url.to_string());
+        if !self.compressed_messages.is_empty() {
+            self.render_compressed_section(render, &resolve_url_fn, &mut lines);
+        }
 
-            for message in &self.messages {
-                if message.role == MessageRole::System {
-                    if self.compressed_messages.is_empty() {
-                        lines.push(render(&render_input(&message.content, resolve_url_fn)));
-                    }
-                    continue;
-                }
-                render_plain_message(message, render, &resolve_url_fn, &mut lines);
+        for message in &self.messages {
+            if message.role == MessageRole::System && self.compressed_messages.is_empty() {
+                lines.push(render(&render_input(&message.content, resolve_url_fn)));
+                continue;
             }
+            if message.role == MessageRole::System {
+                continue;
+            }
+            render_plain_message(message, render, &resolve_url_fn, &mut lines);
         }
 
         Ok(lines.join("\n"))
     }
+
+    #[cfg(test)]
+    fn render_compressed_section(
+        &self,
+        render: &mut impl FnMut(&str) -> String,
+        resolve_url_fn: &impl Fn(&str) -> String,
+        lines: &mut Vec<String>,
+    ) {
+        lines.push("───── Compressed history ─────".into());
+        for message in &self.compressed_messages {
+            if message.role == MessageRole::System {
+                continue;
+            }
+            render_plain_message(message, render, resolve_url_fn, lines);
+        }
+        if let Some(summary) = extract_summary_body(&self.messages) {
+            lines.push("───── Compressed summary ─────".into());
+            lines.push(render(&summary));
+            lines.push(String::new());
+        }
+        lines.push("───── Active context ─────".into());
+    }
+}
+
+fn turn_divider_label(prefix: &str, messages: &[Message]) -> String {
+    let turns = messages
+        .iter()
+        .filter(|m| m.role == MessageRole::User)
+        .count();
+    if turns == 0 {
+        return prefix.to_string();
+    }
+    let unit = if turns == 1 { "turn" } else { "turns" };
+    format!("{prefix} ({turns} {unit})")
 }
 
 fn emit_history_message(

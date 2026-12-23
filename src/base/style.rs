@@ -443,21 +443,26 @@ impl Palette {
             if !ROLES.iter().any(|v| v.1 == group) {
                 bail!("`colors.{group}` is not a group: use reply, code, notes or ui");
             }
-            for (key, value) in entries {
-                let found = ROLES.iter().position(|v| v.1 == group && v.2 == key);
-                let Some(index) = found else {
-                    let keys: Vec<_> = ROLES.iter().filter(|v| v.1 == group).map(|v| v.2).collect();
-                    bail!(
-                        "`colors.{group}.{key}` is not a color: use {}",
-                        keys.join(", ")
-                    );
-                };
-                let color = Color::parse(value);
-                palette.colors[index] =
-                    color.map_err(|e| anyhow::anyhow!("`colors.{group}.{key}`: {e}"))?;
-            }
+            palette.apply_group(group, entries)?;
         }
         Ok(palette)
+    }
+
+    fn apply_group(&mut self, group: &str, entries: &HashMap<String, String>) -> Result<()> {
+        for (key, value) in entries {
+            let found = ROLES.iter().position(|v| v.1 == group && v.2 == key);
+            let Some(index) = found else {
+                let keys: Vec<_> = ROLES.iter().filter(|v| v.1 == group).map(|v| v.2).collect();
+                bail!(
+                    "`colors.{group}.{key}` is not a color: use {}",
+                    keys.join(", ")
+                );
+            };
+            let color = Color::parse(value);
+            self.colors[index] =
+                color.map_err(|e| anyhow::anyhow!("`colors.{group}.{key}`: {e}"))?;
+        }
+        Ok(())
     }
 
     pub fn color(&self, role: Role) -> Color {
@@ -573,11 +578,7 @@ pub fn strip_ansi(text: &str) -> String {
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
-            for c in chars.by_ref() {
-                if c.is_ascii_alphabetic() {
-                    break;
-                }
-            }
+            let _ = chars.by_ref().find(char::is_ascii_alphabetic);
         } else {
             out.push(c);
         }

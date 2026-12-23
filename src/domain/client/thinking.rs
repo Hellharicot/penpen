@@ -50,52 +50,61 @@ impl SplitThinking {
     fn text(&mut self, piece: &str, events: &mut Vec<SseEvent>) {
         let mut text = std::mem::take(&mut self.held) + piece;
         loop {
-            match self.part {
-                Part::Start => {
-                    let start = text.trim_start();
-                    if let Some(rest) = start.strip_prefix(OPEN) {
-                        text = rest.to_string();
-                        self.part = Part::Block;
-                    } else if OPEN.starts_with(start) {
-                        self.held = text;
-                        return;
-                    } else {
-                        self.part = Part::Answer;
-                    }
+            let next = match self.part {
+                Part::Start => self.step_start(text),
+                Part::Block => self.step_block(text, events),
+                Part::AfterBlock => self.step_after_block(text),
+                Part::Answer if !text.is_empty() => {
+                    events.push(SseEvent::Text(text));
+                    None
                 }
-                Part::Block => {
-                    let (thought, rest) = match text.split_once(CLOSE) {
-                        Some((thought, rest)) => (thought, Some(rest)),
-                        None => {
-                            // The end may be the start of `</think>`.
-                            let mut ends = (1..CLOSE.len()).rev().map(|len| &CLOSE[..len]);
-                            let end = ends.find(|v| text.ends_with(v)).unwrap_or_default();
-                            self.held = end.to_string();
-                            (&text[..text.len() - end.len()], None)
-                        }
-                    };
-                    if !thought.is_empty() {
-                        events.push(SseEvent::Thinking(thought.to_string()));
-                    }
-                    let Some(rest) = rest else { return };
-                    text = rest.to_string();
-                    self.part = Part::AfterBlock;
-                }
-                Part::AfterBlock => {
-                    text = text.trim_start().to_string();
-                    if text.is_empty() {
-                        return;
-                    }
-                    self.part = Part::Answer;
-                }
-                Part::Answer => {
-                    if !text.is_empty() {
-                        events.push(SseEvent::Text(text));
-                    }
-                    return;
-                }
-            }
+                Part::Answer => None,
+            };
+            let Some(rest) = next else { return };
+            text = rest;
         }
+    }
+
+    fn step_start(&mut self, text: String) -> Option<String> {
+        let start = text.trim_start();
+        if let Some(rest) = start.strip_prefix(OPEN) {
+            self.part = Part::Block;
+            return Some(rest.to_string());
+        }
+        if OPEN.starts_with(start) {
+            self.held = text;
+            return None;
+        }
+        self.part = Part::Answer;
+        Some(text)
+    }
+
+    fn step_block(&mut self, text: String, events: &mut Vec<SseEvent>) -> Option<String> {
+        let (thought, rest) = match text.split_once(CLOSE) {
+            Some((thought, rest)) => (thought, Some(rest)),
+            None => {
+                // The end may be the start of `</think>`.
+                let mut ends = (1..CLOSE.len()).rev().map(|len| &CLOSE[..len]);
+                let end = ends.find(|v| text.ends_with(v)).unwrap_or_default();
+                self.held = end.to_string();
+                (&text[..text.len() - end.len()], None)
+            }
+        };
+        if !thought.is_empty() {
+            events.push(SseEvent::Thinking(thought.to_string()));
+        }
+        let rest = rest?;
+        self.part = Part::AfterBlock;
+        Some(rest.to_string())
+    }
+
+    fn step_after_block(&mut self, text: String) -> Option<String> {
+        let trimmed = text.trim_start().to_string();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.part = Part::Answer;
+        Some(trimmed)
     }
 }
 
@@ -109,15 +118,19 @@ mod tests {
         let mut split = SplitThinking::default();
         let (mut answer, mut thought) = (String::new(), String::new());
         for event in events.into_iter().chain([SseEvent::Done]) {
-            for event in split.split(event) {
-                match event {
-                    SseEvent::Text(v) => answer += &v,
-                    SseEvent::Thinking(v) => thought += &v,
-                    SseEvent::Done => {}
-                }
-            }
+            record_events(split.split(event), &mut answer, &mut thought);
         }
         (answer, thought)
+    }
+
+    fn record_events(events: Vec<SseEvent>, answer: &mut String, thought: &mut String) {
+        for event in events {
+            match event {
+                SseEvent::Text(v) => *answer += &v,
+                SseEvent::Thinking(v) => *thought += &v,
+                SseEvent::Done => {}
+            }
+        }
     }
 
     #[test]

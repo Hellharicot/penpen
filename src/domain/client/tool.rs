@@ -58,17 +58,12 @@ impl ToolCall {
         let mut seen_no_id = HashSet::new();
 
         for call in calls.into_iter().rev() {
-            if let Some(id) = &call.id {
-                if !seen_ids.contains(id) {
-                    seen_ids.insert(id.clone());
-                    new_calls.push(call);
-                }
-            } else {
-                let key = (call.name.clone(), call.arguments.to_string());
-                if !seen_no_id.contains(&key) {
-                    seen_no_id.insert(key);
-                    new_calls.push(call);
-                }
+            let is_new = match &call.id {
+                Some(id) => seen_ids.insert(id.clone()),
+                None => seen_no_id.insert((call.name.clone(), call.arguments.to_string())),
+            };
+            if is_new {
+                new_calls.push(call);
             }
         }
 

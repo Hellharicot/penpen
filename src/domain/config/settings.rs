@@ -410,70 +410,61 @@ impl<'de> Deserialize<'de> for DefaultAutoMode {
     where
         D: serde::Deserializer<'de>,
     {
-        struct Visitor;
+        deserializer.deserialize_any(DefaultAutoModeVisitor)
+    }
+}
 
-        impl<'de> serde::de::Visitor<'de> for Visitor {
-            type Value = DefaultAutoMode;
+struct DefaultAutoModeVisitor;
 
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(
-                    f,
-                    "an auto mode (`normal`, `test`, `yes_man`, `yolo`) or a map `{{ chat: ..., code: ... }}`"
-                )
-            }
+impl<'de> serde::de::Visitor<'de> for DefaultAutoModeVisitor {
+    type Value = DefaultAutoMode;
 
-            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
-                Ok(DefaultAutoMode::default())
-            }
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "an auto mode (`normal`, `test`, `yes_man`, `yolo`) or a map `{{ chat: ..., code: ... }}`"
+        )
+    }
 
-            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
-                Ok(DefaultAutoMode::default())
-            }
+    fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+        Ok(DefaultAutoMode::default())
+    }
 
-            fn visit_str<E: serde::de::Error>(
-                self,
-                value: &str,
-            ) -> std::result::Result<Self::Value, E> {
-                let mode = AutoMode::parse(value).map_err(E::custom)?;
-                Ok(DefaultAutoMode {
-                    chat: mode,
-                    code: mode,
-                })
-            }
+    fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+        Ok(DefaultAutoMode::default())
+    }
 
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
-                let mut chat = None;
-                let mut code = None;
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "chat" => {
-                            if chat.is_some() {
-                                return Err(serde::de::Error::duplicate_field("chat"));
-                            }
-                            chat = Some(map.next_value::<Option<AutoMode>>()?.unwrap_or_default());
-                        }
-                        "code" => {
-                            if code.is_some() {
-                                return Err(serde::de::Error::duplicate_field("code"));
-                            }
-                            code = Some(map.next_value::<Option<AutoMode>>()?.unwrap_or_default());
-                        }
-                        other => {
-                            return Err(serde::de::Error::unknown_field(other, &["chat", "code"]));
-                        }
-                    }
+    fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
+        let mode = AutoMode::parse(value).map_err(E::custom)?;
+        Ok(DefaultAutoMode {
+            chat: mode,
+            code: mode,
+        })
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut map: A,
+    ) -> std::result::Result<Self::Value, A::Error> {
+        let mut chat = None;
+        let mut code = None;
+        while let Some(key) = map.next_key::<String>()? {
+            let (slot, name) = match key.as_str() {
+                "chat" => (&mut chat, "chat"),
+                "code" => (&mut code, "code"),
+                other => {
+                    return Err(serde::de::Error::unknown_field(other, &["chat", "code"]));
                 }
-                Ok(DefaultAutoMode {
-                    chat: chat.unwrap_or_default(),
-                    code: code.unwrap_or_default(),
-                })
+            };
+            if slot.is_some() {
+                return Err(serde::de::Error::duplicate_field(name));
             }
+            *slot = Some(map.next_value::<Option<AutoMode>>()?.unwrap_or_default());
         }
-
-        deserializer.deserialize_any(Visitor)
+        Ok(DefaultAutoMode {
+            chat: chat.unwrap_or_default(),
+            code: code.unwrap_or_default(),
+        })
     }
 }
 
@@ -521,17 +512,22 @@ impl TuiSettings {
             bail!("`tui.status_style` is `{style}`: use `blocks` or `plain`");
         }
         for segment in segments {
-            for field in &segment.fields {
-                if !STATUS_FIELDS.contains(&field.as_str()) {
-                    bail!(
-                        "`tui.status` has `{field}`, which is not a field: use {}",
-                        STATUS_FIELDS.join(", ")
-                    );
-                }
+            Self::check_status_segment(segment)?;
+        }
+        Ok(())
+    }
+
+    fn check_status_segment(segment: &StatusSegment) -> Result<()> {
+        for field in &segment.fields {
+            if !STATUS_FIELDS.contains(&field.as_str()) {
+                bail!(
+                    "`tui.status` has `{field}`, which is not a field: use {}",
+                    STATUS_FIELDS.join(", ")
+                );
             }
-            for color in [&segment.background, &segment.text].into_iter().flatten() {
-                Color::parse(color).map_err(|e| anyhow::anyhow!("`tui.status`: {e}"))?;
-            }
+        }
+        for color in [&segment.background, &segment.text].into_iter().flatten() {
+            Color::parse(color).map_err(|e| anyhow::anyhow!("`tui.status`: {e}"))?;
         }
         Ok(())
     }

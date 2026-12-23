@@ -763,13 +763,11 @@ mod tests {
                 );
             }
             assert_eq!(kept, cap, "filter must return exactly the cap for {role}");
-            for tool in HARNESS_TOOLS {
-                if !cap.contains(&tool) {
-                    assert!(
-                        !filter_tools_for_role(role, &[tool]).contains(&tool),
-                        "denied tool {tool} exposed again to {role}"
-                    );
-                }
+            for tool in HARNESS_TOOLS.iter().filter(|tool| !cap.contains(tool)) {
+                assert!(
+                    !filter_tools_for_role(role, &[tool]).contains(tool),
+                    "denied tool {tool} exposed again to {role}"
+                );
             }
         }
         assert!(filter_tools_for_role("unknown-role", &HARNESS_TOOLS).is_empty());

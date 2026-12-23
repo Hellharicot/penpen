@@ -86,33 +86,35 @@ impl Role {
             && let Some(value) = value.as_object()
         {
             for (key, value) in value {
-                let text = || value.as_str().map(|v| v.trim().to_string());
-                match key.as_str() {
-                    "description" => role.description = text(),
-                    "model" => role.model_id = text(),
-                    "temperature" => role.temperature = value.as_f64(),
-                    "top_p" => role.top_p = value.as_f64(),
-                    "reasoning" => role.reasoning = Some(value.clone()),
-                    "tools" | "use_tools" => role.use_tools = list(value),
-                    "compress_threshold" => {
-                        role.compress_threshold =
-                            value.as_u64().and_then(|v| usize::try_from(v).ok());
-                    }
-                    "compress_keep_last" => {
-                        role.compress_keep_last =
-                            value.as_u64().and_then(|v| usize::try_from(v).ok());
-                    }
-                    "compress_merge" => role.compress_merge = value.as_bool(),
-                    "delegates" => {
-                        let names = list(value).unwrap_or_default();
-                        let names = names.split(',').map(|v| v.trim().to_string());
-                        role.delegates = names.filter(|v| !v.is_empty()).collect();
-                    }
-                    _ => (),
-                }
+                role.apply_metadata_field(key, value);
             }
         }
         role
+    }
+
+    fn apply_metadata_field(&mut self, key: &str, value: &Value) {
+        let text = || value.as_str().map(|v| v.trim().to_string());
+        match key {
+            "description" => self.description = text(),
+            "model" => self.model_id = text(),
+            "temperature" => self.temperature = value.as_f64(),
+            "top_p" => self.top_p = value.as_f64(),
+            "reasoning" => self.reasoning = Some(value.clone()),
+            "tools" | "use_tools" => self.use_tools = list(value),
+            "compress_threshold" => {
+                self.compress_threshold = value.as_u64().and_then(|v| usize::try_from(v).ok());
+            }
+            "compress_keep_last" => {
+                self.compress_keep_last = value.as_u64().and_then(|v| usize::try_from(v).ok());
+            }
+            "compress_merge" => self.compress_merge = value.as_bool(),
+            "delegates" => {
+                let names = list(value).unwrap_or_default();
+                let names = names.split(',').map(|v| v.trim().to_string());
+                self.delegates = names.filter(|v| !v.is_empty()).collect();
+            }
+            _ => (),
+        }
     }
 
     pub fn export(&self) -> String {

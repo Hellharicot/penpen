@@ -197,10 +197,10 @@ impl Document {
             if line.trim().is_empty() {
                 continue;
             }
+            if indent(line) <= level && is_content(line) {
+                break;
+            }
             if indent(line) <= level {
-                if is_content(line) {
-                    break;
-                }
                 continue;
             }
             end = i + 1;
