@@ -23,7 +23,7 @@ use crate::domain::config::WorkingMode;
 use crate::domain::ui_port::{self, Kind, render_error};
 use crate::harness::agents::tools::HarnessTools;
 use crate::infra::client::{InfraClientRuntime, list_models, set_debug};
-use crate::infra::storage::activity::take_chat_log_dir_if_enabled;
+use crate::infra::storage::activity::GlobalChatActivityLog;
 use crate::infra::storage::agents::{is_internal_agent_name, list_agents};
 use crate::infra::storage::ui_state::UiState;
 use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
@@ -96,7 +96,8 @@ async fn main() -> Result<()> {
         Arc::new(InfraClientRuntime),
     )?)
     .with_native_tools(Arc::new(HarnessTools))
-    .with_renderer(Arc::new(TerminalRenderer));
+    .with_renderer(Arc::new(TerminalRenderer))
+    .with_activity_log(Arc::new(GlobalChatActivityLog));
     if let Err(err) = run(config, cli, first_message).await {
         render_error(err);
         std::process::exit(1);
@@ -233,7 +234,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         ui_port::show!();
     }
     let exit_res = config.conversation.write().exit_session();
-    if let Some(chat_dir) = take_chat_log_dir_if_enabled(&config.settings.chat)
+    if let Some(chat_dir) = config.take_chat_log_dir()
         && let Err(err) = crate::harness::logs::activity::write_summary(&chat_dir)
     {
         log::warn!("Could not write chat activity summary: {err:#}");

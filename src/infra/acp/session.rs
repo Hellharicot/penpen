@@ -61,7 +61,7 @@ impl Session {
         let context = AppContext::new(conversation)
             .with_native_tools(native_tools)
             .with_editor(updates.clone())
-            .with_activity_log(ChatActivityLog::new(id.clone()));
+            .with_activity_log(Arc::new(ChatActivityLog::new(id.clone())));
         Ok(Self {
             id,
             context,

@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod dev_mode;
 pub mod editor;
 pub mod input_data;

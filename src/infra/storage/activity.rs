@@ -8,8 +8,10 @@
 //! - `subject`: session name (or `"unnamed"`), preserved across `delegate` calls
 //! - `role`: active agent name (or `"chat"` when talking without an agent), switching to
 //!   the callee agent name during `delegate` calls.
-use crate::base::activity::{DEFAULT_ACTIVITY_LOG_MAX_LINES, append_activity_row, timestamp};
-use crate::domain::config::settings::{ChatSettings, Shared};
+use crate::base::activity::{
+    DEFAULT_ACTIVITY_LOG_MAX_LINES, append_activity_row, current_rss_kb, timestamp,
+};
+use crate::domain::conversation::activity::{ActivityEvent, ActivityLog};
 use crate::infra::storage::paths;
 
 use anyhow::Result;
@@ -19,10 +21,39 @@ use std::sync::{Arc, Mutex};
 
 pub const CHAT_LANE: &str = "chat";
 pub const CHAT_PHASE: &str = "chat";
-pub const DEFAULT_CHAT_ROLE: &str = "chat";
 
 /// Run folder lazily created on the first logged CHAT event when `chat.activity_log` is true.
-static CHAT_LOG_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static CHAT_LOG_DIR: Mutex<SessionLogState> = Mutex::new(SessionLogState {
+    dir: None,
+    finalized: false,
+});
+
+/// Default process-wide CHAT activity log writing to `~/.config/penpen/logs/<timestamp>-<pid>/`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GlobalChatActivityLog;
+
+impl ActivityLog for GlobalChatActivityLog {
+    fn record(&self, event: ActivityEvent<'_>) {
+        let Ok(dir) = ensure_chat_log_dir() else {
+            return;
+        };
+        record_event_to(&dir, event);
+    }
+
+    fn record_rss(&self, subject: &str, role: &str, label: &str) {
+        let Some(rss_kb) = current_rss_kb() else {
+            return;
+        };
+        let Ok(dir) = ensure_chat_log_dir() else {
+            return;
+        };
+        record_rss_to(&dir, subject, role, label, rss_kb);
+    }
+
+    fn take_dir(&self) -> Option<PathBuf> {
+        take_chat_log_dir()
+    }
+}
 
 #[derive(Debug, Default)]
 struct SessionLogState {
@@ -47,10 +78,6 @@ impl ChatActivityLog {
             subdir: session_id.clone(),
             subject: session_id,
         }
-    }
-
-    pub fn subject(&self) -> &str {
-        &self.subject
     }
 
     pub(crate) fn ensure_dir_under(&self, parent: &Path) -> Result<PathBuf> {
@@ -95,26 +122,72 @@ impl ChatActivityLog {
     }
 }
 
-pub fn activity_log_enabled(chat: &Shared<ChatSettings>) -> bool {
-    chat.read().activity_log
+impl ActivityLog for ChatActivityLog {
+    fn subject(&self) -> Option<&str> {
+        Some(&self.subject)
+    }
+
+    fn record(&self, event: ActivityEvent<'_>) {
+        let Ok(dir) = self.ensure_dir() else {
+            return;
+        };
+        record_event_to(&dir, event);
+    }
+
+    fn record_rss(&self, subject: &str, role: &str, label: &str) {
+        let Some(rss_kb) = current_rss_kb() else {
+            return;
+        };
+        let Ok(dir) = self.ensure_dir() else {
+            return;
+        };
+        record_rss_to(&dir, subject, role, label, rss_kb);
+    }
+
+    fn take_dir(&self) -> Option<PathBuf> {
+        ChatActivityLog::take_dir(self)
+    }
+}
+
+fn record_event_to(dir: &Path, event: ActivityEvent<'_>) {
+    let _ = log_event_in(
+        dir,
+        event.subject,
+        event.role,
+        event.event,
+        event.tool,
+        event.detail,
+        event.model,
+        event.input_tokens,
+        event.cached_tokens,
+        event.output_tokens,
+        event.cost_usd,
+    );
+}
+
+fn record_rss_to(dir: &Path, subject: &str, role: &str, label: &str, rss_kb: u64) {
+    let detail = format!("{label}: {rss_kb}");
+    let _ = log_event_in(dir, subject, role, "rss_kb", "", &detail, "", 0, 0, 0, 0.0);
 }
 
 fn take_chat_log_dir() -> Option<PathBuf> {
-    CHAT_LOG_DIR
-        .lock()
-        .unwrap_or_else(|v| v.into_inner())
-        .take()
+    let mut state = CHAT_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner());
+    state.finalized = true;
+    state.dir.take()
 }
 
 pub(crate) fn ensure_chat_log_dir() -> Result<PathBuf> {
-    let mut slot = CHAT_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner());
-    if let Some(dir) = slot.as_ref() {
+    let mut state = CHAT_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner());
+    if state.finalized {
+        anyhow::bail!("chat activity log is already finalized");
+    }
+    if let Some(dir) = state.dir.as_ref() {
         return Ok(dir.clone());
     }
     let run_id = format!("{}-{}", timestamp(), std::process::id());
     let dir = paths::logs_dir().join(run_id);
     paths::make_private(&dir)?;
-    *slot = Some(dir.clone());
+    state.dir = Some(dir.clone());
     Ok(dir)
 }
 
@@ -154,12 +227,6 @@ pub fn log_event_in(
         total,
         cost_usd,
     )
-}
-
-/// Returns the current run's CHAT log directory if logging is enabled and at least one event was recorded.
-pub fn take_chat_log_dir_if_enabled(chat: &Shared<ChatSettings>) -> Option<PathBuf> {
-    let dir = take_chat_log_dir()?;
-    activity_log_enabled(chat).then_some(dir)
 }
 
 #[cfg(test)]
@@ -276,5 +343,29 @@ mod tests {
         assert!(csv.contains(",chat,chat,bench-1,researcher,llm_round,"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_activity_log_creates_subdir_lazily_and_seals_on_take() {
+        let parent = temp_dir("acp-parent");
+        let session_log = ChatActivityLog::new("session-abc");
+
+        assert_eq!(ActivityLog::subject(&session_log), Some("session-abc"));
+        // No folder is created until a log event actually needs it.
+        assert!(!parent.join("session-abc").exists());
+        // `take_dir` seals the session log so late tasks cannot recreate it.
+        assert_eq!(session_log.take_dir(), None);
+        assert!(session_log.ensure_dir_under(&parent).is_err());
+        assert!(!parent.join("session-abc").exists());
+
+        let session_log_2 = ChatActivityLog::new("session-def");
+        let dir = session_log_2.ensure_dir_under(&parent).unwrap();
+        assert_eq!(dir, parent.join("session-def"));
+        assert!(dir.is_dir());
+        assert_eq!(ActivityLog::take_dir(&session_log_2), Some(dir));
+        assert_eq!(ActivityLog::take_dir(&session_log_2), None);
+        assert!(session_log_2.ensure_dir_under(&parent).is_err());
+
+        let _ = std::fs::remove_dir_all(&parent);
     }
 }

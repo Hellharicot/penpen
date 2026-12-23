@@ -4,9 +4,9 @@ use crate::base::AbortSignal;
 use crate::chat::Conversation;
 use crate::domain::client::{Client, FunctionDeclaration, Model, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
+use crate::domain::conversation::activity::ActivityLog;
 use crate::domain::conversation::editor::Editor;
 use crate::domain::tools::{ToolRegistry, Toolkit};
-use crate::infra::storage::activity::ChatActivityLog;
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
@@ -79,8 +79,8 @@ pub struct AppContext {
     pub renderer: Option<Arc<dyn ReplyRenderer>>,
     /// When PenPen works for an editor instead of a terminal.
     pub editor: Option<Arc<dyn Editor>>,
-    /// Optional per-session activity log target (used by ACP so each session has its own subdir).
-    pub activity_log: Option<ChatActivityLog>,
+    /// Optional activity log target (used by ACP and the CLI/TUI runtime).
+    pub activity_log: Option<Arc<dyn ActivityLog>>,
 }
 
 impl AppContext {
@@ -144,14 +144,14 @@ impl AppContext {
         runtime.retrieve_model(&self.settings.providers.read(), id)
     }
 
-    pub fn with_activity_log(mut self, activity_log: ChatActivityLog) -> Self {
+    pub fn with_activity_log(mut self, activity_log: Arc<dyn ActivityLog>) -> Self {
         self.activity_log = Some(activity_log);
         self
     }
 
     pub fn take_activity_log_dir_if_enabled(&self) -> Option<PathBuf> {
         let dir = self.activity_log.as_ref()?.take_dir()?;
-        crate::infra::storage::activity::activity_log_enabled(&self.settings.chat).then_some(dir)
+        self.settings.chat.read().activity_log.then_some(dir)
     }
 
     /// Where its tools work: the folder of the conversation, or else of the process.
@@ -253,8 +253,8 @@ impl AppContext {
         ctx
     }
 
-    pub fn take_chat_log_dir(&self) -> Option<std::path::PathBuf> {
-        crate::infra::storage::activity::take_chat_log_dir_if_enabled(&self.settings.chat)
+    pub fn take_chat_log_dir(&self) -> Option<PathBuf> {
+        self.take_activity_log_dir_if_enabled()
     }
 }
 

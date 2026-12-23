@@ -1,24 +1,13 @@
 //! Logging CHAT events using the active `AppContext` and `Conversation`.
-use crate::base::activity::current_rss_kb;
 use crate::chat::{AppContext, Conversation};
-use crate::infra::storage::activity::{
-    DEFAULT_CHAT_ROLE, activity_log_enabled, ensure_chat_log_dir, log_event_in,
-};
+use crate::domain::conversation::activity::{ActivityEvent, DEFAULT_CHAT_ROLE};
 
-use anyhow::Result;
-
-use std::path::PathBuf;
-
-fn should_log(context: &AppContext) -> bool {
-    activity_log_enabled(&context.settings.chat)
-        && !context.conversation.read().working_mode.is_dev()
+fn activity_log_enabled(context: &AppContext) -> bool {
+    context.settings.chat.read().activity_log
 }
 
-fn ensure_target_dir(context: &AppContext) -> Result<PathBuf> {
-    match &context.activity_log {
-        Some(session_log) => session_log.ensure_dir(),
-        None => ensure_chat_log_dir(),
-    }
+fn should_log(context: &AppContext) -> bool {
+    activity_log_enabled(context) && !context.conversation.read().working_mode.is_dev()
 }
 
 pub fn subject_for(conversation: &Conversation) -> String {
@@ -34,7 +23,8 @@ pub fn subject_for_context(context: &AppContext) -> String {
     context
         .activity_log
         .as_ref()
-        .map(|log| log.subject().to_string())
+        .and_then(|log| log.subject())
+        .map(str::to_string)
         .unwrap_or_else(|| subject_for(&context.conversation.read()))
 }
 
@@ -43,6 +33,22 @@ pub fn role_for(conversation: &Conversation) -> String {
         .agent_name()
         .unwrap_or(DEFAULT_CHAT_ROLE)
         .to_string()
+}
+
+fn current_target(context: &AppContext) -> Option<(String, String)> {
+    if !activity_log_enabled(context) {
+        return None;
+    }
+    let fixed_subject = context.activity_log.as_ref().and_then(|log| log.subject());
+    let conv = context.conversation.read();
+    if conv.working_mode.is_dev() {
+        return None;
+    }
+    let subject = fixed_subject
+        .map(str::to_string)
+        .unwrap_or_else(|| subject_for(&conv));
+    let role = role_for(&conv);
+    Some((subject, role))
 }
 
 /// Logs a CHAT-mode event with explicit `subject` and `role` (used for delegation boundaries).
@@ -64,14 +70,13 @@ pub fn log_event_with_role(
     output_tokens: u64,
     cost_usd: f64,
 ) {
+    let Some(log) = context.activity_log.as_ref() else {
+        return;
+    };
     if !should_log(context) {
         return;
     }
-    let Ok(dir) = ensure_target_dir(context) else {
-        return;
-    };
-    let _ = log_event_in(
-        &dir,
+    log.record(ActivityEvent {
         subject,
         role,
         event,
@@ -82,7 +87,7 @@ pub fn log_event_with_role(
         cached_tokens,
         output_tokens,
         cost_usd,
-    );
+    });
 }
 
 /// Logs a CHAT-mode event using the context's session name (`subject`) and agent name (`role`).
@@ -102,28 +107,15 @@ pub fn log_event(
     output_tokens: u64,
     cost_usd: f64,
 ) {
-    if !activity_log_enabled(&context.settings.chat) {
-        return;
-    }
-    let (is_dev, subject, role) = {
-        let conv = context.conversation.read();
-        let subject = context
-            .activity_log
-            .as_ref()
-            .map(|log| log.subject().to_string())
-            .unwrap_or_else(|| subject_for(&conv));
-        (conv.working_mode.is_dev(), subject, role_for(&conv))
-    };
-    if is_dev {
-        return;
-    }
-    let Ok(dir) = ensure_target_dir(context) else {
+    let Some(log) = context.activity_log.as_ref() else {
         return;
     };
-    let _ = log_event_in(
-        &dir,
-        &subject,
-        &role,
+    let Some((subject, role)) = current_target(context) else {
+        return;
+    };
+    log.record(ActivityEvent {
+        subject: &subject,
+        role: &role,
         event,
         tool,
         detail,
@@ -132,45 +124,71 @@ pub fn log_event(
         cached_tokens,
         output_tokens,
         cost_usd,
-    );
+    });
 }
 
 /// Records the process resident memory alongside a lifecycle event for profiling parity with CODE mode.
 pub fn log_rss_event(context: &AppContext, event: &str) {
-    if let Some(rss_kb) = current_rss_kb() {
-        log_event(
-            context,
-            "rss_kb",
-            "",
-            &format!("{event}: {rss_kb}"),
-            "",
-            0,
-            0,
-            0,
-            0.0,
-        );
-    }
+    let Some(log) = context.activity_log.as_ref() else {
+        return;
+    };
+    let Some((subject, role)) = current_target(context) else {
+        return;
+    };
+    log.record_rss(&subject, &role, event);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{activity_log_enabled, role_for, should_log, subject_for, subject_for_context};
+    use super::{
+        activity_log_enabled, log_event, log_event_with_role, log_rss_event, role_for, should_log,
+        subject_for, subject_for_context,
+    };
     use crate::chat::{AppContext, Conversation, RoleLike};
-    use crate::infra::storage::activity::ChatActivityLog;
+    use crate::domain::conversation::activity::{ActivityEvent, ActivityLog};
 
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "penpen-chat-activity-log-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+    #[derive(Debug, Default)]
+    struct FakeActivityLog {
+        subject: Option<String>,
+        dir: Mutex<Option<PathBuf>>,
+        events: Mutex<Vec<String>>,
+    }
+
+    impl FakeActivityLog {
+        fn with_subject(subject: &str, dir: PathBuf) -> Self {
+            Self {
+                subject: Some(subject.to_string()),
+                dir: Mutex::new(Some(dir)),
+                events: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ActivityLog for FakeActivityLog {
+        fn subject(&self) -> Option<&str> {
+            self.subject.as_deref()
+        }
+
+        fn record(&self, event: ActivityEvent<'_>) {
+            self.events.lock().unwrap().push(format!(
+                "{}:{}:{}:{}",
+                event.subject, event.role, event.event, event.detail
+            ));
+        }
+
+        fn record_rss(&self, subject: &str, role: &str, label: &str) {
+            self.events
+                .lock()
                 .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+                .push(format!("{subject}:{role}:rss_kb:{label}"));
+        }
+
+        fn take_dir(&self) -> Option<PathBuf> {
+            self.dir.lock().unwrap().take()
+        }
     }
 
     #[test]
@@ -206,51 +224,74 @@ mod tests {
 
     #[test]
     fn disabled_chat_activity_log_writes_nothing() {
-        let context = AppContext::default();
+        let fake = Arc::new(FakeActivityLog::default());
+        let context = AppContext::default().with_activity_log(fake.clone());
         context.settings.chat.write().activity_log = false;
-        assert!(!activity_log_enabled(&context.settings.chat));
-
-        // Verify `should_log` rejects both disabled setting and DEV mode.
+        assert!(!activity_log_enabled(&context));
         assert!(!should_log(&context));
+
+        log_event(&context, "turn_start", "", "hi", "", 0, 0, 0, 0.0);
+        log_rss_event(&context, "turn_start");
+        assert!(fake.events.lock().unwrap().is_empty());
+
         context.settings.chat.write().activity_log = true;
         assert!(should_log(&context));
         context.conversation.write().working_mode = crate::domain::config::WorkingMode::Dev;
         assert!(!should_log(&context));
+
+        log_event_with_role(&context, "s", "r", "e", "", "d", "", 0, 0, 0, 0.0);
+        assert!(fake.events.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn session_activity_log_creates_subdir_lazily_and_sets_subject() {
-        let parent = temp_dir("acp-parent");
-        let session_log = ChatActivityLog::new("session-abc");
-        let context = AppContext::default().with_activity_log(session_log.clone());
+    fn injected_activity_log_receives_events_and_honors_take_dir_flag() {
+        let fake = Arc::new(FakeActivityLog::with_subject(
+            "session-abc",
+            PathBuf::from("/tmp/session-abc"),
+        ));
+        let context = AppContext::default().with_activity_log(fake.clone());
+        context.settings.chat.write().activity_log = true;
 
         assert_eq!(subject_for_context(&context), "session-abc");
-        // No folder is created until a log event actually needs it.
-        assert!(!parent.join("session-abc").exists());
-        // `take_dir` seals the session log so late tasks cannot recreate it.
-        assert_eq!(session_log.take_dir(), None);
-        assert!(session_log.ensure_dir_under(&parent).is_err());
-        assert!(!parent.join("session-abc").exists());
+        log_event(&context, "turn_start", "", "go", "", 0, 0, 0, 0.0);
+        log_event_with_role(
+            &context,
+            "session-abc",
+            "researcher",
+            "d",
+            "",
+            "ok",
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
+        log_rss_event(&context, "turn_end");
 
-        let session_log_2 = ChatActivityLog::new("session-def");
-        let context_2 = AppContext::default().with_activity_log(session_log_2.clone());
-        let dir = session_log_2.ensure_dir_under(&parent).unwrap();
-        assert_eq!(dir, parent.join("session-def"));
-        assert!(dir.is_dir());
+        assert_eq!(
+            *fake.events.lock().unwrap(),
+            vec![
+                "session-abc:chat:turn_start:go",
+                "session-abc:researcher:d:ok",
+                "session-abc:chat:rss_kb:turn_end",
+            ]
+        );
 
-        // `take_session_log_dir_if_enabled` honors `chat.activity_log` and seals the dir once.
-        context_2.settings.chat.write().activity_log = false;
-        assert_eq!(context_2.take_activity_log_dir_if_enabled(), None);
-        assert!(session_log_2.ensure_dir_under(&parent).is_err());
+        // Disabled setting suppresses returning the directory even when the sink has one.
+        context.settings.chat.write().activity_log = false;
+        assert_eq!(context.take_activity_log_dir_if_enabled(), None);
 
-        let session_log_3 = ChatActivityLog::new("session-ghi");
-        let context_3 = AppContext::default().with_activity_log(session_log_3.clone());
-        let dir3 = session_log_3.ensure_dir_under(&parent).unwrap();
-        context_3.settings.chat.write().activity_log = true;
-        assert_eq!(context_3.take_activity_log_dir_if_enabled(), Some(dir3));
-        assert_eq!(context_3.take_activity_log_dir_if_enabled(), None);
-        assert!(session_log_3.ensure_dir_under(&parent).is_err());
-
-        let _ = std::fs::remove_dir_all(&parent);
+        let fake_enabled = Arc::new(FakeActivityLog::with_subject(
+            "session-def",
+            PathBuf::from("/tmp/session-def"),
+        ));
+        let context_enabled = AppContext::default().with_activity_log(fake_enabled);
+        context_enabled.settings.chat.write().activity_log = true;
+        assert_eq!(
+            context_enabled.take_activity_log_dir_if_enabled(),
+            Some(PathBuf::from("/tmp/session-def"))
+        );
+        assert_eq!(context_enabled.take_activity_log_dir_if_enabled(), None);
     }
 }
