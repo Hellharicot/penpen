@@ -1,8 +1,10 @@
-//! No two files of `src/` may depend on each other, directly or through others.
+//! Architecture rules checked with `rust-analyzer`, which resolves every name (a method
+//! called on a value counts as much as a path, and there is no list of links to keep up to date):
 //!
-//! The links come from `rust-analyzer`, which resolves every name: a method called on a value
-//! counts as much as a path, and there is no list of links to keep up to date. As it needs
-//! `rust-analyzer` and takes a while, it only runs when asked:
+//! 1. Dependencies go inward: no file may use a file above it, with no exceptions.
+//! 2. No two files of `src/` may depend on each other, directly or through others.
+//!
+//! As it needs `rust-analyzer` and takes a while, it only runs when asked:
 //!
 //! ```text
 //! cargo test --test coupling -- --ignored
@@ -16,9 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// The links that already close a cycle, as `from -> to`. This list may only shrink.
-const EXCEPTIONS: &str = include_str!("coupling_exceptions.txt");
+use std::sync::OnceLock;
 
 /// A name, where `rust-analyzer` found it in a file of `src/`.
 struct Occurrence {
@@ -29,69 +29,147 @@ struct Occurrence {
 
 type Graph = BTreeMap<String, BTreeSet<String>>;
 
+struct Analysis {
+    graph: Graph,
+    why: HashMap<(String, String), String>,
+    /// Raw file-to-file links (relative to `src/`), before merging split `impl` files.
+    file_links: Vec<(String, String, String)>,
+}
+
+fn analysis() -> &'static Analysis {
+    static ANALYSIS: OnceLock<Analysis> = OnceLock::new();
+    ANALYSIS.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        require_std_sources(root);
+        let mut files = index(root);
+        drop_ignored_code(root, &mut files);
+        let links = links(&files);
+        assert!(
+            links.len() > 100,
+            "only {} links found: rust-analyzer did not read the project",
+            links.len()
+        );
+        let file_links = links
+            .iter()
+            .map(|((from, to), name)| {
+                (
+                    from.trim_start_matches("src/").to_string(),
+                    to.trim_start_matches("src/").to_string(),
+                    name.clone(),
+                )
+            })
+            .collect();
+        let units = units(root, &files);
+
+        // One link between two units, with the first name that makes it, to show in a failure.
+        let mut graph = Graph::new();
+        let mut why = HashMap::new();
+        for ((from, to), name) in &links {
+            let (from, to) = (units[from].clone(), units[to].clone());
+            if from != to {
+                why.entry((from.clone(), to.clone()))
+                    .or_insert_with(|| name.clone());
+                graph.entry(from).or_default().insert(to);
+            }
+        }
+        Analysis {
+            graph,
+            why,
+            file_links,
+        }
+    })
+}
+
+/// Ancestor module files above `path` (relative to `src/`): the crate root and every
+/// `<dir>.rs` / `<dir>/mod.rs` strictly above the file's directory.
+fn ancestor_files(path: &str) -> BTreeSet<String> {
+    let mut ancestors = BTreeSet::new();
+    let Some((dir, _)) = path.rsplit_once('/') else {
+        // A top-level file like `cli.rs` still sits beneath the crate root.
+        if !matches!(path, "main.rs" | "lib.rs" | "mod.rs") {
+            ancestors.extend(["main.rs".into(), "lib.rs".into(), "mod.rs".into()]);
+        }
+        return ancestors;
+    };
+    ancestors.extend(["main.rs".into(), "lib.rs".into(), "mod.rs".into()]);
+    let mut prefix = String::new();
+    for segment in dir.split('/') {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(segment);
+        let rs = format!("{prefix}.rs");
+        let mod_rs = format!("{prefix}/mod.rs");
+        if rs != path {
+            ancestors.insert(rs);
+        }
+        if mod_rs != path {
+            ancestors.insert(mod_rs);
+        }
+    }
+    ancestors
+}
+
+#[test]
+#[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
+fn no_file_uses_an_ancestor() {
+    let Analysis { file_links, .. } = analysis();
+    let mut violations = Vec::new();
+    for (from, to, name) in file_links {
+        if ancestor_files(from).contains(to) {
+            violations.push(format!("  {from} -> {to}    ({name})"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a file must never depend on a file above it:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
+fn layers_respect_hexagonal_boundaries() {
+    let Analysis { file_links, .. } = analysis();
+    let mut violations = Vec::new();
+    for (from, to, name) in file_links {
+        let allowed = if from.starts_with("base/") {
+            to.starts_with("base/")
+        } else if from.starts_with("domain/") {
+            to.starts_with("base/") || to.starts_with("domain/")
+        } else if from.starts_with("infra/") {
+            !to.starts_with("ui/")
+        } else if from.starts_with("ui/") {
+            !to.starts_with("infra/")
+        } else {
+            true
+        };
+        if !allowed {
+            violations.push(format!("  {from} -> {to}    ({name})"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "hexagonal layer violation (base -> none, domain -> base, infra != ui, ui != infra):\n{}",
+        violations.join("\n")
+    );
+}
+
 #[test]
 #[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
 fn no_files_depend_on_each_other() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    require_std_sources(root);
-    let mut files = index(root);
-    drop_ignored_code(root, &mut files);
-    let links = links(&files);
-    assert!(
-        links.len() > 100,
-        "only {} links found: rust-analyzer did not read the project",
-        links.len()
-    );
-    let units = units(root, &files);
-
-    // One link between two units, with the first name that makes it, to show in a failure.
-    let mut graph = Graph::new();
-    let mut why = HashMap::new();
-    for ((from, to), name) in &links {
-        let (from, to) = (units[from].clone(), units[to].clone());
-        if from != to {
-            why.entry((from.clone(), to.clone()))
-                .or_insert_with(|| name.clone());
-            graph.entry(from).or_default().insert(to);
-        }
-    }
-
-    let exceptions: BTreeSet<(String, String)> = EXCEPTIONS
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .filter_map(|line| line.split_once(" -> "))
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect();
-    let stale: Vec<String> = exceptions
-        .iter()
-        .filter(|(from, to)| {
-            !graph.get(from).is_some_and(|v| v.contains(to)) || !reaches(&graph, to, from)
-        })
-        .map(|(from, to)| format!("{from} -> {to}"))
-        .collect();
-
-    let mut allowed = graph.clone();
-    for (from, to) in &exceptions {
-        if let Some(targets) = allowed.get_mut(from) {
-            targets.remove(to);
-        }
-    }
+    let Analysis { graph, why, .. } = analysis();
     let mut report = String::new();
-    for cycle in cycles(&allowed) {
+    for cycle in cycles(graph) {
         report += &format!("\n{} files depend on each other:\n", cycle.len());
         for from in &cycle {
-            for to in allowed[from].iter().filter(|v| cycle.contains(*v)) {
+            for to in graph[from].iter().filter(|v| cycle.contains(*v)) {
                 let name = &why[&(from.clone(), to.clone())];
                 report += &format!("  {from} -> {to}    ({name})\n");
             }
         }
     }
     assert!(report.is_empty(), "{report}");
-    assert!(
-        stale.is_empty(),
-        "no longer a cycle, delete from tests/coupling_exceptions.txt:\n{}",
-        stale.join("\n")
-    );
 }
 
 /// Without them, `rust-analyzer` follows no call through a type of the standard library,

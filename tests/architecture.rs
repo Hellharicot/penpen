@@ -1,73 +1,8 @@
-//! Architecture rules for `src/`. The crate is a single binary, so the compiler
-//! does not stop modules from depending on each other in any direction.
+//! Architecture rules for `src/`. Module dependency direction and cycles are enforced
+//! semantically by `tests/coupling.rs` via `rust-analyzer`.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Dependencies between top-level modules. A new edge fails the suite, so coupling cannot
-/// grow by accident. Removing a dependency also requires deleting it here, so
-/// the list can only shrink.
-const ALLOWED_EDGES: &[(&str, &str)] = &[
-    ("acp", "chat"),
-    ("acp", "client"),
-    ("acp", "config"),
-    ("acp", "utils"),
-    ("chat", "client"),
-    ("chat", "config"),
-    ("chat", "function"),
-    ("chat", "render"),
-    ("chat", "utils"),
-    ("client", "config"),
-    ("cli", "completion"),
-    ("client", "utils"),
-    ("completion", "chat"),
-    ("completion", "client"),
-    ("completion", "config"),
-    ("config", "utils"),
-    ("first_run", "client"),
-    ("first_run", "config"),
-    ("first_run", "model_picker"),
-    ("first_run", "utils"),
-    ("function", "client"),
-    ("function", "config"),
-    ("function", "utils"),
-    ("harness", "chat"),
-    ("harness", "client"),
-    ("harness", "config"),
-    ("harness", "function"),
-    ("harness", "render"),
-    ("harness", "utils"),
-    ("main", "acp"),
-    ("main", "chat"),
-    ("main", "cli"),
-    ("main", "client"),
-    ("main", "config"),
-    ("main", "harness"),
-    ("main", "render"),
-    ("main", "commands"),
-    ("main", "tui"),
-    ("main", "utils"),
-    ("model_picker", "client"),
-    ("model_picker", "config"),
-    ("model_picker", "utils"),
-    ("render", "client"),
-    ("render", "config"),
-    ("render", "utils"),
-    ("commands", "chat"),
-    ("commands", "config"),
-    ("commands", "harness"),
-    ("commands", "model_picker"),
-    ("commands", "render"),
-    ("commands", "utils"),
-    ("tui", "chat"),
-    ("tui", "config"),
-    ("tui", "harness"),
-    ("tui", "model_picker"),
-    ("tui", "render"),
-    ("tui", "commands"),
-    ("tui", "utils"),
-];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -82,13 +17,6 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
-}
-
-fn top_level_module(file: &Path) -> String {
-    let relative = file.strip_prefix(src_dir()).unwrap();
-    let first = relative.components().next().unwrap();
-    let name = first.as_os_str().to_str().unwrap();
-    name.strip_suffix(".rs").unwrap_or(name).to_string()
 }
 
 /// Removes `//` comments and the bodies of top-level `#[cfg(test)] mod` blocks.
@@ -115,80 +43,6 @@ fn production_code(source: &str) -> String {
     kept.join("\n")
 }
 
-fn word_at(text: &str) -> String {
-    text.chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect()
-}
-
-/// Top-level modules named by `crate::x` paths and `use crate::{x::..., y}` lists.
-fn referenced_modules(code: &str) -> BTreeSet<String> {
-    let mut modules = BTreeSet::new();
-    for (position, _) in code.match_indices("crate::") {
-        let rest = &code[position + "crate::".len()..];
-        if let Some(group) = rest.strip_prefix('{') {
-            let mut depth = 0;
-            let mut at_item_start = true;
-            for (offset, c) in group.char_indices() {
-                match c {
-                    '{' => depth += 1,
-                    '}' if depth == 0 => break,
-                    '}' => depth -= 1,
-                    ',' if depth == 0 => {
-                        at_item_start = true;
-                        continue;
-                    }
-                    c if c.is_whitespace() => continue,
-                    _ if depth == 0 && at_item_start => {
-                        modules.insert(word_at(&group[offset..]));
-                        at_item_start = false;
-                    }
-                    _ => {}
-                }
-            }
-        } else {
-            let word = word_at(rest);
-            if !word.is_empty() {
-                modules.insert(word);
-            }
-        }
-    }
-    modules
-}
-
-#[test]
-fn module_dependencies_match_the_allowed_list() {
-    let mut files = Vec::new();
-    rust_files(&src_dir(), &mut files);
-    let module_names: BTreeSet<String> = files.iter().map(|f| top_level_module(f)).collect();
-
-    let mut actual = BTreeSet::new();
-    for file in &files {
-        let from = top_level_module(file);
-        let code = production_code(&fs::read_to_string(file).unwrap());
-        for to in referenced_modules(&code) {
-            if to != from && module_names.contains(&to) {
-                actual.insert((from.clone(), to));
-            }
-        }
-    }
-
-    let allowed: BTreeSet<(String, String)> = ALLOWED_EDGES
-        .iter()
-        .map(|(from, to)| (from.to_string(), to.to_string()))
-        .collect();
-    let added: Vec<_> = actual.difference(&allowed).collect();
-    let removed: Vec<_> = allowed.difference(&actual).collect();
-    assert!(
-        added.is_empty(),
-        "new module dependencies are not allowed: {added:?}"
-    );
-    assert!(
-        removed.is_empty(),
-        "these dependencies are gone, delete them from ALLOWED_EDGES: {removed:?}"
-    );
-}
-
 /// `#[macro_use]` is a glob import for macros, and clippy has no lint for the
 /// local-module form. Wildcard `use` statements are denied by clippy itself.
 #[test]
@@ -212,10 +66,13 @@ fn macros_are_imported_by_name() {
 #[test]
 fn leaf_modules_do_not_take_the_whole_app_context() {
     let leaf_paths = [
-        "client/",
-        "config/",
-        "function/",
-        "render/",
+        "domain/client/",
+        "domain/config/",
+        "domain/function/",
+        "infra/client/",
+        "infra/storage/",
+        "infra/tools/",
+        "ui/render/",
         "commands/completer.rs",
         "harness/logs/activity.rs",
         "harness/sandbox/oracle.rs",
@@ -234,38 +91,11 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
     assert!(offenders.is_empty(), "AppContext used in {offenders:?}");
 }
 
-#[test]
-fn module_graph_has_no_cycle() {
-    let mut edges: BTreeSet<(&str, &str)> = ALLOWED_EDGES.iter().copied().collect();
-    // Repeatedly drop modules that depend on nothing that is left.
-    loop {
-        let blocked: BTreeSet<&str> = edges.iter().map(|(from, _)| *from).collect();
-        let before = edges.len();
-        edges.retain(|(_, to)| blocked.contains(to));
-        if edges.len() == before {
-            break;
-        }
-    }
-    assert!(
-        edges.is_empty(),
-        "cycle among these dependencies: {edges:?}"
-    );
-}
-
-#[test]
-fn config_only_depends_on_utils() {
-    let dependencies: Vec<_> = ALLOWED_EDGES
-        .iter()
-        .filter(|(from, _)| *from == "config")
-        .collect();
-    assert_eq!(dependencies, [&("config", "utils")]);
-}
-
 /// Folders of `providers/` that are one provider each.
 const PROVIDERS: [&str; 4] = ["anthropic", "google", "mistral", "openai"];
 
 fn providers_dir() -> PathBuf {
-    src_dir().join("client").join("providers")
+    src_dir().join("infra").join("client").join("providers")
 }
 
 fn code_of(folder: &Path) -> Vec<(PathBuf, String)> {
@@ -293,14 +123,14 @@ fn every_folder_is_one_provider() {
     }
 }
 
-/// Shared code, the files at the root of `providers/`, names no provider. Only `mod.rs`, the list of providers, does.
+/// Shared code, the files at the root of `providers/`, names no provider. Only `list.rs`, the list of providers, does.
 #[test]
 fn shared_provider_code_names_no_provider() {
     let mut shared = Vec::new();
     for entry in fs::read_dir(providers_dir()).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
-        if path.is_file() && name != "mod.rs" {
+        if path.is_file() && name != "mod.rs" && name != "list.rs" {
             let code = production_code(&fs::read_to_string(&path).unwrap());
             shared.push((path, code));
         }
@@ -360,7 +190,7 @@ fn chat_does_not_name_the_harness() {
 /// the plain answers of `--info` and the `--list-*` options, which are meant to be piped.
 #[test]
 fn only_the_terminal_prints_or_prompts() {
-    let terminal = ["utils/ui.rs", "utils/mascot.rs", "render/", "main.rs"];
+    let terminal = ["ui/terminal.rs", "ui/mascot.rs", "ui/render/", "main.rs"];
     let mut files = Vec::new();
     rust_files(&src_dir(), &mut files);
     let forbidden = ["println!", "print!(", "eprintln!", "eprint!(", "inquire::"];
@@ -387,4 +217,674 @@ fn only_the_terminal_prints_or_prompts() {
         "use utils::ui instead:\n{}",
         offenders.join("\n")
     );
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TokenKind {
+    Ident(String),
+    Punct(char),
+    Literal,
+}
+
+#[derive(Clone, Debug)]
+struct Token {
+    kind: TokenKind,
+    line: usize,
+}
+
+/// Scans Rust source into tokens, skipping comments and folding string/char literals so
+/// structural checks never trip on comments, strings, or lifetimes.
+fn rust_tokens(source: &str) -> Vec<Token> {
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    let mut line = 1;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Line comment.
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment.
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'\n' {
+                    line += 1;
+                    i += 1;
+                } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Raw string literal: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#.
+        let raw_start = if b == b'r' {
+            Some(i + 1)
+        } else if (b == b'b' || b == b'c') && bytes.get(i + 1) == Some(&b'r') {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(mut j) = raw_start {
+            let mut hashes = 0usize;
+            while bytes.get(j) == Some(&b'#') {
+                hashes += 1;
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'"') {
+                j += 1;
+                while j < bytes.len() {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                        j += 1;
+                    } else if bytes[j] == b'"'
+                        && bytes[j + 1..].len() >= hashes
+                        && bytes[j + 1..j + 1 + hashes].iter().all(|c| *c == b'#')
+                    {
+                        j += 1 + hashes;
+                        break;
+                    } else {
+                        j += 1;
+                    }
+                }
+                tokens.push(Token {
+                    kind: TokenKind::Literal,
+                    line,
+                });
+                i = j;
+                continue;
+            }
+        }
+        // Raw identifier: r#ident (normalized to `ident`).
+        if b == b'r'
+            && bytes.get(i + 1) == Some(&b'#')
+            && source[i + 2..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            let mut j = i + 2;
+            while let Some(ch) = source[j..].chars().next() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    j += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            tokens.push(Token {
+                kind: TokenKind::Ident(source[i + 2..j].to_string()),
+                line,
+            });
+            i = j;
+            continue;
+        }
+        // Normal, byte, or C string literal.
+        let str_start = if b == b'"' {
+            Some(i + 1)
+        } else if (b == b'b' || b == b'c') && bytes.get(i + 1) == Some(&b'"') {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(mut j) = str_start {
+            while j < bytes.len() {
+                if bytes[j] == b'\\' {
+                    if bytes.get(j + 1) == Some(&b'\n') {
+                        line += 1;
+                    }
+                    j = (j + 2).min(bytes.len());
+                } else if bytes[j] == b'"' {
+                    j += 1;
+                    break;
+                } else {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                    }
+                    j += 1;
+                }
+            }
+            tokens.push(Token {
+                kind: TokenKind::Literal,
+                line,
+            });
+            i = j;
+            continue;
+        }
+        // Char literal (or byte char literal), distinguishing lifetimes like `'a`.
+        let char_start = if b == b'\'' {
+            Some(i + 1)
+        } else if b == b'b' && bytes.get(i + 1) == Some(&b'\'') {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(j) = char_start {
+            if bytes.get(j) == Some(&b'\\') {
+                let mut k = j + 1;
+                while k < bytes.len() && bytes[k] != b'\'' && bytes[k] != b'\n' {
+                    if bytes[k] == b'\\' {
+                        k += 2;
+                    } else {
+                        k += 1;
+                    }
+                }
+                if bytes.get(k) == Some(&b'\'') {
+                    tokens.push(Token {
+                        kind: TokenKind::Literal,
+                        line,
+                    });
+                    i = k + 1;
+                    continue;
+                }
+            } else {
+                let rest = &source[j..];
+                let mut chars = rest.chars();
+                if let Some(ch) = chars.next()
+                    && chars.next() == Some('\'')
+                {
+                    tokens.push(Token {
+                        kind: TokenKind::Literal,
+                        line,
+                    });
+                    i = j + ch.len_utf8() + 1;
+                    continue;
+                }
+            }
+        }
+        // Raw identifier: r#ident.
+        if b == b'r'
+            && bytes.get(i + 1) == Some(&b'#')
+            && source[i + 2..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            let mut j = i + 2;
+            while let Some(ch) = source[j..].chars().next() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    j += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            tokens.push(Token {
+                kind: TokenKind::Ident(source[i..j].to_string()),
+                line,
+            });
+            i = j;
+            continue;
+        }
+        // Identifier or keyword (Unicode-aware).
+        if source[i..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            let mut j = i;
+            while let Some(ch) = source[j..].chars().next() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    j += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            tokens.push(Token {
+                kind: TokenKind::Ident(source[i..j].to_string()),
+                line,
+            });
+            i = j;
+            continue;
+        }
+        // Number literal.
+        if b.is_ascii_digit() {
+            let mut j = i + 1;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            tokens.push(Token {
+                kind: TokenKind::Literal,
+                line,
+            });
+            i = j;
+            continue;
+        }
+        let ch = source[i..].chars().next().unwrap();
+        tokens.push(Token {
+            kind: TokenKind::Punct(ch),
+            line,
+        });
+        i += ch.len_utf8();
+    }
+    tokens
+}
+
+fn skip_balanced(tokens: &[Token], start: usize, open: char, close: char) -> usize {
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < tokens.len() {
+        match tokens[i].kind {
+            TokenKind::Punct(c) if c == open => depth += 1,
+            TokenKind::Punct(c) if c == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    tokens.len()
+}
+
+fn skip_visibility(tokens: &[Token], mut i: usize) -> usize {
+    if let Some(Token {
+        kind: TokenKind::Ident(name),
+        ..
+    }) = tokens.get(i)
+        && name == "pub"
+    {
+        i += 1;
+        if let Some(Token {
+            kind: TokenKind::Punct('('),
+            ..
+        }) = tokens.get(i)
+        {
+            i = skip_balanced(tokens, i, '(', ')');
+        }
+    }
+    i
+}
+
+/// Every `mod.rs` is only a table of contents: module declarations (`mod name;`) and
+/// imports/re-exports (`use ...;`), with no logic, types, constants, or inline module bodies.
+#[test]
+fn mod_rs_only_declares_modules_and_imports() {
+    let mut files = Vec::new();
+    rust_files(&src_dir(), &mut files);
+    files.sort();
+    let mut offenders = Vec::new();
+
+    for file in files
+        .into_iter()
+        .filter(|f| f.file_name().is_some_and(|n| n == "mod.rs"))
+    {
+        let relative = file
+            .strip_prefix(src_dir())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let source = fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = source.lines().collect();
+        let tokens = rust_tokens(&source);
+        let mut i = 0;
+
+        while i < tokens.len() {
+            // Skip outer (`#[...]`) and inner (`#![...]`) attributes.
+            if tokens[i].kind == TokenKind::Punct('#') {
+                let mut next = i + 1;
+                if tokens.get(next).map(|t| &t.kind) == Some(&TokenKind::Punct('!')) {
+                    next += 1;
+                }
+                if tokens.get(next).map(|t| &t.kind) == Some(&TokenKind::Punct('[')) {
+                    i = skip_balanced(&tokens, next, '[', ']');
+                    continue;
+                }
+            }
+
+            let stmt_line = tokens[i].line;
+            let j = skip_visibility(&tokens, i);
+            match tokens.get(j).map(|t| &t.kind) {
+                Some(TokenKind::Ident(kw)) if kw == "mod" => {
+                    let is_decl = matches!(
+                        tokens.get(j + 1).map(|t| &t.kind),
+                        Some(TokenKind::Ident(_))
+                    ) && tokens.get(j + 2).map(|t| &t.kind)
+                        == Some(&TokenKind::Punct(';'));
+                    if is_decl {
+                        i = j + 3;
+                    } else {
+                        let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
+                        offenders.push(format!("{relative}:{stmt_line}: {text}"));
+                        break;
+                    }
+                }
+                Some(TokenKind::Ident(kw)) if kw == "use" => {
+                    let mut k = j + 1;
+                    while k < tokens.len() && tokens[k].kind != TokenKind::Punct(';') {
+                        k += 1;
+                    }
+                    if k < tokens.len() {
+                        i = k + 1;
+                    } else {
+                        let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
+                        offenders.push(format!("{relative}:{stmt_line}: {text}"));
+                        break;
+                    }
+                }
+                _ => {
+                    let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
+                    offenders.push(format!("{relative}:{stmt_line}: {text}"));
+                    break;
+                }
+            }
+        }
+    }
+
+    assert!(
+        offenders.is_empty(),
+        "mod.rs files may only contain `mod` declarations and `use` statements:\n{}",
+        offenders.join("\n")
+    );
+}
+
+const FORBIDDEN_DOMAIN_PATHS: &[&[&str]] = &[
+    &["std", "fs"],
+    &["std", "env"],
+    &["std", "net"],
+    &["std", "process"],
+    &["std", "io"],
+    &["std", "thread"],
+    &["reqwest"],
+    &["crossterm"],
+    &["inquire"],
+    &["tokio"],
+    &["log"],
+    &["ratatui"],
+    &["rustyline"],
+    &["syntect"],
+    &["arboard"],
+    &["notify"],
+    &["dirs"],
+    &["which"],
+    &["crate", "infra"],
+    &["crate", "ui"],
+    &["crate", "chat"],
+    &["crate", "commands"],
+    &["crate", "harness"],
+];
+
+fn expand_use_tree(
+    tokens: &[Token],
+    mut i: usize,
+    prefix: &[String],
+    out: &mut Vec<(usize, Vec<String>)>,
+) -> usize {
+    let mut path = prefix.to_vec();
+    while i < tokens.len() {
+        match &tokens[i].kind {
+            TokenKind::Punct(';') | TokenKind::Punct(',') | TokenKind::Punct('}') => {
+                if !path.is_empty() {
+                    out.push((tokens[i].line, path));
+                }
+                return i;
+            }
+            TokenKind::Punct(':')
+                if tokens.get(i + 1).map(|t| &t.kind) == Some(&TokenKind::Punct(':')) =>
+            {
+                i += 2;
+            }
+            TokenKind::Punct('{') => {
+                i += 1;
+                while i < tokens.len() && tokens[i].kind != TokenKind::Punct('}') {
+                    i = expand_use_tree(tokens, i, &path, out);
+                    if tokens.get(i).map(|t| &t.kind) == Some(&TokenKind::Punct(',')) {
+                        i += 1;
+                    }
+                }
+                return i + 1;
+            }
+            TokenKind::Ident(kw) if kw == "as" => {
+                // Skip alias target (`as name`).
+                i += 2;
+            }
+            TokenKind::Ident(seg) if seg == "self" => {
+                i += 1;
+            }
+            TokenKind::Ident(seg) => {
+                path.push(seg.clone());
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    i
+}
+
+fn find_forbidden_paths(source: &str, forbidden: &[&[&str]]) -> Vec<(usize, String)> {
+    let code = production_code(source);
+    let tokens = rust_tokens(&code);
+    let mut offenders = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Token {
+            kind: TokenKind::Ident(kw),
+            ..
+        } = &tokens[i]
+            && kw == "use"
+        {
+            let mut paths = Vec::new();
+            let end = expand_use_tree(&tokens, i + 1, &[], &mut paths);
+            for (line, path) in paths {
+                for rule in forbidden {
+                    if path.len() >= rule.len()
+                        && rule
+                            .iter()
+                            .zip(path.iter())
+                            .all(|(expected, actual)| actual == expected)
+                    {
+                        offenders.push((line, rule.join("::")));
+                    }
+                }
+            }
+            i = end.saturating_add(1);
+            continue;
+        }
+        let Some(Token {
+            kind: TokenKind::Ident(first),
+            line,
+        }) = tokens.get(i)
+        else {
+            i += 1;
+            continue;
+        };
+        for path in forbidden {
+            if path[0] != first.as_str() {
+                continue;
+            }
+            let matched = if path.len() == 1 {
+                matches!(
+                    (
+                        tokens.get(i + 1).map(|t| &t.kind),
+                        tokens.get(i + 2).map(|t| &t.kind)
+                    ),
+                    (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
+                )
+            } else {
+                let mut pos = i + 1;
+                let mut ok = true;
+                for seg in &path[1..] {
+                    let sep = matches!(
+                        (
+                            tokens.get(pos).map(|t| &t.kind),
+                            tokens.get(pos + 1).map(|t| &t.kind)
+                        ),
+                        (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
+                    );
+                    let ident = matches!(
+                        tokens.get(pos + 2).map(|t| &t.kind),
+                        Some(TokenKind::Ident(name)) if name == seg
+                    );
+                    if sep && ident {
+                        pos += 3;
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                ok
+            };
+            if matched {
+                offenders.push((*line, path.join("::")));
+            }
+        }
+        i += 1;
+    }
+    offenders
+}
+
+fn find_forbidden_domain_imports(source: &str) -> Vec<(usize, String)> {
+    find_forbidden_paths(source, FORBIDDEN_DOMAIN_PATHS)
+}
+
+fn ui_forbidden_paths_for(relative: &str) -> Vec<Vec<&'static str>> {
+    // Module depth of `relative` under `src/`:
+    // - `chat/mod.rs` is `crate::chat` -> `super` is `crate` (depth 1).
+    // - `chat/foo.rs` is `crate::chat::foo` -> `super::super` is `crate` (depth 2).
+    let parts: Vec<&str> = relative.split('/').collect();
+    let depth = if parts.last() == Some(&"mod.rs") {
+        parts.len().saturating_sub(1)
+    } else {
+        parts.len()
+    };
+    let mut rules = vec![vec!["crate", "ui"]];
+    if depth > 0 {
+        let mut rel = vec!["super"; depth];
+        rel.push("ui");
+        rules.push(rel);
+    }
+    rules
+}
+
+/// Logic and infrastructure modules must talk to the user interface only through
+/// `crate::domain::ui_port`, never by importing `crate::ui::*` directly.
+#[test]
+fn logic_does_not_import_ui() {
+    let mut offenders = Vec::new();
+    for dir in ["chat", "commands", "harness", "infra"] {
+        let mut files = Vec::new();
+        rust_files(&src_dir().join(dir), &mut files);
+        files.sort();
+        for file in files {
+            let relative = file
+                .strip_prefix(src_dir())
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let rules = ui_forbidden_paths_for(&relative);
+            let rule_slices: Vec<&[&str]> = rules.iter().map(Vec::as_slice).collect();
+            let source = fs::read_to_string(&file).unwrap();
+            for (line, path) in find_forbidden_paths(&source, &rule_slices) {
+                offenders.push(format!("{relative}:{line}: {path}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "chat/, commands/, harness/, and infra/ must use crate::domain::ui_port instead of crate::ui:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn logic_ui_scanner_handles_raw_and_relative_paths() {
+    let rules = ui_forbidden_paths_for("chat/session/foo.rs");
+    let rule_slices: Vec<&[&str]> = rules.iter().map(Vec::as_slice).collect();
+    let bad = r#"
+        use crate::r#ui::Terminal;
+        use super::super::super::ui::mascot;
+        fn demo() {
+            let _ = super::super::super::r#ui::mascot::head();
+        }
+    "#;
+    let found = find_forbidden_paths(bad, &rule_slices);
+    assert_eq!(found.len(), 3, "expected 3 matches, got {found:?}");
+}
+
+/// `src/domain/` must stay pure: no I/O, runtime, logging, UI, or outward crate layer imports.
+#[test]
+fn domain_has_no_io_or_adapter_imports() {
+    let mut files = Vec::new();
+    rust_files(&src_dir().join("domain"), &mut files);
+    files.sort();
+    let mut offenders = Vec::new();
+    for file in files {
+        let relative = file
+            .strip_prefix(src_dir())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let source = fs::read_to_string(&file).unwrap();
+        for (line, path) in find_forbidden_domain_imports(&source) {
+            offenders.push(format!("{relative}:{line}: {path}"));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "src/domain/ must remain pure (no I/O, runtime, logging, or adapter imports):\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn domain_purity_scanner_handles_grouped_and_inline_paths() {
+    let bad = r#"
+        use std::{fs, io::Write, thread};
+        use crate::{infra::client, ui::{self, mascot}};
+        use which;
+        fn demo() {
+            let _ = std::env::var("X");
+            tokio::spawn(async {});
+        }
+    "#;
+    let found: Vec<String> = find_forbidden_domain_imports(bad)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    for expected in [
+        "std::fs",
+        "std::io",
+        "std::thread",
+        "crate::infra",
+        "crate::ui",
+        "which",
+        "std::env",
+        "tokio",
+    ] {
+        assert!(
+            found.iter().any(|p| p == expected),
+            "expected {expected} in {found:?}"
+        );
+    }
+
+    let ok = r#"
+        // use std::fs::File;
+        struct Info { log: String, dirs: Vec<String>, which: bool }
+        fn msg() -> &'static str { "which std::fs tokio::spawn" }
+    "#;
+    assert!(find_forbidden_domain_imports(ok).is_empty());
 }
