@@ -210,10 +210,10 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::{delegate, fresh_context};
-    use crate::domain::conversation::agents::AgentStore;
-    use crate::domain::tools::delegate::{
-        DELEGATE, declare_agents as declare, delegate_declaration,
+    use crate::domain::conversation::agents::{
+        AgentStore, declare_agents as declare, delegate_declaration,
     };
+    use crate::domain::tools::delegate::DELEGATE;
     use crate::infra::chat::{AppContext, Conversation};
 
     use serde_json::json;

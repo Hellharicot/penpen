@@ -174,34 +174,51 @@ fn no_files_depend_on_each_other() {
 
 #[test]
 #[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
-fn no_harness_folders_depend_on_each_other() {
+fn no_sibling_folders_depend_on_each_other() {
     let Analysis { file_links, .. } = analysis();
-    let folder_of = |path: &str| -> Option<String> {
-        let rest = path.strip_prefix("infra/harness/")?;
-        let (folder, _) = rest.split_once('/')?;
-        Some(folder.to_string())
-    };
-    let mut graph = Graph::new();
-    let mut why = HashMap::new();
+    type FolderGraph = (Graph, HashMap<(String, String), String>);
+    let mut graphs: BTreeMap<String, FolderGraph> = BTreeMap::new();
     for (from, to, name) in file_links {
-        let (Some(from_f), Some(to_f)) = (folder_of(from), folder_of(to)) else {
+        let from_dirs: Vec<&str> = from.split('/').collect();
+        let to_dirs: Vec<&str> = to.split('/').collect();
+        let from_dirs = &from_dirs[..from_dirs.len() - 1];
+        let to_dirs = &to_dirs[..to_dirs.len() - 1];
+        let common = from_dirs
+            .iter()
+            .zip(to_dirs.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let (Some(&from_f), Some(&to_f)) = (from_dirs.get(common), to_dirs.get(common)) else {
             continue;
         };
-        if from_f != to_f {
-            why.entry((from_f.clone(), to_f.clone()))
-                .or_insert_with(|| format!("{from} -> {to} ({name})"));
-            graph.entry(from_f).or_default().insert(to_f);
-        }
+        let parent = from_dirs[..common].join("/");
+        let (graph, why) = graphs.entry(parent).or_default();
+        why.entry((from_f.to_string(), to_f.to_string()))
+            .or_insert_with(|| format!("{from} -> {to} ({name})"));
+        graph
+            .entry(from_f.to_string())
+            .or_default()
+            .insert(to_f.to_string());
     }
     let mut report = String::new();
-    for cycle in cycles(&graph) {
-        report += &format!("\n{} harness folders depend on each other:\n", cycle.len());
-        for from in &cycle {
-            for to in graph[from].iter().filter(|v| cycle.contains(*v)) {
-                report += &format!(
-                    "  {from} -> {to}    ({})\n",
-                    why[&(from.clone(), to.clone())]
-                );
+    for (parent, (graph, why)) in &graphs {
+        let scope = if parent.is_empty() {
+            "src"
+        } else {
+            parent.as_str()
+        };
+        for cycle in cycles(graph) {
+            report += &format!(
+                "\n{} folders under {scope}/ depend on each other:\n",
+                cycle.len()
+            );
+            for from in &cycle {
+                for to in graph[from].iter().filter(|v| cycle.contains(*v)) {
+                    report += &format!(
+                        "  {from} -> {to}    ({})\n",
+                        why[&(from.clone(), to.clone())]
+                    );
+                }
             }
         }
     }

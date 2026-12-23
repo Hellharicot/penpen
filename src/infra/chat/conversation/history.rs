@@ -1,5 +1,5 @@
 use crate::domain::client::ToolResult;
-use crate::domain::conversation::input_data::InputData;
+use crate::domain::session::input_data::InputData;
 use crate::infra::chat::Conversation;
 
 use anyhow::Result;

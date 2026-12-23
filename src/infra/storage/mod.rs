@@ -1,6 +1,5 @@
 pub mod activity;
 pub mod agents;
-pub mod attachments;
 pub mod clients;
 pub(crate) mod env;
 pub(crate) mod file;

@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod clipboard;
 pub mod command;
 pub mod complete_path;

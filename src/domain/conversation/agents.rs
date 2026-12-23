@@ -1,5 +1,7 @@
 //! Pure agent name rules and port for listing, reading, and locating agent files.
+use crate::domain::client::FunctionDeclaration;
 use crate::domain::conversation::role::Role;
+use crate::domain::tools::delegate::declare_delegate;
 
 use anyhow::{Result, bail};
 
@@ -61,4 +63,32 @@ pub trait AgentStore: Debug + Send + Sync {
     fn save_agent(&self, _name: &str, _content: &str, _path: &Path) -> Result<()> {
         bail!("AgentStore::save_agent is not configured")
     }
+}
+
+/// `None` when there is no one to call (including when already inside a delegated agent).
+pub fn delegate_declaration(
+    agent_store: &dyn AgentStore,
+    is_delegate: bool,
+    listed_delegates: Vec<String>,
+) -> Option<FunctionDeclaration> {
+    if is_delegate {
+        return None;
+    }
+    let agents: Vec<String> = listed_delegates
+        .into_iter()
+        .filter(|v| agent_store.has_agent(v))
+        .collect();
+    declare_agents(agent_store, &agents)
+}
+
+/// Builds the `delegate` declaration by fetching each agent's description from `agent_store`.
+pub fn declare_agents(
+    agent_store: &dyn AgentStore,
+    agents: &[String],
+) -> Option<FunctionDeclaration> {
+    let described: Vec<(&str, String)> = agents
+        .iter()
+        .map(|name| (name.as_str(), agent_store.agent_description(name)))
+        .collect();
+    declare_delegate(&described)
 }

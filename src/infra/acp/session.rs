@@ -9,9 +9,9 @@ use crate::infra::client::{InfraClientRuntime, list_models};
 use crate::infra::storage::InfraConfigStore;
 use crate::infra::storage::activity::ChatActivityLog;
 use crate::infra::storage::agents::{InfraAgentStore, agent_description, list_agents};
-use crate::infra::storage::attachments::InfraAttachmentLoader;
 use crate::infra::storage::session::InfraSessionStore;
 use crate::infra::storage::tools::InfraToolStore;
+use crate::infra::sys::attachments::InfraAttachmentLoader;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;

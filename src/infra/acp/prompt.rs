@@ -2,7 +2,7 @@
 use super::connection::Failure;
 use crate::domain::conversation::attachments::Attachments;
 use crate::infra::chat::{AppContext, Input};
-use crate::infra::storage::attachments::attach_file;
+use crate::infra::sys::attachments::attach_file;
 
 use reqwest::Url;
 use serde_json::Value;

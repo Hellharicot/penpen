@@ -3,7 +3,6 @@ pub mod agents;
 pub mod attachments;
 pub mod dev_mode;
 pub mod editor;
-pub mod input_data;
 pub mod message_display;
 pub mod model_choice;
 pub mod role;
