@@ -3,9 +3,11 @@
 use super::tools::{DelegateFn, eval_input_calls_with_delegate};
 use crate::base::{AbortSignal, wait_abort_signal};
 use crate::chat::{AppContext, Editor, Input, Request, RoleLike, Shown, check_invalid_streak};
-use crate::domain::client::{ChatCompletionsOutput, SplitThinking, SseEvent, ToolResult};
+use crate::domain::client::{
+    ChatCompletionsOutput, Client, SplitThinking, SseEvent, StreamSink, ToolResult,
+};
 use crate::domain::ui_port::{render_error, say, show};
-use crate::infra::client::{Client, SseHandler};
+use crate::infra::client::SseHandler;
 use crate::infra::sys::abortable_run_with_spinner;
 
 use anyhow::{Context, Result, bail};
@@ -32,7 +34,7 @@ pub async fn chat_completions(client: &dyn Client, input: &Input) -> Result<Chat
 async fn chat_completions_streaming(
     client: &dyn Client,
     input: &Input,
-    handler: &mut SseHandler,
+    handler: &mut dyn StreamSink,
 ) -> Result<()> {
     let abort_signal = handler.abort();
     tokio::select! {
@@ -343,9 +345,10 @@ mod tests {
     use crate::base::create_abort_signal;
     use crate::chat::Input;
     use crate::chat::{AppContext, FakeDevMode};
-    use crate::domain::client::{ChatCompletionsData, ChatCompletionsOutput, Model, ToolCall};
+    use crate::domain::client::{
+        ChatCompletionsData, ChatCompletionsOutput, Client, Model, StreamSink, ToolCall,
+    };
     use crate::domain::config::WorkingMode;
-    use crate::infra::client::{Client, SseHandler};
 
     use anyhow::{Result, bail};
 
@@ -373,7 +376,7 @@ mod tests {
         }
         async fn chat_completions_streaming(
             &self,
-            handler: &mut SseHandler,
+            handler: &mut dyn StreamSink,
             _data: ChatCompletionsData,
         ) -> Result<()> {
             let Some(reply) = &self.reply else {

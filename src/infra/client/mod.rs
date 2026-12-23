@@ -13,7 +13,7 @@ mod transport;
 
 pub use self::available_models::{sync_models, sync_models_report};
 pub use self::known_models::{check_clients, list_available_models, list_models, retrieve_model};
-pub use self::pipeline::{Client, init_client};
+pub use self::pipeline::init_client;
 pub use self::providers::{
     API_KEY, endpoint_names, list_client_types, privacy_note, providers_with_key, setup_prompts,
 };

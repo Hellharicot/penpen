@@ -1,17 +1,16 @@
 //! Assembles the pieces of a streamed reply: reasoning, text, tool calls and usage.
-use crate::domain::client::ToolCall;
-use crate::infra::client::SseHandler;
+use crate::domain::client::{StreamSink, ToolCall};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 pub struct StreamWriter<'a> {
-    handler: &'a mut SseHandler,
+    handler: &'a mut dyn StreamSink,
     thinking: ThinkingBlock,
 }
 
 impl<'a> StreamWriter<'a> {
-    pub fn new(handler: &'a mut SseHandler) -> Self {
+    pub fn new(handler: &'a mut dyn StreamSink) -> Self {
         Self {
             handler,
             thinking: Default::default(),

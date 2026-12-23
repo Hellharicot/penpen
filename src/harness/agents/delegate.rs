@@ -9,7 +9,8 @@ use crate::chat::{
     patch_messages_with_date,
 };
 use crate::domain::client::{
-    ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
+    ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
+    StreamSink,
 };
 use crate::domain::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
@@ -449,7 +450,7 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
 }
 
 async fn subagent_stream_once(
-    client: &dyn crate::infra::client::Client,
+    client: &dyn Client,
     config: &AppContext,
     data: ChatCompletionsData,
     abort_signal: Option<AbortSignal>,
@@ -490,7 +491,7 @@ async fn wait_optional_abort(abort_signal: &Option<AbortSignal>) {
 
 /// Streams when the global `stream` flag is on. Transient errors are retried.
 async fn subagent_chat_completions(
-    client: &dyn crate::infra::client::Client,
+    client: &dyn Client,
     config: &AppContext,
     role: &str,
     data: ChatCompletionsData,
@@ -1230,9 +1231,8 @@ mod tests {
         is_delegate_tool, json, patch_messages_with_date, resolve_subagent_model,
         subagent_chat_completions,
     };
-    use crate::domain::client::FunctionDeclaration;
+    use crate::domain::client::{Client, FunctionDeclaration, StreamSink};
     use crate::domain::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
-    use crate::infra::client::SseHandler;
 
     use anyhow::Context;
 
@@ -1292,7 +1292,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::infra::client::Client for FlakyThenOkClient {
+    impl Client for FlakyThenOkClient {
         fn model(&self) -> &Model {
             &self.model
         }
@@ -1310,7 +1310,7 @@ mod tests {
         }
         async fn chat_completions_streaming(
             &self,
-            _handler: &mut SseHandler,
+            _handler: &mut dyn StreamSink,
             _data: ChatCompletionsData,
         ) -> Result<()> {
             bail!("streaming not supported by the mock")
@@ -1362,7 +1362,7 @@ mod tests {
             calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         }
         #[async_trait::async_trait]
-        impl crate::infra::client::Client for Always400 {
+        impl Client for Always400 {
             fn model(&self) -> &Model {
                 &self.model
             }
@@ -1375,7 +1375,7 @@ mod tests {
             }
             async fn chat_completions_streaming(
                 &self,
-                _handler: &mut SseHandler,
+                _handler: &mut dyn StreamSink,
                 _data: ChatCompletionsData,
             ) -> Result<()> {
                 bail!("streaming not supported by the mock")
@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::infra::client::Client for NudgeThenFinishClient {
+    impl Client for NudgeThenFinishClient {
         fn model(&self) -> &Model {
             &self.model
         }
@@ -1504,7 +1504,7 @@ mod tests {
         }
         async fn chat_completions_streaming(
             &self,
-            _handler: &mut SseHandler,
+            _handler: &mut dyn StreamSink,
             _data: ChatCompletionsData,
         ) -> Result<()> {
             bail!("streaming not supported by the mock")
@@ -1576,7 +1576,7 @@ mod tests {
         max_rounds_before_nudge: i64,
         abort_signal: Option<AbortSignal>,
         current_date: &str,
-        client: &dyn crate::infra::client::Client,
+        client: &dyn Client,
     ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
         let model = client.model().clone();
         let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();

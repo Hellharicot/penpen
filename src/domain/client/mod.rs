@@ -5,12 +5,12 @@ pub mod stream_handler;
 pub mod thinking;
 pub mod tool;
 
-pub use self::client_io::{ChatCompletionsData, ChatCompletionsOutput};
+pub use self::client_io::{ChatCompletionsData, ChatCompletionsOutput, Client};
 pub use self::message::{
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
     extract_system_message,
 };
 pub use self::model::Model;
-pub use self::stream_handler::SseEvent;
+pub use self::stream_handler::{SseEvent, StreamSink};
 pub use self::thinking::SplitThinking;
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};

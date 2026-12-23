@@ -1,6 +1,23 @@
-//! What a client takes and returns.
+//! What a client takes and returns, and the port that talking to one implements.
 use super::message::Message;
+use super::model::Model;
+use super::stream_handler::StreamSink;
 use super::tool::{FunctionDeclaration, ToolCall};
+
+use anyhow::Result;
+
+#[async_trait::async_trait]
+pub trait Client: Sync + Send {
+    fn model(&self) -> &Model;
+
+    async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput>;
+
+    async fn chat_completions_streaming(
+        &self,
+        handler: &mut dyn StreamSink,
+        data: ChatCompletionsData,
+    ) -> Result<()>;
+}
 
 #[derive(Debug, Clone)]
 pub struct ChatCompletionsData {

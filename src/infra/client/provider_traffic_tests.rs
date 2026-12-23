@@ -12,9 +12,10 @@ use crate::domain::client::{
     MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseEvent,
     ToolCall, ToolResult,
 };
+use crate::domain::client::{Client, StreamSink};
 use crate::domain::config::providers::{ModelData, ProviderEntry};
 use crate::domain::config::settings::{ProviderSettings, Shared};
-use crate::infra::client::{Client, SseHandler, init_client};
+use crate::infra::client::{SseHandler, init_client};
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -128,7 +129,7 @@ async fn send_chat(
 
 async fn send_chat_streaming(
     client: &dyn Client,
-    handler: &mut SseHandler,
+    handler: &mut dyn StreamSink,
     data: ChatCompletionsData,
 ) -> Result<()> {
     client.chat_completions_streaming(handler, data).await

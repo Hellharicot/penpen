@@ -4,12 +4,13 @@ use super::providers::find_provider;
 use super::providers::provider::{Api, Provider};
 use super::providers::stream_writer::StreamWriter;
 use super::providers::wire_format::StreamParser;
-use super::stream_handler::SseHandler;
 use super::transport::extensions::{apply_extensions, merge};
 use super::transport::framing::sse_stream;
 use super::transport::request::into_builder;
 use super::transport::response::catch_error;
-use crate::domain::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
+use crate::domain::client::{
+    ChatCompletionsData, ChatCompletionsOutput, Client, Model, StreamSink,
+};
 use crate::domain::config::providers::{ModelData, ProviderEntry};
 use crate::domain::config::settings::{ProviderSettings, Shared};
 
@@ -21,19 +22,6 @@ use serde_json::{Map, Value};
 use std::time::Duration;
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[async_trait::async_trait]
-pub trait Client: Sync + Send {
-    fn model(&self) -> &Model;
-
-    async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput>;
-
-    async fn chat_completions_streaming(
-        &self,
-        handler: &mut SseHandler,
-        data: ChatCompletionsData,
-    ) -> Result<()>;
-}
 
 pub fn init_client(settings: &Shared<ProviderSettings>, model: Model) -> Result<Box<dyn Client>> {
     let settings = settings.read();
@@ -178,7 +166,7 @@ impl Client for ApiClient {
 
     async fn chat_completions_streaming(
         &self,
-        handler: &mut SseHandler,
+        handler: &mut dyn StreamSink,
         data: ChatCompletionsData,
     ) -> Result<()> {
         let data = self.with_model_defaults(data);

@@ -1,6 +1,6 @@
 //! Collects a streamed provider reply into events sent to the UI and a final completion output.
 use crate::base::AbortSignal;
-use crate::domain::client::{ChatCompletionsOutput, SseEvent, ToolCall};
+use crate::domain::client::{ChatCompletionsOutput, SseEvent, StreamSink, ToolCall};
 
 use anyhow::{Context, Result};
 use log::warn;
@@ -29,15 +29,6 @@ impl SseHandler {
         }
     }
 
-    pub fn text(&mut self, text: &str) -> Result<()> {
-        self.add(text, SseEvent::Text)
-    }
-
-    /// Reasoning, with its tags: in the text of the reply, but it can be hidden.
-    pub fn thinking(&mut self, text: &str) -> Result<()> {
-        self.add(text, SseEvent::Thinking)
-    }
-
     fn add(&mut self, text: &str, event: fn(String) -> SseEvent) -> Result<()> {
         if text.is_empty() {
             return Ok(());
@@ -56,37 +47,6 @@ impl SseHandler {
         Ok(())
     }
 
-    pub fn done(&mut self) {
-        let ret = self.sender.send(SseEvent::Done);
-        if ret.is_err() {
-            if self.abort_signal.aborted() {
-                return;
-            }
-            warn!("Failed to send SseEvent:Done");
-        }
-    }
-
-    pub fn tool_call(&mut self, call: ToolCall) -> Result<()> {
-        self.tool_calls.push(call);
-        Ok(())
-    }
-
-    pub fn abort(&self) -> AbortSignal {
-        self.abort_signal.clone()
-    }
-
-    pub fn usage(&mut self, input_tokens: u64, cached_tokens: u64, output_tokens: u64) {
-        self.usage = Some((input_tokens, cached_tokens, output_tokens));
-    }
-
-    pub fn cache_write(&mut self, extra: u64) {
-        self.cache_write_extra = extra;
-    }
-
-    pub fn cut(&mut self) {
-        self.is_cut = true;
-    }
-
     pub fn into_output(self) -> ChatCompletionsOutput {
         ChatCompletionsOutput {
             text: self.buffer,
@@ -97,5 +57,46 @@ impl SseHandler {
             cache_write_extra: self.cache_write_extra,
             is_cut: self.is_cut,
         }
+    }
+}
+
+impl StreamSink for SseHandler {
+    fn text(&mut self, text: &str) -> Result<()> {
+        self.add(text, SseEvent::Text)
+    }
+
+    fn thinking(&mut self, text: &str) -> Result<()> {
+        self.add(text, SseEvent::Thinking)
+    }
+
+    fn done(&mut self) {
+        let ret = self.sender.send(SseEvent::Done);
+        if ret.is_err() {
+            if self.abort_signal.aborted() {
+                return;
+            }
+            warn!("Failed to send SseEvent:Done");
+        }
+    }
+
+    fn tool_call(&mut self, call: ToolCall) -> Result<()> {
+        self.tool_calls.push(call);
+        Ok(())
+    }
+
+    fn abort(&self) -> AbortSignal {
+        self.abort_signal.clone()
+    }
+
+    fn usage(&mut self, input_tokens: u64, cached_tokens: u64, output_tokens: u64) {
+        self.usage = Some((input_tokens, cached_tokens, output_tokens));
+    }
+
+    fn cache_write(&mut self, extra: u64) {
+        self.cache_write_extra = extra;
+    }
+
+    fn cut(&mut self) {
+        self.is_cut = true;
     }
 }
