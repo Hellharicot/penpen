@@ -30,6 +30,8 @@ impl Session {
 }
 
 impl RoleLike for Session {
+    /// Builds a `Role` from the session's stored `role_prompt` (which is `#[serde(skip)]`)
+    /// without re-interpolating variables; `Role::parse` still trims surrounding whitespace.
     fn to_role(&self) -> Role {
         let role_name = self.role_name.as_deref().unwrap_or_default();
         let mut role = Role::parse(role_name, &self.role_prompt);
@@ -85,5 +87,23 @@ impl RoleLike for Session {
             self.use_tools = value;
             self.dirty = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+    use crate::domain::conversation::role::RoleLike;
+
+    #[test]
+    fn role_prompt_is_skipped_on_yaml_load_and_not_reinterpolated_by_to_role() {
+        let yaml = "model: openai:gpt-4o\nagent: legacy\nrole_prompt: \"cwd={{__cwd__}} now={{__now__}}\"\nmessages: []\n";
+        let mut session: Session = serde_yaml_ng::from_str(yaml).unwrap();
+        assert_eq!(session.role_prompt, "");
+
+        session.role_prompt = "  literal {{__cwd__}} {{__now__}}  ".into();
+        let role = session.to_role();
+        assert_eq!(role.name(), "legacy");
+        assert_eq!(role.prompt(), "literal {{__cwd__}} {{__now__}}");
     }
 }
