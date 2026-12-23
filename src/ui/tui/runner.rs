@@ -130,7 +130,7 @@ pub trait TuiQuitPlan: Send {
 }
 
 /// Opaque handle to a chat tab or CODE-mode conversation context, keeping `ui/` decoupled
-/// from `chat/` (and later `infra/chat/`).
+/// from `infra/chat/`.
 pub trait TuiContext: std::fmt::Debug + Send + Sync {
     fn settings(&self) -> &Settings;
     fn tab_title(&self) -> String;

@@ -767,8 +767,8 @@ fn find_forbidden_domain_imports(source: &str) -> Vec<(usize, String)> {
 
 fn ui_forbidden_paths_for(relative: &str) -> Vec<Vec<&'static str>> {
     // Module depth of `relative` under `src/`:
-    // - `chat/mod.rs` is `crate::chat` -> `super` is `crate` (depth 1).
-    // - `chat/foo.rs` is `crate::chat::foo` -> `super::super` is `crate` (depth 2).
+    // - `infra/mod.rs` is `crate::infra` -> `super` is `crate` (depth 1).
+    // - `infra/chat/foo.rs` is `crate::infra::chat::foo` -> `super::super::super` is `crate` (depth 3).
     let parts: Vec<&str> = relative.split('/').collect();
     let depth = if parts.last() == Some(&"mod.rs") {
         parts.len().saturating_sub(1)
@@ -907,4 +907,19 @@ fn domain_purity_scanner_handles_grouped_and_inline_paths() {
         fn msg() -> &'static str { "which std::fs tokio::spawn" }
     "#;
     assert!(find_forbidden_domain_imports(ok).is_empty());
+}
+
+/// Top-level `src/` stays strictly locked to the four hexagonal layers plus `main.rs`.
+#[test]
+fn src_top_level_contains_only_four_layers_and_main() {
+    let mut entries: Vec<String> = fs::read_dir(src_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        vec!["base", "domain", "infra", "main.rs", "ui"],
+        "src/ must contain only base/, domain/, infra/, ui/, and main.rs"
+    );
 }

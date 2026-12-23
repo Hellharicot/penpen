@@ -9,25 +9,21 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 | `main.rs` | The composition root: wires `base`, `domain`, `infra`, and `ui`, starts ACP, runs piped queries, or opens the TUI |
 | `base/` | Generic utilities and shared primitives (`abort_signal`, `activity`, `common`, `crypto`, `html_to_md`, `icons`, `path`, `style`): knows no other top-level folder |
 | `domain/` | Pure business types and ports (`client/`, `commands/`, `config/`, `conversation/`, `harness/`, `session/`, `tools/`, `ui_port.rs`), with no I/O: depends only on `base/` |
-| `infra/` | Infrastructure adapters (`acp/`, `client/`, `storage/`, `sys/`, `tools/`): implements domain ports, talks to providers, OS, filesystem, and network; never depends on `ui/` |
+| `infra/` | Infrastructure adapters (`acp/`, `chat/`, `client/`, `commands/`, `harness/`, `storage/`, `sys/`, `tools/`): implements domain ports, runs conversations/commands/CODE mode, talks to providers, OS, filesystem, and network; never depends on `ui/` |
 | `ui/` | User interface adapters (`cli.rs`, `mascot.rs`, `render/`, `spinner.rs`, `terminal.rs`, `tui/`): never depends on `infra/` |
-| `first_run.rs`, `model_picker.rs`, `completion.rs` | Composition-root wizards and shell completion callbacks wired in `main.rs` |
-| `commands/` | Interactive commands (`:agent`, `:session`, `:auto`…) and completion |
-| `chat/` | A conversation: agents, sessions, the input of a turn, the tools a model calls, `delegate` |
-| `harness/` | CODE mode: its agents and their tools, the blackboard, the phases, the tasks, the review |
 
 ## How a Message Goes
 
-1. **The TUI** (`ui/tui/`) reads a line. A command (`:agent coder`) runs in `commands/`; anything else is a message.
-2. **The input** (`chat/input.rs`) gathers the message, its attachments, and the role: the system prompt and settings of the agent or session in use (`chat/role.rs`).
-3. **The turn** (`chat/turn.rs`) asks the client for a reply, streamed when it can.
+1. **The TUI** (`ui/tui/`) reads a line. A command (`:agent coder`) runs in `infra/commands/`; anything else is a message.
+2. **The input** (`infra/chat/input.rs`) gathers the message, its attachments, and the role: the system prompt and settings of the agent or session in use (`domain/conversation/role.rs`).
+3. **The turn** (`infra/chat/turn.rs`) asks the client for a reply, streamed when it can.
 4. **The client** (`infra/client/`) finds the provider of the model. Its `WireFormat` writes the request in the provider's own API and reads its reply; `transport/` sends it.
-5. **Tool calls** in the reply run in `chat/tools.rs`: those of `infra/tools/`, those of CODE mode through `chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
+5. **Tool calls** in the reply run in `infra/chat/tools.rs`: those of `infra/tools/`, those of CODE mode through `infra::chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
 6. **The reply** is rendered by `ui/render/` as it arrives, then kept in the session, if there is one.
 
 With `penpen acp` (`infra/acp/`), the client takes the place of the TUI and of `ui/render/`. The conversation then has an `Editor` (`domain/conversation/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
 
-In CODE mode, the TUI sends messages to the pilot of the current phase (`harness/flow/pipeline.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`domain/harness/assets.rs`), and the exec loop runs the tasks one at a time (`harness/flow/pipeline.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
+In CODE mode, the TUI sends messages to the pilot of the current phase (`infra/harness/flow/pipeline.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`domain/harness/assets.rs`), and the exec loop runs the tasks one at a time (`infra/harness/flow/pipeline/task.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
 
 ## Where Things Are Kept
 
@@ -59,8 +55,9 @@ Everything is drawn as lines of styled spans (`base/style.rs`), colored by role:
 
 | Rule | Guarded by |
 | --- | --- |
+| `src/` contains only `base/`, `domain/`, `infra/`, `ui/`, and `main.rs` | `src_top_level_contains_only_four_layers_and_main` in `tests/architecture.rs` |
 | `src/domain/` stays pure: no I/O, runtime, logging, or adapter imports | `domain_has_no_io_or_adapter_imports` in `tests/architecture.rs` |
-| `chat/`, `commands/`, `harness/`, and `infra/` never import `crate::ui::*` | `logic_does_not_import_ui` in `tests/architecture.rs` |
+| `infra/` never imports `crate::ui::*` | `logic_does_not_import_ui` in `tests/architecture.rs` |
 | Every `mod.rs` holds only `mod` and `use` lines, with no logic or constants | `mod_rs_only_declares_modules_and_imports` in `tests/architecture.rs` |
 | No file uses a file above it, no two files depend on each other in a cycle, and `base`/`domain`/`infra`/`ui` respect strict hexagonal boundaries (with no exceptions) | `tests/coupling.rs`, run by developers and CI: `cargo test --test coupling -- --ignored` |
 | Only the terminal prints or prompts | `only_the_terminal_prints_or_prompts` |
