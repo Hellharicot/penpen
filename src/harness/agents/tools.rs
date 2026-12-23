@@ -1,9 +1,14 @@
 //! The harness side of the `NativeTools` socket: pilot logging, role caps and the
 //! dispatch of every harness tool.
+use crate::base::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
+use crate::base::{AbortSignal, IS_STDIN_TERMINAL, create_abort_signal};
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
-use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
-use crate::config::settings::{AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings};
-use crate::function::{Toolkit, truncate_tool_output_with};
+use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
+use crate::domain::config::settings::{
+    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
+};
+use crate::domain::function::{Toolkit, truncate_tool_output_with};
+use crate::domain::ui_port::{choose, confirm, say, show};
 use crate::harness::agents::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::agents::control::{eval_control_tool_in, is_control_tool};
@@ -23,25 +28,23 @@ use crate::harness::flow::approval::{ReplPrompter, UserPrompter};
 use crate::harness::flow::dev_state::dev_state;
 use crate::harness::flow::routing::{Caller, ask_caller};
 use crate::harness::logs::activity::log_event;
-use crate::harness::sandbox::command_runner::Job;
-use crate::harness::sandbox::edit::{Edit, is_edit_tool, is_ignored, risk};
-use crate::harness::sandbox::lsp::{
-    CODE_TOOLS, describe_code_tools, eval_code_tool, has_configured_language_servers, is_code_tool,
-    prepare_rename,
-};
-use crate::harness::sandbox::oracle::{
-    Decision, decide, describe_listed_commands, eval_git_diff, is_oracle_tool, names_branch,
-    run_command, touches_git_branch, verify_task,
-};
-use crate::harness::sandbox::snapshot::Snapshot;
-use crate::harness::sandbox::test_scope::undo_changes;
+use crate::harness::sandbox::oracle::{eval_git_diff, verify_task};
+use crate::harness::sandbox::test_scope::{edit_adds_tests, undo_changes};
 use crate::harness::sandbox::tester::TesterCopy;
 use crate::harness::workspace::commit::task_scope;
 use crate::harness::workspace::git::{BranchGuard, CommitType, conventional_subject, repo_root};
 use crate::harness::workspace::project::project_harness_dir;
-use crate::utils::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, select_menu};
+use crate::infra::tools::command_runner::Job;
+use crate::infra::tools::edit::{Edit, is_edit_tool, is_ignored, risk};
+use crate::infra::tools::lsp::{
+    CODE_TOOLS, describe_code_tools, eval_code_tool, has_configured_language_servers, is_code_tool,
+    prepare_rename,
+};
+use crate::infra::tools::shell::{
+    Decision, decide, describe_listed_commands, is_oracle_tool, names_branch, run_command,
+    touches_git_branch,
+};
+use crate::infra::tools::snapshot::Snapshot;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -365,10 +368,10 @@ fn is_question(call: &ToolCall) -> bool {
 /// The penguin is surprised: someone needs the user.
 fn print_intervention_banner(context: &AppContext, message: &str) {
     let speaker = speaker(context);
-    if crate::utils::mascot::is_shown() {
+    if crate::domain::ui_port::is_mascot_shown() {
         show!();
-        let eye = crate::utils::mascot::Eye::Surprised;
-        crate::utils::ui::mascot_say(eye, ' ', &format!("{speaker} {message}"));
+        let eye = crate::domain::ui_port::Eye::Surprised;
+        crate::domain::ui_port::mascot_say(eye, ' ', &format!("{speaker} {message}"));
         return;
     }
     show!("\n───── INTERVENTION REQUIRED ─────");
@@ -390,10 +393,10 @@ fn can_use_run_write(context: &AppContext) -> bool {
 
 fn rewrite_dotfile_error(err: anyhow::Error, can_use_run_write: bool) -> anyhow::Error {
     let text = err.to_string();
-    if !text.contains(crate::harness::sandbox::dotfiles::REFUSED) {
+    if !text.contains(crate::infra::tools::dotfiles::REFUSED) {
         return err;
     }
-    anyhow::anyhow!(crate::harness::sandbox::dotfiles::read_refusal_message(
+    anyhow::anyhow!(crate::infra::tools::dotfiles::read_refusal_message(
         &text,
         can_use_run_write
     ))
@@ -780,7 +783,7 @@ async fn edit(
 /// Nothing to ask: nothing of the user's is there.
 fn edit_copy(copy: &TesterCopy, call: &ToolCall) -> Result<Value> {
     let edit = Edit::prepare(copy.root(), &call.name, &call.arguments)?;
-    if !edit.adds_tests(copy.original())? {
+    if !edit_adds_tests(&edit, copy.original())? {
         bail!(
             "You may only add tests: no line of the branch changes, nor of its tests. Add a file \
              or a test next to them. If the program or a test is wrong, do not fix it: report it, \
@@ -890,7 +893,7 @@ async fn delegate(
     let caller = Caller::listen();
     let forward_abort = async {
         if let Some(ref outer) = abort_signal {
-            crate::utils::wait_abort_signal(outer).await;
+            crate::base::wait_abort_signal(outer).await;
             signal.set_ctrlc();
         }
         std::future::pending::<()>().await
@@ -918,7 +921,7 @@ async fn delegate(
         return to_output(result);
     }
     let pilot = current_pilot(context).unwrap_or_default();
-    crate::utils::ui::start_line();
+    crate::domain::ui_port::start_line();
     // Only those that work on a task keep a session.
     let is_kept = call.arguments["task_id"].is_string();
     let (kept, again) = match is_kept {
@@ -964,7 +967,7 @@ async fn eval_shell_command(
         Decision::Run(plan) => (Ok(plan), None),
         Decision::Refuse(reason) => {
             let reason = if call.name == "run_read" {
-                crate::harness::sandbox::dotfiles::read_refusal_message(
+                crate::infra::tools::dotfiles::read_refusal_message(
                     &reason,
                     can_use_run_write(context),
                 )
@@ -1140,9 +1143,9 @@ async fn ask_authorization(
         ),
     );
     let decision = spawn_blocking(move || {
-        select_menu(
+        choose(
             &format!("{tool}: allow this command to run?"),
-            vec![
+            &[
                 // First, as Enter picks it.
                 format!("{REFUSE} Refuse"),
                 format!("{ACCEPT} Run it"),
@@ -1163,13 +1166,14 @@ mod tests {
     use super::{
         Caller, HarnessTools, ask_commit, describe_backlog_change, is_test_run, names_branch,
     };
+    use crate::base::create_abort_signal;
     use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
-    use crate::client::ToolCall;
-    use crate::config::settings::{AskBefore, Settings};
+    use crate::domain::client::ToolCall;
+    use crate::domain::config::settings::{AskBefore, Settings};
     use crate::harness::flow::dev_state::dev_state_mut;
     use crate::harness::flow::routing::is_caller_asked;
     use crate::harness::test_support::CWD_TEST_LOCK;
-    use crate::utils::{create_abort_signal, git};
+    use crate::infra::sys::git;
 
     use serde_json::{Value, json};
 
@@ -1346,7 +1350,7 @@ mod tests {
                 whole += page["diff"].as_str().unwrap();
                 assert!(whole.len() < 100_000, "{page}");
             }
-            let (_, expected, _) = crate::utils::git(&["diff", "HEAD"]).unwrap();
+            let (_, expected, _) = crate::infra::sys::git(&["diff", "HEAD"]).unwrap();
             assert_eq!(whole.trim_end(), expected.trim_end());
             let past = read(json!({"from_line": 99_999}))["error"].to_string();
             assert!(past.contains("lines"), "{past}");
@@ -1843,7 +1847,7 @@ mod tests {
             assert!(error.contains(expected), "{pilot}: {error}");
         }
         // A server entry with empty `languages` also rejects `outline_file`.
-        let empty_lang: crate::config::settings::LanguageServerConfig =
+        let empty_lang: crate::domain::config::settings::LanguageServerConfig =
             serde_json::from_value(json!({"command": "x", "languages": {}})).unwrap();
         config.settings.harness.write().language_servers = vec![empty_lang];
         dev_state_mut(&mut config.conversation.write()).pilot = Some("_explorer".to_string());
@@ -2027,10 +2031,10 @@ mod tests {
         for name in crate::harness::agents::assets::HARNESS_TOOLS {
             let internal = crate::harness::agents::control::is_control_tool(name)
                 || crate::harness::agents::blackboard_tools::is_blackboard_tool(name)
-                || crate::harness::sandbox::oracle::is_oracle_tool(name)
+                || crate::infra::tools::shell::is_oracle_tool(name)
                 || crate::harness::agents::delegate::is_delegate_tool(name)
                 || super::is_edit_tool(name)
-                || crate::harness::sandbox::lsp::is_code_tool(name)
+                || crate::infra::tools::lsp::is_code_tool(name)
                 || ["web_search", "web_fetch"].contains(&name);
             assert!(internal, "harness tool `{name}` not dispatched internally");
         }
@@ -2056,7 +2060,7 @@ mod tests {
     }
     #[test]
     fn auto_modes_enforce_test_yes_man_and_yolo_boundaries() {
-        use crate::config::settings::AutoMode;
+        use crate::domain::config::settings::AutoMode;
 
         in_repository("auto-modes", |dir| {
             std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();

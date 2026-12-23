@@ -1,11 +1,12 @@
 //! What goes with a message besides its text: files, directories, URLs, the output of
 //! commands, and the last reply.
-use crate::chat::AppContext;
-use crate::utils::ui::say;
-use crate::utils::{
-    AbortSignal, InputFile, MEDIA_URL_EXTENSION, SHELL, abortable_run_with_spinner, base64_encode,
-    estimate_token_length, fetch_with_loaders, get_patch_extension, is_loader_protocol, is_url,
-    list_input_files, load_file, load_protocol_path, resolve_home_dir, sha256,
+use crate::base::{
+    InputFile, base64_encode, estimate_token_length, get_patch_extension, is_url, list_input_files,
+    resolve_home_dir, sha256,
+};
+use crate::infra::sys::{
+    MEDIA_URL_EXTENSION, SHELL, fetch_with_loaders, is_loader_protocol, load_file,
+    load_protocol_path,
 };
 
 use anyhow::{Context, Result, bail};
@@ -41,36 +42,6 @@ struct Document {
 }
 
 impl Attachments {
-    /// Loads them, and says what was loaded.
-    async fn load_with_spinner(
-        config: &AppContext,
-        sources: Vec<String>,
-        abort_signal: AbortSignal,
-    ) -> Result<Self> {
-        let loading = Self::load(config, sources);
-        let loaded = abortable_run_with_spinner(loading, "Loading files", abort_signal).await?;
-        say!(Dim, "{}", loaded.summary());
-        Ok(loaded)
-    }
-
-    /// Adds these to the next message.
-    pub async fn attach(
-        config: &AppContext,
-        sources: Vec<String>,
-        abort_signal: AbortSignal,
-    ) -> Result<()> {
-        let added = Self::load_with_spinner(config, sources, abort_signal).await?;
-        let mut conversation = config.conversation.write();
-        if conversation.working_mode.is_dev() {
-            added.check_text_only()?;
-        }
-        match conversation.attachments.as_mut() {
-            Some(attachments) => attachments.extend(added),
-            None => conversation.attachments = Some(added),
-        }
-        Ok(())
-    }
-
     pub fn extend(&mut self, added: Self) {
         let is_new = |v: &Document| !self.documents.iter().any(|old| old.path == v.path);
         let documents: Vec<_> = added.documents.into_iter().filter(is_new).collect();
@@ -136,7 +107,7 @@ impl Attachments {
     /// With `lines`, only these, from 1.
     pub async fn attach_file(
         &mut self,
-        config: &AppContext,
+        loaders: &HashMap<String, String>,
         path: &Path,
         lines: Option<(usize, usize)>,
     ) -> Result<()> {
@@ -146,8 +117,7 @@ impl Attachments {
             self.sources.push(name);
             return Ok(());
         }
-        let loaders = config.settings.files.read().loaders.clone();
-        let mut contents = load_file(&loaders, &name)
+        let mut contents = load_file(loaders, &name)
             .await
             .with_context(|| format!("Unable to read file '{name}'"))?;
         if let Some((start, end)) = lines {
@@ -188,21 +158,24 @@ impl Attachments {
         Ok(self.message(text))
     }
 
-    fn check_text_only(&self) -> Result<()> {
+    pub(super) fn check_text_only(&self) -> Result<()> {
         if !self.medias.is_empty() {
             bail!("The agents of CODE mode cannot take images");
         }
         Ok(())
     }
 
-    pub async fn load(config: &AppContext, sources: Vec<String>) -> Result<Self> {
-        let loaders = config.settings.files.read().loaders.clone();
+    pub async fn load_with(
+        loaders: &HashMap<String, String>,
+        last_reply: Option<String>,
+        sources: Vec<String>,
+    ) -> Result<Self> {
         let mut loaded = Self::default();
         let mut seen = IndexSet::new();
         for source in sources {
             let mut source = source;
             let mut full_source = source.clone();
-            if is_path(&loaders, &source) {
+            if is_path(loaders, &source) {
                 source = resolve_home_dir(&source);
                 let full_path = std::path::absolute(&source)
                     .with_context(|| format!("Invalid path '{source}'"))?;
@@ -210,7 +183,7 @@ impl Attachments {
             }
             if seen.insert(full_source) {
                 loaded
-                    .add(config, &loaders, &source)
+                    .add(loaders, &last_reply, &source)
                     .await
                     .with_context(|| format!("Failed to load '{source}'"))?;
             }
@@ -221,12 +194,12 @@ impl Attachments {
 
     async fn add(
         &mut self,
-        config: &AppContext,
         loaders: &HashMap<String, String>,
+        last_reply: &Option<String>,
         source: &str,
     ) -> Result<()> {
         if source == "%%" {
-            self.last_reply = last_reply(config);
+            self.last_reply = last_reply.clone();
             if self.last_reply.is_none() {
                 bail!("No last reply found");
             }
@@ -317,7 +290,7 @@ impl Attachments {
         parts.join("\n")
     }
 
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         let count = |n: usize, name: &str| match n {
             0 => None,
             1 => Some(format!("1 {name}")),
@@ -374,15 +347,6 @@ fn run_shell_command(command: &str) -> String {
     text
 }
 
-fn last_reply(config: &AppContext) -> Option<String> {
-    let conversation = config.conversation.read();
-    let last = conversation.last_message.as_ref()?;
-    match last.output.is_empty() {
-        false => Some(last.output.clone()),
-        true => last.input.last_reply().map(|v| v.to_string()),
-    }
-}
-
 fn is_image(path: &str) -> bool {
     get_patch_extension(path).is_some_and(|v| IMAGE_EXTS.contains(&v.as_str()))
 }
@@ -413,8 +377,8 @@ pub fn resolve_data_url(data_urls: &HashMap<String, String>, data_url: String) -
 #[cfg(test)]
 mod tests {
     use super::Attachments;
-    use crate::chat::{AppContext, Input};
 
+    use std::collections::HashMap;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -440,7 +404,7 @@ mod tests {
 
     async fn load(dir: &Path, sources: &[&str]) -> anyhow::Result<Attachments> {
         let sources = sources.iter().map(|v| dir.join(v).display().to_string());
-        Attachments::load(&AppContext::default(), sources.collect()).await
+        Attachments::load_with(&HashMap::new(), None, sources.collect()).await
     }
 
     fn names(dir: &Path, loaded: &Attachments) -> Vec<String> {
@@ -487,23 +451,6 @@ mod tests {
             let err = load(&dir, &[missing]).await.unwrap_err();
             assert!(format!("{err:#}").contains(missing), "{err:#}");
         }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_text_comes_before_what_is_attached() {
-        let dir = project("attach-text");
-        let path = dir.join("Cargo.toml").display().to_string();
-        let config = AppContext::default();
-        let loaded = Attachments::load(&config, vec![path.clone(), path.clone()]);
-        let loaded = loaded.await.unwrap();
-        let input = Input::with_attachments(&config, "explain", loaded.clone());
-        assert_eq!(
-            input.text(),
-            format!("explain\n\n============ FILE: {path} ============\n[package]")
-        );
-        assert_eq!(input.raw(), format!(":file {path} -- explain"));
-        assert_eq!(loaded.message(""), "\n[package]");
         fs::remove_dir_all(dir).unwrap();
     }
 }

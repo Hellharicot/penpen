@@ -1,5 +1,6 @@
-use crate::chat::{Conversation, Input};
-use crate::client::ToolResult;
+use crate::chat::Conversation;
+use crate::chat::input_data::InputData;
+use crate::domain::client::ToolResult;
 
 use anyhow::Result;
 
@@ -12,7 +13,7 @@ const CANCELLED: &str = "(The user stopped this reply.)";
 
 #[derive(Debug, Clone)]
 pub struct LastMessage {
-    pub input: Input,
+    pub input: InputData,
     pub output: String,
     pub continuous: bool,
     /// It has no answer, and is not in the session: `:retry` sends it again as it is.
@@ -20,7 +21,7 @@ pub struct LastMessage {
 }
 
 impl LastMessage {
-    pub fn new(input: Input, output: String) -> Self {
+    pub fn new(input: InputData, output: String) -> Self {
         Self {
             input,
             output,
@@ -29,19 +30,18 @@ impl LastMessage {
         }
     }
 
-    /// What `:retry` sends.
-    pub fn to_retry(&self) -> Input {
+    /// What `:retry` sends (pass to `Input::from_data` with `refresh = true`).
+    pub fn to_retry_data(&self) -> InputData {
         let mut input = self.input.clone();
-        match self.is_unanswered {
-            true => input.refresh_role(),
-            false => input.set_regenerate(),
+        if !self.is_unanswered {
+            input.set_regenerate();
         }
         input
     }
 }
 
 impl Conversation {
-    pub fn before_chat_completion(&mut self, input: &Input) -> Result<()> {
+    pub fn before_chat_completion(&mut self, input: &InputData) -> Result<()> {
         self.last_message = Some(LastMessage {
             is_unanswered: true,
             ..LastMessage::new(input.clone(), String::new())
@@ -50,7 +50,7 @@ impl Conversation {
     }
 
     /// The turn failed. What its tools did is done, so the model must still know of it.
-    pub fn keep_failed_turn(&mut self, input: &Input) -> Result<()> {
+    pub fn keep_failed_turn(&mut self, input: &InputData) -> Result<()> {
         if input.tool_rounds().is_empty() {
             return Ok(());
         }
@@ -64,14 +64,14 @@ impl Conversation {
     }
 
     /// The user stopped the reply: what they said, and what they saw of the answer, stay.
-    pub fn keep_cancelled_turn(&mut self, input: &Input, answer: &str) -> Result<()> {
+    pub fn keep_cancelled_turn(&mut self, input: &InputData, answer: &str) -> Result<()> {
         let output = format!("{answer}\n\n{CANCELLED}");
         self.save_message(input, output.trim_start())
     }
 
     pub fn after_chat_completion(
         &mut self,
-        input: &Input,
+        input: &InputData,
         output: &str,
         tool_results: &[ToolResult],
     ) -> Result<()> {
@@ -88,7 +88,7 @@ impl Conversation {
         }
     }
 
-    pub(in crate::chat) fn save_message(&mut self, input: &Input, output: &str) -> Result<()> {
+    pub(in crate::chat) fn save_message(&mut self, input: &InputData, output: &str) -> Result<()> {
         if let Some(session) = input.session_mut(&mut self.session) {
             session.add_message(input.exchange(), output)?;
         }

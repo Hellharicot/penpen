@@ -1,8 +1,8 @@
 //! What the shell offers after an option, such as your models after `--model`. The shell
 //! asks PenPen itself, with the `COMPLETE` environment variable, so nothing can be outdated.
 use crate::chat::{Conversation, list_agents};
-use crate::client::list_models;
-use crate::config::file::load_settings;
+use crate::infra::client::list_models;
+use crate::infra::storage::file::load_settings;
 
 use clap_complete::engine::CompletionCandidate;
 

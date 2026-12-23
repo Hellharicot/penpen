@@ -1,8 +1,8 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, RoleLike};
-use crate::client::is_debug;
-use crate::config::{log_config, paths};
-use crate::function::search_provider;
+use crate::infra::client::is_debug;
+use crate::infra::storage::{log_config, paths};
+use crate::infra::tools::web_search::search_provider;
 
 use anyhow::Result;
 
@@ -96,7 +96,7 @@ impl Conversation {
             ),
             (
                 "reasoning",
-                crate::utils::reasoning_level(role.model().reasoning()),
+                crate::base::reasoning_level(role.model().reasoning()),
             ),
             (
                 "save_session",

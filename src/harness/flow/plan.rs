@@ -6,11 +6,11 @@
 //! - What it asks (audit gate, or questions from `_auditor` / `_planner`) queues like the
 //!   build lane (`Alt+A` / `:answer`).
 //! - `:stop plan` stops it, and `:resume plan` starts it again from where it was.
+use crate::base::{AbortSignal, create_abort_signal};
 use crate::chat::AppContext;
 use crate::harness::flow::lanes;
-use crate::harness::flow::turns::{self, LaneUi};
+use crate::harness::flow::turns;
 use crate::harness::lane::Lane;
-use crate::utils::{AbortSignal, create_abort_signal};
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -59,9 +59,7 @@ where
         return Ok(false);
     }
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    if !crate::utils::ui::is_tui() {
-        crate::utils::ui::set_ui(Box::new(LaneUi));
-    }
+    turns::install_lane_ui();
     let signal = create_abort_signal();
     turns::set_signal(Lane::Plan, signal.clone());
     *ACTIVE_INCREMENT.lock() = increment;

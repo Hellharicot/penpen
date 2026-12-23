@@ -1,5 +1,6 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::client::{Model, list_models};
+use crate::domain::client::Model;
+use crate::infra::client::{list_models, retrieve_model};
 
 use anyhow::Result;
 
@@ -89,7 +90,7 @@ impl Conversation {
                 return model.clone();
             }
         }
-        match Model::retrieve_model(&self.settings.providers.read(), id) {
+        match retrieve_model(&self.settings.providers.read(), id) {
             Ok(model) if model.id() == id => {
                 *self.base_model_cache.write().unwrap() = Some(model.clone());
                 model
@@ -187,7 +188,7 @@ impl Conversation {
     }
 
     pub fn set_model(&mut self, model_id: &str) -> Result<()> {
-        let model = Model::retrieve_model(&self.settings.providers.read(), model_id)?;
+        let model = retrieve_model(&self.settings.providers.read(), model_id)?;
         match self.role_like_mut() {
             Some(role_like) => role_like.set_model(model),
             None => {

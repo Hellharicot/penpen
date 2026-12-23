@@ -1,22 +1,14 @@
+use crate::base::{get_env_name, list_file_names};
 use crate::chat::session::{
-    QuitAction, QuitKind, SOME_WITHOUT_PRICE, Session, SessionQuitPlan, check_session_name,
-    dated_name,
+    QuitAction, QuitKind, SOME_WITHOUT_PRICE, SessionQuitPlan, check_session_name, dated_name,
 };
-use crate::chat::{
-    AppContext, Conversation, Input, Request, Role, RoleLike, TokenUsage, chat_completions,
-};
-use crate::client::{MessageContent, MessageRole, Model, init_client};
-use crate::config::paths;
+use crate::chat::{Conversation, TokenUsage};
+use crate::infra::storage::paths;
 
-use crate::utils::icons::WORKING;
-use crate::utils::{get_env_name, list_file_names, strip_think_tag};
-
-use anyhow::{Context, Error, Result, bail};
-use log::warn;
+use anyhow::{Error, Result, bail};
 
 use std::env;
 use std::path::{Path, PathBuf};
-const MAX_TRANSCRIPT_TOOL_CHARS: usize = 600;
 
 /// The session operation prepared for one conversation during a process quit.
 ///
@@ -55,145 +47,6 @@ impl ConversationQuitPlan {
             .as_ref()
             .is_some_and(|plan| matches!(plan.action, QuitAction::Cancel(_)))
     }
-}
-
-pub(in crate::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
-"turn N TOOL:" lines are the tool calls that ran, with their results, shortened.
-Extract only the current state needed to resume work without re-reading prior turns. Keep the latest valid state; drop abandoned plans, resolved errors, duplicates.
-Preserve verbatim: file paths, symbol names, CLI commands, config keys, active error messages. Line numbers only in NEXT.
-Output ONLY bullet lines, one concise clause per bullet, tags in this order, omit empty tags:
-- INTENT: why the user wants this (stable across pivots)
-- GOAL: immediate target of the current step
-- FACTS: confirmed constants (paths, signatures, versions, observed behavior)
-- CONSTRAINTS: active rules and strict negations
-- DONE: changes confirmed by an executed tool call, diff, or test output
-- NEXT: remaining tasks, unverified edits, active errors
-No prose, no headers, no other text. Wrap the bullets in <session_state>…</session_state>.
-"#;
-
-pub(in crate::chat) const MERGE_PROMPT: &str = r#"You merge two state blocks into one. Block A (older) and block B (newer) follow inside <block_a>…</block_a> and <block_b>…</block_b>.
-Rules per tag: INTENT keep A unless B explicitly shifts it; GOAL keep only B's; FACTS dedupe, on conflict for the same symbol/file/value keep B; CONSTRAINTS keep both unless B revokes one; DONE keep A+B unless B reverted an item; NEXT drop A items present in B's DONE or dropped by B, keep the rest, add B's.
-Output ONLY bullet lines with the same tags and order as the compression format (- INTENT:, - GOAL:, - FACTS:, - CONSTRAINTS:, - DONE:, - NEXT:), omit empty tags. No prose.
-"#;
-
-pub(in crate::chat) const SESSION_STATE_OPEN_TAG: &str = "<session_state>";
-pub(in crate::chat) const SESSION_STATE_CLOSE_TAG: &str = "</session_state>";
-
-/// Extracts the first `<session_state>…</session_state>` block of a text
-/// (tags included), or `None` when the text holds no complete block.
-pub(in crate::chat) fn extract_session_state_block(text: &str) -> Option<&str> {
-    let open = text.find(SESSION_STATE_OPEN_TAG)?;
-    let rest = &text[open + SESSION_STATE_OPEN_TAG.len()..];
-    let end = rest.find(SESSION_STATE_CLOSE_TAG)?;
-    Some(&text[open..open + SESSION_STATE_OPEN_TAG.len() + end + SESSION_STATE_CLOSE_TAG.len()])
-}
-
-/// Formats session messages as a transcript for the compression prompt:
-/// one line per message, `turn N USER:` / `turn N ASSISTANT:` (turns share N), and
-/// `turn N TOOL:` for each call, shortened. System messages are skipped.
-pub(in crate::chat) fn format_compress_transcript(messages: &[crate::client::Message]) -> String {
-    let mut lines = Vec::new();
-    let mut turn = 0usize;
-    for message in messages {
-        if let MessageContent::ToolCalls(round) = &message.content {
-            if !round.text.is_empty() {
-                lines.push(format!("turn {turn} ASSISTANT: {}", round.text));
-            }
-            for result in &round.tool_results {
-                lines.push(format!(
-                    "turn {turn} TOOL: {} {} -> {}",
-                    result.call.name,
-                    shorten(&result.call.arguments.to_string()),
-                    shorten(&result.output.to_string())
-                ));
-            }
-            continue;
-        }
-        match message.role {
-            MessageRole::User => {
-                turn += 1;
-                lines.push(format!("turn {turn} USER: {}", message.content.to_text()));
-            }
-            MessageRole::Assistant => {
-                lines.push(format!(
-                    "turn {turn} ASSISTANT: {}",
-                    message.content.to_text()
-                ));
-            }
-            _ => {}
-        }
-    }
-    lines.join("\n")
-}
-
-/// Enough to tell what was done.
-fn shorten(text: &str) -> String {
-    match text.char_indices().nth(MAX_TRANSCRIPT_TOOL_CHARS) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_string(),
-    }
-}
-
-/// Wraps a summary in `<session_state>…</session_state>` (idempotent).
-pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
-    let trimmed = summary.trim();
-    if trimmed.starts_with(SESSION_STATE_OPEN_TAG) && trimmed.ends_with(SESSION_STATE_CLOSE_TAG) {
-        return trimmed.to_string();
-    }
-    format!("{SESSION_STATE_OPEN_TAG}\n{trimmed}\n{SESSION_STATE_CLOSE_TAG}")
-}
-
-fn prompt_of(role: Option<&str>, default: &str) -> Result<String> {
-    match role {
-        Some(agent) => Conversation::agent_prompt(agent),
-        None => Ok(default.to_string()),
-    }
-}
-
-/// Calls the compression model on `input`: with the dedicated `compress_model`
-/// when set, otherwise the default chat model.
-async fn call_compress_model(
-    config: &AppContext,
-    compress_model: &Option<String>,
-    input: &Input,
-) -> Result<String> {
-    let client = match compress_model.as_deref() {
-        Some(model_id) => {
-            let model = Model::retrieve_model(&config.settings.providers.read(), model_id)
-                .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
-            init_client(&config.settings.providers, model)?
-        }
-        None => input.create_client()?,
-    };
-    let output = chat_completions(&*client, input).await?;
-    let spent =
-        config
-            .conversation
-            .write()
-            .record_request(Request::Compression, client.model(), &output);
-    if let Some(spent) = spent {
-        let cache_pct = if spent.input_tokens == 0 {
-            0.0
-        } else {
-            spent.cached_tokens as f64 / spent.input_tokens as f64 * 100.0
-        };
-        let mut detail = format!("compress, cache {cache_pct:.0}%");
-        if spent.has_unknown_cost {
-            detail.push_str(crate::utils::activity::WITHOUT_PRICE);
-        }
-        crate::chat::activity::log_event(
-            config,
-            "llm_round",
-            "",
-            &detail,
-            &client.model().id(),
-            spent.input_tokens,
-            spent.cached_tokens,
-            spent.output_tokens,
-            spent.cost_usd,
-        );
-    }
-    Ok(strip_think_tag(&output.text).to_string())
 }
 
 fn list_sessions_in(dir: &Path) -> Vec<String> {
@@ -236,13 +89,13 @@ impl Conversation {
             self.exit_session()?;
         }
         let session = match session_name {
-            None => Session::new(self, None),
+            None => self.new_session(None),
             Some(name) => {
                 let session_path = self.session_file(name);
                 if !session_path.exists() {
-                    Session::new(self, Some(name))
+                    self.new_session(Some(name))
                 } else {
-                    Session::load(self, name, &session_path)?
+                    self.load_session(name, &session_path)?
                 }
             }
         };
@@ -254,7 +107,7 @@ impl Conversation {
 
     /// A session that is never saved, and leaves the saved ones as they are.
     pub fn start_unsaved_session(&mut self) {
-        let mut session = Session::new(self, None);
+        let mut session = self.new_session(None);
         session.set_save_session(Some(false));
         self.session = Some(session);
         self.settings.apply_default_auto_mode(self.working_mode);
@@ -264,7 +117,7 @@ impl Conversation {
     /// `:stats`: the totals of the session, or of CODE mode, each with what the last turn
     /// added as `(+...)`, then the context.
     pub fn usage_stats(&self) -> Result<String> {
-        use super::usage::{cache_hit_rate, cost_delta, format_cost, token_delta};
+        use crate::chat::usage::{cache_hit_rate, cost_delta, format_cost, token_delta};
         let delta = self.last_turn_usage.as_ref();
         let with_delta = |value: u64, field: fn(&TokenUsage) -> u64| match delta {
             Some(turn) => format!("{value} ({})", token_delta(field(turn))),
@@ -410,7 +263,7 @@ impl Conversation {
                     Some(existing) => existing.to_string(),
                     None if self.working_mode.is_repl() => {
                         let Some(chosen) =
-                            crate::utils::ui::ask_valid("Session name:", check_session_name)
+                            crate::domain::ui_port::ask_valid("Session name:", check_session_name)
                         else {
                             bail!("The session was not saved");
                         };
@@ -454,102 +307,6 @@ impl Conversation {
         list_file_names(self.sessions_dir().join("_"), ".yaml")
     }
 
-    pub fn maybe_compress_session(config: AppContext) {
-        let mut need_compress = false;
-        {
-            let mut config = config.conversation.write();
-            let compress_threshold = config.settings.sessions.read().compress_threshold;
-            if let Some(session) = config.session.as_mut()
-                && session.need_compress(compress_threshold)
-            {
-                session.set_compressing(true);
-                need_compress = true;
-            }
-        };
-        if !need_compress {
-            return;
-        }
-        let text = format!("{WORKING} Compressing the session.");
-        crate::utils::ui::show!();
-        crate::utils::ui::note(crate::utils::ui::Kind::Dim, &text);
-        tokio::spawn(async move {
-            if let Err(err) = Conversation::compress_session(&config).await {
-                warn!("Failed to compress the session: {err}");
-            }
-            if let Some(session) = config.conversation.write().session.as_mut() {
-                session.set_compressing(false);
-            }
-        });
-    }
-
-    pub async fn compress_session(config: &AppContext) -> Result<()> {
-        let (messages, compressed_messages, session_keep_last, session_merge) = {
-            let conversation = config.conversation.read();
-            let session = match conversation.session.as_ref() {
-                Some(session) => {
-                    if !session.has_user_messages() {
-                        bail!("No need to compress since there are no messages in the session")
-                    }
-                    session
-                }
-                None => bail!("No session"),
-            };
-            (
-                session.messages().to_vec(),
-                session.compressed_messages().to_vec(),
-                session.compress_keep_last(),
-                session.compress_merge(),
-            )
-        };
-
-        let (default_keep_last, default_merge, threshold) = {
-            let sessions = config.settings.sessions.read();
-            (
-                sessions.compress_keep_last,
-                sessions.compress_merge,
-                sessions.compress_threshold,
-            )
-        };
-        let keep_last = session_keep_last.unwrap_or(default_keep_last);
-        let compress_merge = session_merge.unwrap_or(default_merge);
-        let fallback_model = config.conversation.read().extract_role().model().clone();
-        let before = fallback_model.total_tokens(&messages);
-
-        let merged_block = summarize_for_compression(
-            config,
-            &messages,
-            &compressed_messages,
-            &fallback_model,
-            compress_merge,
-        )
-        .await?;
-
-        let after = if let Some(session) = config.conversation.write().session.as_mut() {
-            session.compress(merged_block, keep_last);
-            Some(fallback_model.total_tokens(session.messages()))
-        } else {
-            None
-        };
-        if let Some(after) = after {
-            let delta = after as isize - before as isize;
-            crate::chat::activity::log_event(
-                config,
-                "compress",
-                "",
-                &format!(
-                    "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
-                ),
-                &fallback_model.id(),
-                0,
-                0,
-                0,
-                0.0,
-            );
-        }
-        config.conversation.write().discontinuous_last_message();
-        Ok(())
-    }
-
     pub fn is_compressing_session(&self) -> bool {
         self.session
             .as_ref()
@@ -558,140 +315,22 @@ impl Conversation {
     }
 }
 
-pub(crate) async fn summarize_for_compression(
-    config: &AppContext,
-    messages: &[crate::client::Message],
-    compressed_messages: &[crate::client::Message],
-    fallback_model: &Model,
-    compress_merge: bool,
-) -> Result<String> {
-    let summarize_role = config.settings.sessions.read().summarize_agent.clone();
-    let prompt = prompt_of(summarize_role.as_deref(), SUMMARIZE_PROMPT)?;
-    let transcript = format_compress_transcript(messages);
-    let previous_block = compressed_messages
-        .iter()
-        .chain(messages)
-        .rev()
-        .find_map(|m| {
-            if m.role == crate::client::MessageRole::System {
-                let text = m.content.to_text();
-                extract_session_state_block(&text).map(|block| block.to_string())
-            } else {
-                None
-            }
-        });
-    // When `compress_merge` is disabled, still carry prior state (or compressed turns) into
-    // the single summarization prompt so repeated compressions do not drop earlier context.
-    let transcript = if !compress_merge {
-        if let Some(ref block) = previous_block {
-            format!("Prior state:\n{block}\n\n{transcript}")
-        } else if !compressed_messages.is_empty() {
-            let older = format_compress_transcript(compressed_messages);
-            if older.is_empty() {
-                transcript
-            } else {
-                format!("{older}\n{transcript}")
-            }
-        } else {
-            transcript
-        }
-    } else {
-        transcript
-    };
-    // On its own: with the session, the model would get the history twice, and its tools.
-    let alone = |text: &str| {
-        let mut role = Role::new("compress", "");
-        role.set_model(fallback_model.clone());
-        Input::from_str(config, text, Some(role))
-    };
-    let input = alone(&format!("{prompt}\n{transcript}"));
-    let compress_model = config.settings.sessions.read().compress_model.clone();
-    let summary = call_compress_model(config, &compress_model, &input).await?;
-    if summary.trim().is_empty() {
-        bail!("The model gave an empty summary: the session is as it was");
-    }
-    let new_block = wrap_session_state(&summary);
-    match previous_block.filter(|_| compress_merge) {
-        Some(block_a) => {
-            let merge_role = config.settings.sessions.read().merge_agent.clone();
-            let merge_prompt = prompt_of(merge_role.as_deref(), MERGE_PROMPT)?;
-            let merge_input = alone(&format!(
-                "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
-            ));
-            let merged = call_compress_model(config, &compress_model, &merge_input).await?;
-            if merged.trim().is_empty() {
-                bail!("The model gave an empty summary: the session is as it was");
-            }
-            Ok(wrap_session_state(&merged))
-        }
-        None => Ok(new_block),
-    }
-}
-
-/// Compresses a CODE-mode session (pilot or sub-agent) when it exceeds the role's
-/// `compress_threshold` (falling back to `history.compress_threshold`).
-/// Returns `Some((tokens_before, tokens_after))` when compression ran.
-pub(crate) async fn compress_code_session(
-    config: &AppContext,
-    role: &str,
-    session: &mut Session,
-    model: &Model,
-    in_tool_loop: bool,
-) -> Result<Option<(usize, usize)>> {
-    let settings = config.settings.compression_for_code_agent(role);
-    if settings.threshold < 1 {
-        return Ok(None);
-    }
-    if in_tool_loop {
-        if !session.can_compress_tool_loop(settings.keep_last) {
-            return Ok(None);
-        }
-    } else if !session.has_user_messages() {
-        return Ok(None);
-    }
-    let mut masked = session.messages().to_vec();
-    let mask_keep = config.settings.tools.read().tool_output_mask_keep_last;
-    crate::chat::session::mask_old_tool_outputs(&mut masked, mask_keep);
-    let tokens = model.total_tokens(&masked);
-    if tokens <= settings.threshold {
-        return Ok(None);
-    }
-    let block = summarize_for_compression(
-        config,
-        session.messages(),
-        session.compressed_messages(),
-        model,
-        settings.merge,
-    )
-    .await?;
-    let compressed = if in_tool_loop {
-        session.compress_tool_loop(block, settings.keep_last)
-    } else {
-        session.compress(block, settings.keep_last);
-        true
-    };
-    if !compressed {
-        return Ok(None);
-    }
-    let mut masked_after = session.messages().to_vec();
-    crate::chat::session::mask_old_tool_outputs(&mut masked_after, mask_keep);
-    let tokens_after = model.total_tokens(&masked_after);
-    Ok(Some((tokens, tokens_after)))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        Conversation, MERGE_PROMPT, SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG,
-        SUMMARIZE_PROMPT, extract_session_state_block, format_compress_transcript,
-        list_sessions_in, wrap_session_state,
-    };
+    use super::{Conversation, list_sessions_in};
     use crate::chat::TokenUsage;
+    use crate::chat::compress::{
+        MERGE_PROMPT, SUMMARIZE_PROMPT, compress_code_session, compress_session,
+        format_compress_transcript, wrap_session_state,
+    };
     use crate::chat::role::RoleLike;
     use crate::chat::session::{QuitAction, QuitKind, Session};
-    use crate::client::{Message, MessageContent, MessageRole, Model};
-    use crate::config::WorkingMode;
-    use crate::utils::ui::recorder;
+    use crate::chat::session::{
+        SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
+    };
+    use crate::domain::client::{Message, MessageContent, MessageRole, Model};
+    use crate::domain::config::WorkingMode;
+    use crate::domain::ui_port::recorder;
 
     use std::fs;
     use std::path::PathBuf;
@@ -715,7 +354,7 @@ mod tests {
         dirty: bool,
     ) -> Conversation {
         let mut config = Conversation::default();
-        let mut session = Session::new(&config, name);
+        let mut session = config.new_session(name);
         if dirty {
             // Change the policy once to mark a newly created session dirty,
             // then restore the policy under test.
@@ -919,14 +558,14 @@ mod tests {
         config.chat_model = model.id();
         config.model = model.clone();
         {
-            use crate::config::providers::{ModelData, ProviderEntry};
+            use crate::domain::config::providers::{ModelData, ProviderEntry};
             let mut data = ModelData::new("gpt-5");
             data.input_price = Some(1.25);
             data.output_price = Some(10.0);
             config.settings.providers.write().clients =
                 vec![ProviderEntry::new("openai", vec![data])];
         }
-        let mut session = Session::new(&config, None);
+        let mut session = config.new_session(None);
         session.set_model(model);
         session.add_usage(14_714_332, 80_408, 92_106, Some(19.0));
         session.messages_mut().push(Message::new(
@@ -1057,7 +696,7 @@ mod tests {
 
     #[test]
     fn compress_transcript_says_what_the_tools_did() {
-        use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
+        use crate::domain::client::{MessageContentToolCalls, ToolCall, ToolResult};
         let call = ToolCall::new("write_file".into(), serde_json::json!({"path": "a"}), None);
         let result = ToolResult::new(call, serde_json::json!("x".repeat(5000)));
         let round = MessageContentToolCalls::new(vec![result], String::new());
@@ -1197,7 +836,7 @@ mod tests {
         config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
         {
-            use crate::config::providers::{ModelData, ProviderEntry};
+            use crate::domain::config::providers::{ModelData, ProviderEntry};
             let mut data = ModelData::new("gpt-5");
             data.max_input_tokens = Some(128_000);
             config.settings.providers.write().clients =
@@ -1206,7 +845,7 @@ mod tests {
         model.data_mut().max_input_tokens = Some(128_000);
         config.chat_model = model.id();
         config.model = model.clone();
-        let mut session = Session::new(&config, None);
+        let mut session = config.new_session(None);
         session.set_model(model);
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -1220,7 +859,7 @@ mod tests {
         config.session = Some(session);
         let global = AppContext::new(config);
 
-        Conversation::compress_session(&global).await.unwrap();
+        compress_session(&global).await.unwrap();
 
         let conversation = global.conversation.read();
         let session = conversation.session.as_ref().unwrap();
@@ -1242,7 +881,7 @@ mod tests {
         config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
         {
-            use crate::config::providers::{ModelData, ProviderEntry};
+            use crate::domain::config::providers::{ModelData, ProviderEntry};
             let mut data = ModelData::new("gpt-5");
             data.max_input_tokens = Some(128_000);
             config.settings.providers.write().clients =
@@ -1251,7 +890,7 @@ mod tests {
         model.data_mut().max_input_tokens = Some(128_000);
         config.chat_model = model.id();
         config.model = model.clone();
-        let mut session = Session::new(&config, None);
+        let mut session = config.new_session(None);
         session.set_model(model);
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -1292,7 +931,7 @@ mod tests {
             wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
         let global = config_with_compressed_state_block(&old_block);
 
-        Conversation::compress_session(&global).await.unwrap();
+        compress_session(&global).await.unwrap();
 
         let conversation = global.conversation.read();
         let session = conversation.session.as_ref().unwrap();
@@ -1323,7 +962,7 @@ mod tests {
         let global = config_with_compressed_state_block(&old_block);
         global.settings.sessions.write().compress_merge = false;
 
-        Conversation::compress_session(&global).await.unwrap();
+        compress_session(&global).await.unwrap();
 
         let conversation = global.conversation.read();
         let session = conversation.session.as_ref().unwrap();
@@ -1347,7 +986,7 @@ mod tests {
         config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
         {
-            use crate::config::providers::{ModelData, ProviderEntry};
+            use crate::domain::config::providers::{ModelData, ProviderEntry};
             let mut data = ModelData::new("gpt-5");
             data.max_input_tokens = Some(128_000);
             config.settings.providers.write().clients =
@@ -1356,7 +995,7 @@ mod tests {
         model.data_mut().max_input_tokens = Some(128_000);
         config.chat_model = model.id();
         config.model = model.clone();
-        let mut session = Session::new(&config, None);
+        let mut session = config.new_session(None);
         session.set_model(model);
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -1366,7 +1005,7 @@ mod tests {
         config.session = Some(session);
         let global = AppContext::new(config);
 
-        Conversation::compress_session(&global).await.unwrap();
+        compress_session(&global).await.unwrap();
 
         let conversation = global.conversation.read();
         let session = conversation.session.as_ref().unwrap();
@@ -1421,7 +1060,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_tool_loop_compression_without_merge_preserves_prior_context() {
-        use crate::client::{
+        use crate::domain::client::{
             Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
         };
 
@@ -1434,7 +1073,7 @@ mod tests {
         let mut model = Model::new("openai", "gpt-5");
         model.data_mut().max_input_tokens = Some(128_000);
         {
-            use crate::config::providers::{ModelData, ProviderEntry};
+            use crate::domain::config::providers::{ModelData, ProviderEntry};
             let mut data = ModelData::new("gpt-5");
             data.max_input_tokens = Some(128_000);
             config.settings.providers.write().clients =
@@ -1465,11 +1104,10 @@ mod tests {
         session.push_message(tool_msg("read_audit", "ACTIVE_TAIL_ONE"));
 
         // First tool-loop compression summarizes EARLY_SECRET_CONTEXT and moves it out of `messages`.
-        let (before, after) =
-            super::compress_code_session(&ctx, "lead", &mut session, &model, true)
-                .await
-                .unwrap()
-                .expect("expected compression to run");
+        let (before, after) = compress_code_session(&ctx, "lead", &mut session, &model, true)
+            .await
+            .unwrap()
+            .expect("expected compression to run");
         assert!(before > 0);
         assert!(after > 0);
         let first_sys = session.messages()[0].content.to_text();
@@ -1489,7 +1127,7 @@ mod tests {
         session.push_message(tool_msg("run_oracle", "FOURTH_ROUND"));
         session.push_message(tool_msg("find_symbol", "ACTIVE_TAIL_TWO"));
         assert!(
-            super::compress_code_session(&ctx, "lead", &mut session, &model, true)
+            compress_code_session(&ctx, "lead", &mut session, &model, true)
                 .await
                 .unwrap()
                 .is_some()

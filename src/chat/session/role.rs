@@ -1,8 +1,8 @@
 //! The agent a session talks with.
-use super::Session;
+use super::state::Session;
+use crate::base::convert_option_string;
 use crate::chat::role::{Role, RoleLike};
-use crate::client::Model;
-use crate::utils::convert_option_string;
+use crate::domain::client::Model;
 
 impl Session {
     pub fn set_role(&mut self, role: Role) {

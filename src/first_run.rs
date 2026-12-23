@@ -1,13 +1,14 @@
 //! The first start, without any client: finds or asks for a provider, then its models.
-use crate::client::API_KEY;
-use crate::client::{list_client_types, list_models, providers_with_key, setup_prompts};
-use crate::config::env::save_env_variable;
-use crate::config::file::load_settings;
-use crate::config::providers::ProviderEntry;
-use crate::config::{ensure_parent_exists, paths};
+use crate::base::{IS_STDOUT_TERMINAL, ensure_parent_exists};
+use crate::domain::config::providers::ProviderEntry;
+use crate::domain::ui_port::{self as ui, say, show};
+use crate::infra::client::{
+    API_KEY, list_client_types, list_models, providers_with_key, setup_prompts,
+};
+use crate::infra::storage::env::save_env_variable;
+use crate::infra::storage::file::load_settings;
+use crate::infra::storage::paths;
 use crate::model_picker::{Candidate, activate_models, choose_models};
-use crate::utils::IS_STDOUT_TERMINAL;
-use crate::utils::ui::{self, say, show};
 
 use anyhow::{Context, Result, bail};
 

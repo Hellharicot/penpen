@@ -1,6 +1,6 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::client::FunctionDeclaration;
-use crate::function::{WEB_SEARCH, describe_web_search};
+use crate::domain::client::FunctionDeclaration;
+use crate::infra::tools::web_search::{WEB_SEARCH, describe_web_search};
 
 impl Conversation {
     /// What the role asks for, among what is installed and built in.

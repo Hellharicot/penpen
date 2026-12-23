@@ -1,8 +1,8 @@
 //! Work held until a lane is free: its state and readiness. It starts nothing.
+use crate::base::AbortSignal;
 use crate::chat::AppContext;
 use crate::harness::board::specs::SpecsYaml;
 use crate::harness::flow::gate::Answer;
-use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
 
@@ -184,10 +184,10 @@ mod tests {
 
     #[test]
     fn deferred_plan_refuses_another_project_or_changed_specs() {
+        use crate::base::create_abort_signal;
         use crate::chat::AppContext;
         use crate::harness::board::specs::SpecsYaml;
         use crate::harness::flow::gate::Answer;
-        use crate::utils::create_abort_signal;
         use std::path::PathBuf;
 
         let dir = PathBuf::from("/tmp/penpen-deferred/.penpen/harness");

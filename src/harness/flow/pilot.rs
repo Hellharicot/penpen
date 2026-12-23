@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn pilot_api_parameters_follow_code_agents_on_reload() {
-        use crate::config::settings::AgentSettings;
+        use crate::domain::config::settings::AgentSettings;
 
         let config = crate::chat::AppContext::default();
         config.settings.harness.write().agents.insert(

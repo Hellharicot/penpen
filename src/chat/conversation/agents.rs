@@ -1,10 +1,11 @@
 //! The agent the current session talks with.
+use crate::base::ensure_parent_exists;
 use crate::chat::agents::{agent_text, check_agent_name, has_agent, is_built_in};
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::client::Model;
-use crate::config::{ensure_parent_exists, paths};
-use crate::utils::edit_file;
-use crate::utils::ui::{self, say};
+use crate::domain::ui_port::{self as ui, say};
+use crate::infra::client::retrieve_model;
+use crate::infra::storage::paths;
+use crate::infra::sys::edit_file;
 
 use anyhow::{Error, Result, anyhow, bail};
 
@@ -81,7 +82,7 @@ impl Conversation {
         let current_model = self.current_model().clone();
         let mut model = match agent.model_id() {
             Some(id) if id != current_model.id() => {
-                Model::retrieve_model(&self.settings.providers.read(), id)?
+                retrieve_model(&self.settings.providers.read(), id)?
             }
             Some(_) => current_model,
             None => {
@@ -137,7 +138,7 @@ impl Conversation {
         {
             std::fs::write(&path, text)?;
         }
-        let editor = self.settings.tui.read().editor()?;
+        let editor = crate::infra::sys::editor::editor(&self.settings.tui.read())?;
         edit_file(&editor, &path)?;
         if self.working_mode.is_repl() {
             say!(Done, "Saved the agent to '{}'.", path.display());

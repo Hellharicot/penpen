@@ -155,10 +155,10 @@ mod tests {
     #[test]
     fn a_chat_after_code_mode_has_no_pilot() {
         let mut conversation = crate::chat::Conversation::default();
-        conversation.working_mode = crate::config::WorkingMode::Dev;
+        conversation.working_mode = crate::domain::config::WorkingMode::Dev;
         super::dev_state_mut(&mut conversation).pilot = Some("_specifier".to_string());
         conversation
-            .set_working_mode(crate::config::WorkingMode::Repl)
+            .set_working_mode(crate::domain::config::WorkingMode::Repl)
             .unwrap();
         assert_eq!(super::dev_state(&conversation).pilot, None);
     }

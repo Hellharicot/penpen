@@ -3,16 +3,16 @@
 //! those that work on one, kept in `pilot_sessions/<phase>/`.
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
+use crate::base::{AbortSignal, strip_think_tag, wait_abort_signal};
 use crate::chat::session::Session;
 use crate::chat::{
     ANSWER_CUT, AppContext, Request, RoleLike, compress_code_session, eval_tool_calls,
     patch_messages_with_date,
 };
-use crate::client::{
+use crate::domain::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
-    SseHandler, init_client,
 };
-use crate::function::describe_web_search;
+use crate::domain::ui_port::say;
 use crate::harness::agents::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
@@ -23,11 +23,10 @@ use crate::harness::agents::tester_turn::TesterTurn;
 use crate::harness::board::backlog::{BacklogTask, validate_dispatch_task};
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 use crate::harness::flow::routing::{is_aborted, is_caller_asked};
-use crate::harness::sandbox::lsp::{ServersGuard, describe_code_tools, is_code_tool};
-use crate::harness::sandbox::oracle::{describe_listed_commands, is_oracle_tool};
-use crate::render::render_stream;
-use crate::utils::ui::say;
-use crate::utils::{AbortSignal, strip_think_tag, wait_abort_signal};
+use crate::infra::client::{SseHandler, init_client, retrieve_model};
+use crate::infra::tools::lsp::{ServersGuard, describe_code_tools, is_code_tool};
+use crate::infra::tools::shell::{describe_listed_commands, is_oracle_tool};
+use crate::infra::tools::web_search::describe_web_search;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -450,13 +449,13 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
 }
 
 async fn subagent_stream_once(
-    client: &dyn crate::client::Client,
+    client: &dyn crate::infra::client::Client,
     config: &AppContext,
     data: ChatCompletionsData,
     abort_signal: Option<AbortSignal>,
-) -> Result<crate::client::ChatCompletionsOutput> {
+) -> Result<crate::domain::client::ChatCompletionsOutput> {
     let (tx, rx) = unbounded_channel();
-    let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
+    let signal = abort_signal.unwrap_or_else(crate::base::create_abort_signal);
     let mut handler = SseHandler::new(tx, signal.clone());
     let (send_ret, render_ret) = tokio::join!(
         async {
@@ -472,7 +471,7 @@ async fn subagent_stream_once(
             }
         },
         // Not shown in the build, whose UI says so.
-        render_stream(rx, &config.settings.display, signal.clone()),
+        config.render_stream(rx, signal.clone()),
     );
     if handler.abort().aborted() {
         bail!("Sub-agent interrupted (CTRL+C)");
@@ -491,12 +490,12 @@ async fn wait_optional_abort(abort_signal: &Option<AbortSignal>) {
 
 /// Streams when the global `stream` flag is on. Transient errors are retried.
 async fn subagent_chat_completions(
-    client: &dyn crate::client::Client,
+    client: &dyn crate::infra::client::Client,
     config: &AppContext,
     role: &str,
     data: ChatCompletionsData,
     abort_signal: Option<AbortSignal>,
-) -> Result<crate::client::ChatCompletionsOutput> {
+) -> Result<crate::domain::client::ChatCompletionsOutput> {
     let mut attempt: u32 = 0;
     loop {
         attempt += 1;
@@ -629,7 +628,7 @@ fn resolve_subagent_model(config: &AppContext) -> Result<Model> {
         .pilot_model
         .clone()
         .unwrap_or_else(|| cfg.code_model_id().to_string());
-    let mut model = Model::retrieve_model(&cfg.settings.providers.read(), &model_id)
+    let mut model = retrieve_model(&cfg.settings.providers.read(), &model_id)
         .context("Unable to resolve dev model for sub-agent")?;
     if let Some(reasoning) = state.pilot_reasoning.clone() {
         model.data_mut().reasoning = Some(reasoning);
@@ -831,7 +830,7 @@ pub(crate) async fn run_subagent_session_inner(
             session,
             &model,
             &functions,
-            &crate::utils::current_date(),
+            &crate::base::current_date(),
         );
         let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
         let output = tokio::select! {
@@ -869,7 +868,7 @@ pub(crate) async fn run_subagent_session_inner(
             };
             let mut detail = format!("round {_round}, cache {cache_pct:.0}%");
             if spent.has_unknown_cost {
-                detail.push_str(crate::utils::activity::WITHOUT_PRICE);
+                detail.push_str(crate::base::activity::WITHOUT_PRICE);
             }
             crate::harness::logs::activity::log_event(
                 &config.settings.harness,
@@ -933,7 +932,7 @@ pub(crate) async fn run_subagent_session_inner(
             output
                 .tool_calls
                 .iter()
-                .map(|call| crate::client::ToolResult::new(call.clone(), json!("DONE")))
+                .map(|call| crate::domain::client::ToolResult::new(call.clone(), json!("DONE")))
                 .collect()
         } else {
             results
@@ -944,7 +943,7 @@ pub(crate) async fn run_subagent_session_inner(
             });
         let assistant_msg = Message::new(
             MessageRole::Assistant,
-            MessageContent::ToolCalls(crate::client::MessageContentToolCalls::new(
+            MessageContent::ToolCalls(crate::domain::client::MessageContentToolCalls::new(
                 results,
                 output.text.clone(),
             )),
@@ -1116,7 +1115,7 @@ async fn write_outline(
             signal,
         )
         .await?;
-        crate::utils::ui::start_line();
+        crate::domain::ui_port::start_line();
         task = validate_dispatch_task(dir, task_id)?;
         if is_outlined(&task) {
             return Ok(task);
@@ -1225,14 +1224,15 @@ async fn run_delegate(
 mod tests {
     use super::{
         AbortSignal, AppContext, ChatCompletionsData, Message, MessageContent, MessageRole, Model,
-        Result, RoundNudge, SseHandler, SubagentPilotGuard, bail, build_subagent_completion_data,
+        Result, RoundNudge, SubagentPilotGuard, bail, build_subagent_completion_data,
         build_subagent_completion_data_for_round_with_date, build_subagent_functions,
         build_subagent_system_prompt, eval_tool_calls, harness_role_tool_cap, is_aborted,
         is_delegate_tool, json, patch_messages_with_date, resolve_subagent_model,
         subagent_chat_completions,
     };
-    use crate::client::FunctionDeclaration;
+    use crate::domain::client::FunctionDeclaration;
     use crate::harness::agents::assets::{HARNESS_ROLES, HARNESS_TOOLS};
+    use crate::infra::client::SseHandler;
 
     use anyhow::Context;
 
@@ -1292,19 +1292,21 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::client::Client for FlakyThenOkClient {
+    impl crate::infra::client::Client for FlakyThenOkClient {
         fn model(&self) -> &Model {
             &self.model
         }
         async fn chat_completions(
             &self,
             _data: ChatCompletionsData,
-        ) -> Result<crate::client::ChatCompletionsOutput> {
+        ) -> Result<crate::domain::client::ChatCompletionsOutput> {
             let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             if n <= self.failures {
                 bail!("Service Unavailable (status: 503)");
             }
-            Ok(crate::client::ChatCompletionsOutput::new("ok after retry"))
+            Ok(crate::domain::client::ChatCompletionsOutput::new(
+                "ok after retry",
+            ))
         }
         async fn chat_completions_streaming(
             &self,
@@ -1360,14 +1362,14 @@ mod tests {
             calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         }
         #[async_trait::async_trait]
-        impl crate::client::Client for Always400 {
+        impl crate::infra::client::Client for Always400 {
             fn model(&self) -> &Model {
                 &self.model
             }
             async fn chat_completions(
                 &self,
                 _data: ChatCompletionsData,
-            ) -> Result<crate::client::ChatCompletionsOutput> {
+            ) -> Result<crate::domain::client::ChatCompletionsOutput> {
                 self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 bail!("Bad Request (status: 400)");
             }
@@ -1457,14 +1459,14 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::client::Client for NudgeThenFinishClient {
+    impl crate::infra::client::Client for NudgeThenFinishClient {
         fn model(&self) -> &Model {
             &self.model
         }
         async fn chat_completions(
             &self,
             data: ChatCompletionsData,
-        ) -> Result<crate::client::ChatCompletionsOutput> {
+        ) -> Result<crate::domain::client::ChatCompletionsOutput> {
             let count = data
                 .messages
                 .iter()
@@ -1476,7 +1478,7 @@ mod tests {
             self.nudge_counts.lock().unwrap().push(count);
             let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             if call >= self.finish_on_call {
-                return Ok(crate::client::ChatCompletionsOutput {
+                return Ok(crate::domain::client::ChatCompletionsOutput {
                     text: "clean wrapped response".to_string(),
                     tool_calls: vec![],
                     input_tokens: Some(1),
@@ -1486,9 +1488,9 @@ mod tests {
                     is_cut: false,
                 });
             }
-            Ok(crate::client::ChatCompletionsOutput {
+            Ok(crate::domain::client::ChatCompletionsOutput {
                 text: "working".to_string(),
-                tool_calls: vec![crate::client::ToolCall::new(
+                tool_calls: vec![crate::domain::client::ToolCall::new(
                     "read_spec".to_string(),
                     json!({"spec_id": "S-1"}),
                     Some(format!("call-{call}")),
@@ -1517,7 +1519,7 @@ mod tests {
         config.settings.run.write().stream = false;
         config.conversation.write().chat_model = "mock:mock-model".to_string();
         config.tool_registry.write().functions = {
-            let mut f = crate::function::Functions::default();
+            let mut f = crate::domain::function::registry::Functions::default();
             let decl: FunctionDeclaration = serde_yaml_ng::from_str(
                 "name: read_spec\ndescription: test\nparameters:\n  type: object\n  properties: {}\n  required: []\n",
             )
@@ -1574,7 +1576,7 @@ mod tests {
         max_rounds_before_nudge: i64,
         abort_signal: Option<AbortSignal>,
         current_date: &str,
-        client: &dyn crate::client::Client,
+        client: &dyn crate::infra::client::Client,
     ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
         let model = client.model().clone();
         let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
@@ -1634,14 +1636,14 @@ mod tests {
                 output
                     .tool_calls
                     .iter()
-                    .map(|call| crate::client::ToolResult::new(call.clone(), json!("DONE")))
+                    .map(|call| crate::domain::client::ToolResult::new(call.clone(), json!("DONE")))
                     .collect()
             } else {
                 results
             };
             let assistant_msg = Message::new(
                 MessageRole::Assistant,
-                MessageContent::ToolCalls(crate::client::MessageContentToolCalls::new(
+                MessageContent::ToolCalls(crate::domain::client::MessageContentToolCalls::new(
                     results,
                     output.text.clone(),
                 )),
@@ -1707,7 +1709,7 @@ mod tests {
     }
 
     fn agent_model_config() -> AppContext {
-        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
 
         let config = AppContext::default();
         let mut base = ModelData::new("base");
@@ -1718,7 +1720,7 @@ mod tests {
             vec![ProviderEntry::new("mock", vec![base, other])];
         {
             let mut conversation = config.conversation.write();
-            conversation.working_mode = crate::config::WorkingMode::Dev;
+            conversation.working_mode = crate::domain::config::WorkingMode::Dev;
             conversation.code_model = Some("mock:base".to_string());
         }
         config
@@ -1726,7 +1728,7 @@ mod tests {
 
     #[test]
     fn code_agent_reasoning_overrides_the_model_and_empty_settings_use_client_defaults() {
-        use crate::config::settings::AgentSettings;
+        use crate::domain::config::settings::AgentSettings;
 
         let config = agent_model_config();
         let reasoning = json!({ "reasoning_effort": "high", "prompt_mode": "reasoning" });
@@ -1766,9 +1768,9 @@ mod tests {
 
     #[test]
     fn empty_agent_reasoning_uses_the_client_model_default() {
-        use crate::config::WorkingMode;
-        use crate::config::providers::{ModelData, ProviderEntry};
-        use crate::config::settings::AgentSettings;
+        use crate::domain::config::WorkingMode;
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::settings::AgentSettings;
 
         let config = AppContext::default();
         let mut listed = ModelData::new("base");
@@ -1799,7 +1801,7 @@ mod tests {
 
     #[test]
     fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
-        use crate::config::settings::AgentSettings;
+        use crate::domain::config::settings::AgentSettings;
         use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 
         let config = agent_model_config();
@@ -1877,8 +1879,8 @@ mod tests {
 
     #[test]
     fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
-        use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
-        use crate::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
+        use crate::domain::client::{MessageContentToolCalls, ToolCall, ToolResult};
+        use crate::domain::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
 
         let turns = 8;
         let mut messages: Vec<Message> = Vec::new();
@@ -1937,15 +1939,15 @@ mod tests {
     async fn code_agent_compression_respects_per_agent_threshold() {
         use super::compress_code_session;
         use crate::chat::session::Session;
-        use crate::config::providers::{ModelData, ProviderEntry};
-        use crate::config::settings::AgentSettings;
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::settings::AgentSettings;
 
         let config = AppContext::default();
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
         {
             let mut conversation = config.conversation.write();
-            conversation.working_mode = crate::config::WorkingMode::Dev;
+            conversation.working_mode = crate::domain::config::WorkingMode::Dev;
             conversation.code_model = Some("openai:gpt-4o".to_string());
         }
         config.settings.run.write().echo = true;
@@ -1959,8 +1961,11 @@ mod tests {
             },
         );
 
-        let model =
-            Model::retrieve_model(&config.settings.providers.read(), "openai:gpt-4o").unwrap();
+        let model = crate::infra::client::retrieve_model(
+            &config.settings.providers.read(),
+            "openai:gpt-4o",
+        )
+        .unwrap();
         let make_session = || {
             let mut s = Session::default();
             s.push_message(Message::new(
@@ -2011,23 +2016,23 @@ mod tests {
     #[tokio::test]
     async fn interrupted_post_turn_compression_still_persists_subagent_session() {
         use super::finish_subagent_session;
+        use crate::base::create_abort_signal;
         use crate::chat::session::Session;
-        use crate::config::providers::{ModelData, ProviderEntry};
-        use crate::utils::create_abort_signal;
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
 
         let config = AppContext::default();
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
         {
             let mut conversation = config.conversation.write();
-            conversation.working_mode = crate::config::WorkingMode::Dev;
+            conversation.working_mode = crate::domain::config::WorkingMode::Dev;
             conversation.code_model = Some("openai:gpt-4o".to_string());
         }
 
         let dir = std::env::temp_dir().join(format!(
             "penpen-subagent-abort-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2092,7 +2097,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "penpen-lead-bl-scope-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let bb = root.join(".penpen/harness");
         std::fs::create_dir_all(&bb).unwrap();

@@ -1,17 +1,52 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
-use super::{QuitAction, QuitKind, Session, SessionQuitPlan};
-use crate::chat::Conversation;
-use crate::chat::conversation::format_cost;
-use crate::chat::role::RoleLike;
-use crate::client::Model;
-use crate::config::ensure_parent_exists;
-use crate::utils::ui::{self, say};
+use super::state::Session;
+use crate::base::ensure_parent_exists;
+use crate::chat::role::{Role, RoleLike};
+use crate::chat::usage::format_cost;
+use crate::domain::config::settings::ProviderSettings;
+use crate::domain::ui_port::{self as ui, say};
+use crate::infra::client::retrieve_model;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
 use std::fs::{read_to_string, write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The kind of quit requested by the user.
+///
+/// `Ask` requests the confirmation-driven quit flow, while `SaveAndQuit`
+/// plans non-interactive saves for the `:wq` command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuitKind {
+    Ask,
+    SaveAndQuit,
+}
+
+/// The session-local action selected while preparing a quit.
+///
+/// The optional boolean is the original confirmation answer.  Keeping it on
+/// the action makes the Yes/No/Escape mapping explicit and lossless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuitAction {
+    Keep,
+    Save(Option<bool>),
+    Discard(Option<bool>),
+    Cancel(Option<bool>),
+}
+
+/// A read-only description of what committing a session quit may do.
+///
+/// Planning does not save or otherwise change the session.  The destination
+/// fields are populated only for a Save action; `is_repl` is retained so the
+/// commit can use the same output mode as the original session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionQuitPlan {
+    pub action: QuitAction,
+    pub session_name: Option<String>,
+    pub session_path: Option<PathBuf>,
+    pub is_repl: bool,
+}
 
 /// `name`, or `folder/name`: a session stays in the folder of sessions.
 pub(in crate::chat) fn check_session_name(name: &str) -> Result<(), String> {
@@ -43,14 +78,18 @@ pub(in crate::chat) fn dated_name(dir: &Path) -> String {
 }
 
 impl Session {
-    pub fn load(config: &Conversation, name: &str, path: &Path) -> Result<Self> {
+    pub fn load(
+        providers: &ProviderSettings,
+        name: &str,
+        path: &Path,
+        load_role: impl FnOnce(&str) -> Option<Role>,
+    ) -> Result<Self> {
         let content = read_to_string(path)
             .with_context(|| format!("Failed to load session {} at {}", name, path.display()))?;
         let mut session: Self =
             serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
-        session.model =
-            Model::retrieve_model(&config.settings.providers.read(), &session.model_id)?;
+        session.model = retrieve_model(providers, &session.model_id)?;
 
         // Archived unnamed sessions live in `_/`, named by date.
         if name.starts_with("_/") {
@@ -62,7 +101,7 @@ impl Session {
         }
 
         if let Some(role_name) = &session.role_name
-            && let Ok(role) = config.retrieve_agent(role_name)
+            && let Some(role) = load_role(role_name)
         {
             session.role_prompt = role.prompt().to_string();
             session.compress_threshold = role.compress_threshold();
@@ -302,8 +341,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{Message, MessageContent, MessageRole};
-    use crate::utils::ui::recorder;
+    use crate::domain::client::{Message, MessageContent, MessageRole};
+    use crate::domain::ui_port::recorder;
 
     use std::fs;
     use std::path::PathBuf;
@@ -327,8 +366,7 @@ mod tests {
         dirty: bool,
         empty: bool,
     ) -> Session {
-        let config = Conversation::default();
-        let mut session = Session::new(&config, name);
+        let mut session = Session::new(crate::chat::role::Role::new("", ""), save_session, name);
         session.save_session = save_session;
         if !empty {
             session.messages_mut().push(Message::new(

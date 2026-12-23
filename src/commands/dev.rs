@@ -1,14 +1,14 @@
 //! CODE mode: the orchestration harness, its three lanes (Design / Plan / Build), and
 //! messages to its Design pilot (`_specifier`).
 use super::menu::{Choice, choose};
-use super::{Flow, Invocation};
+use super::types::{Flow, Invocation};
+use crate::base::{AbortSignal, IS_STDIN_TERMINAL};
 use crate::chat::AppContext;
-use crate::config::WorkingMode;
+use crate::domain::config::WorkingMode;
+use crate::domain::ui_port::{self as ui, render_error, say, show};
 use crate::harness;
 use crate::harness::flow::dev_state::dev_state;
-use crate::render::render_error;
-use crate::utils::ui::{self, say, show};
-use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, edit_file};
+use crate::infra::sys::edit_file;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -248,7 +248,7 @@ pub fn open(call: &Invocation) -> Result<Flow> {
         }
     };
     let path = resolve_blackboard_file(&dir, &target)?;
-    let editor = call.config.settings.tui.read().editor()?;
+    let editor = crate::infra::sys::editor::editor(&call.config.settings.tui.read())?;
     edit_file(&editor, &path)?;
     Ok(Flow::Silent)
 }

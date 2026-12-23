@@ -2,15 +2,15 @@
 //!
 //! The folder ignores itself with its own `.gitignore`: an entry in that of the project would
 //! be missing on the branches made before it, where `git add -A` would then commit the folder.
-use crate::utils::git_in_folder;
+pub use crate::base::PRIVATE_FOLDER;
+use crate::infra::sys::git_in_folder;
 
 use anyhow::{Context, Result, bail};
 
 use std::env;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-pub const PRIVATE_FOLDER: &str = ".penpen";
 const HARNESS_FOLDER: &str = "harness";
 const IGNORE_ALL: &str = "# Made by PenPen, for Git to ignore this folder.\n*\n";
 
@@ -70,7 +70,7 @@ pub fn keep_out_of_git(root: &Path) -> Result<()> {
     check_private_folder(root)?;
     let folder = root.join(PRIVATE_FOLDER);
     // It holds the conversations of CODE mode: only its owner reads them.
-    crate::config::paths::make_private(&folder)?;
+    crate::infra::storage::paths::make_private(&folder)?;
     let ignore = folder.join(".gitignore");
     if fs::read_to_string(&ignore).is_ok_and(|v| v == IGNORE_ALL) {
         return Ok(());
@@ -87,18 +87,11 @@ pub fn root_of(harness_dir: &Path) -> Option<&Path> {
     folder.ends_with(PRIVATE_FOLDER).then(|| folder.parent())?
 }
 
-/// Whether the path, from the root of a project, is in such a folder.
-pub fn is_private(path: &Path) -> bool {
-    path.components().any(|v| match v {
-        Component::Normal(name) => name.eq_ignore_ascii_case(PRIVATE_FOLDER),
-        _ => false,
-    })
-}
-
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{is_private, keep_out_of_git, project_harness_dir, root_of};
-    use crate::utils::git_in_folder;
+    use super::{keep_out_of_git, project_harness_dir, root_of};
+    use crate::base::is_private;
+    use crate::infra::sys::git_in_folder;
 
     use std::env;
     use std::fs;

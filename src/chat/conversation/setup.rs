@@ -1,13 +1,14 @@
 use crate::chat::Conversation;
-use crate::client::{check_clients, list_models};
-use crate::config::file::load_settings;
-use crate::config::settings::{ModelDefaults, Settings};
-use crate::config::ui_state::UiState;
-use crate::config::{WorkingMode, paths};
-use crate::function::{
-    Functions, Toolkit, Toolkits, WEB_FETCH, WEB_SEARCH, search_provider, web_fetch_declaration,
-    web_search_declaration,
-};
+use crate::domain::config::WorkingMode;
+use crate::domain::config::settings::{ModelDefaults, Settings};
+use crate::domain::function::Toolkit;
+use crate::infra::client::{check_clients, list_models};
+use crate::infra::storage::file::load_settings;
+use crate::infra::storage::paths;
+use crate::infra::storage::tools::{load_functions, load_toolkits};
+use crate::infra::storage::ui_state::UiState;
+use crate::infra::tools::web_fetch::{WEB_FETCH, web_fetch_declaration};
+use crate::infra::tools::web_search::{WEB_SEARCH, search_provider, web_search_declaration};
 
 use anyhow::{Result, bail};
 
@@ -30,8 +31,8 @@ impl Conversation {
         config.working_mode = working_mode;
         config.info_flag = info_flag;
         config.settings.apply_default_auto_mode(working_mode);
-        crate::utils::mascot::set_mascot(config.settings.display.read().mascot);
-        crate::utils::style::set_palette(config.settings.display.read().palette.clone());
+        crate::domain::ui_port::set_mascot(config.settings.display.read().mascot);
+        crate::base::style::set_palette(config.settings.display.read().palette.clone());
 
         let setup = |config: &mut Self| -> Result<()> {
             let wrap = config.settings.display.read().wrap.clone();
@@ -53,8 +54,8 @@ impl Conversation {
     }
 
     pub(in crate::chat) fn load_functions(&mut self) -> Result<()> {
-        let mut functions = Functions::init(&paths::tools_dir())?;
-        let mut toolkits = Toolkits::init(&paths::toolkits_file())?;
+        let mut functions = load_functions(&paths::tools_dir())?;
+        let mut toolkits = load_toolkits(&paths::toolkits_file())?;
         functions.add_built_in(web_fetch_declaration());
         let mut web = vec![WEB_FETCH.to_string()];
         // Without a key, it would only give errors to the model.

@@ -7,11 +7,11 @@
 //!
 //! The rest of what it shows is dropped from the screen: it is in the log and in the
 //! sessions of its agents.
+use crate::base::{AbortSignal, create_abort_signal};
 use crate::chat::AppContext;
 use crate::harness::flow::lanes;
-use crate::harness::flow::turns::{self, LaneUi};
+use crate::harness::flow::turns;
 use crate::harness::lane::Lane;
-use crate::utils::{AbortSignal, create_abort_signal};
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -57,9 +57,7 @@ where
         return Ok(false);
     }
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    if !crate::utils::ui::is_tui() {
-        crate::utils::ui::set_ui(Box::new(LaneUi));
-    }
+    turns::install_lane_ui();
     let signal = create_abort_signal();
     turns::set_signal(Lane::Build, signal.clone());
     let started = lanes::spawn_build(config, move |build| async move {
@@ -113,11 +111,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_reply_is_drained_until_done_while_its_sender_lives() {
-        use crate::client::SseEvent;
+        use crate::domain::client::SseEvent;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         tx.send(SseEvent::Text("hello".into())).unwrap();
         tx.send(SseEvent::Done).unwrap();
-        let drained = crate::render::drain_stream(rx);
+        let drained = crate::chat::drain_stream(rx);
         let drained = tokio::time::timeout(std::time::Duration::from_secs(1), drained);
         assert!(drained.await.is_ok(), "it waited for the sender to go");
         drop(tx);
@@ -126,7 +124,7 @@ mod tests {
     #[test]
     fn stop_wakes_a_waiting_question() {
         let (sender, receiver) = std::sync::mpsc::channel();
-        let signal = crate::utils::create_abort_signal();
+        let signal = crate::base::create_abort_signal();
         set_signal(Lane::Build, signal.clone());
         super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
         let handle =
@@ -142,7 +140,7 @@ mod tests {
         handle.join().unwrap();
         super::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
         // Or the next test would find the build stopped.
-        set_signal(Lane::Build, crate::utils::create_abort_signal());
+        set_signal(Lane::Build, crate::base::create_abort_signal());
         assert!(!receiver.recv().unwrap(), "aborted turn must return None");
         assert!(
             waiting().is_empty(),

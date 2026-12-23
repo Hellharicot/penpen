@@ -1,18 +1,19 @@
 //! `--sync-models`: asks the providers for their models, lets the user choose the active
 //! ones, and writes them in `clients.yaml`.
-use crate::client::{
+use crate::base::icons::PRIVACY;
+use crate::base::{IS_STDOUT_TERMINAL, create_abort_signal, ensure_parent_exists};
+use crate::chat::abortable_run_with_spinner;
+use crate::domain::config::clients_edit::{Change, edit_clients, model_options};
+use crate::domain::config::providers::{ModelData, ProviderEntry};
+use crate::domain::config::settings::Settings;
+use crate::domain::ui_port::{self as ui, say, show};
+use crate::infra::client::{
     check_clients, endpoint_names, list_available_models, privacy_note, providers_with_key,
     sync_models, sync_models_report,
 };
-use crate::config::clients::ClientsFile;
-use crate::config::clients_edit::{Change, edit_clients, model_options};
-use crate::config::file::load_settings;
-use crate::config::providers::{ModelData, ProviderEntry};
-use crate::config::settings::Settings;
-use crate::config::{ensure_parent_exists, paths};
-use crate::utils::icons::PRIVACY;
-use crate::utils::ui::{self, say, show};
-use crate::utils::{IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal};
+use crate::infra::storage::clients::ClientsFile;
+use crate::infra::storage::file::load_settings;
+use crate::infra::storage::paths;
 
 use anyhow::{Context, Result, bail};
 
@@ -350,8 +351,8 @@ fn save(content: &str, changes: &[Change]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::{Candidate, changes_of};
-    use crate::config::clients_edit::edit_clients;
-    use crate::config::providers::ProviderEntry;
+    use crate::domain::config::clients_edit::edit_clients;
+    use crate::domain::config::providers::ProviderEntry;
 
     use serde_json::json;
 

@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn repl_prompter_fails_closed_without_tty() {
-        if *crate::utils::IS_STDIN_TERMINAL {
+        if *crate::base::IS_STDIN_TERMINAL {
             return;
         }
         let mut prompter = ReplPrompter;
@@ -993,7 +993,7 @@ mod tests {
         let dir = env::temp_dir().join(format!(
             "penpen-control-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

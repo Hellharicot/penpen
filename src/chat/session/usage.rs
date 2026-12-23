@@ -1,5 +1,5 @@
 //! Tokens and cost spent in a session, including by the tools that call models.
-use super::Session;
+use super::state::Session;
 use crate::chat::conversation::ContextSize;
 use crate::chat::role::RoleLike;
 
@@ -107,7 +107,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::Session;
-    use crate::client::Model;
+    use crate::domain::client::Model;
 
     fn model(input_price: Option<f64>) -> Model {
         let mut model = Model::new("test", "test-model");

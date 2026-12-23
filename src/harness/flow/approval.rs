@@ -1,12 +1,12 @@
 //! What the user is shown, and asked, before an agent's work is kept.
-use crate::config::settings::{AskBefore, Settings};
+use crate::base::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
+use crate::base::style::Role;
+use crate::base::{IS_STDIN_TERMINAL, color_text};
+use crate::domain::config::settings::{AskBefore, Settings};
+use crate::domain::ui_port::{choose, say, show};
 use crate::harness::decision::Decision;
-use crate::harness::sandbox::snapshot::Snapshot;
-use crate::utils::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
-use crate::utils::ui::{say, show};
-use crate::utils::{IS_STDIN_TERMINAL, color_text, select_menu};
+use crate::infra::tools::snapshot::Snapshot;
 
-use crate::utils::style::Role;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
@@ -23,7 +23,7 @@ struct DiffPreviewGuard;
 
 impl Drop for DiffPreviewGuard {
     fn drop(&mut self) {
-        crate::utils::ui::set_diff_preview(None);
+        crate::domain::ui_port::set_diff_preview(None);
     }
 }
 
@@ -33,9 +33,9 @@ pub async fn ask_edit(diff: &[String]) -> Option<Value> {
     let Some(_turn) = crate::harness::flow::turns::turn_async("A change to files").await else {
         return Some(json!({"error": REFUSED}));
     };
-    let is_tui = crate::utils::ui::is_tui();
+    let is_tui = crate::domain::ui_port::is_tui();
     let _preview_guard = if is_tui {
-        crate::utils::ui::set_diff_preview(Some(("Proposed change", diff)));
+        crate::domain::ui_port::set_diff_preview(Some(("Proposed change", diff)));
         Some(DiffPreviewGuard)
     } else {
         print_diff(diff, MAX_DIFF_LINES);
@@ -61,14 +61,14 @@ pub async fn ask_edit(diff: &[String]) -> Option<Value> {
             };
             options.push(label);
         }
-        let picked = spawn_blocking(|| select_menu("Write this change?", options)).await;
+        let picked = spawn_blocking(move || choose("Write this change?", &options)).await;
         match picked {
             Ok(Some(1)) => return None,
             Ok(Some(2)) => return Some(ask_comment().await),
             Ok(Some(3)) => {
                 let diff_owned = diff.to_vec();
                 let handled = spawn_blocking(move || {
-                    crate::utils::ui::show_diff("Proposed change", &diff_owned)
+                    crate::domain::ui_port::show_diff("Proposed change", &diff_owned)
                 })
                 .await
                 .unwrap_or(false);
@@ -134,8 +134,8 @@ pub async fn ask_commit(
     else {
         return Ok(Decision::Stop);
     };
-    crate::utils::ui::start_line();
-    crate::utils::ui::heading("Ready to commit");
+    crate::domain::ui_port::start_line();
+    crate::domain::ui_port::heading("Ready to commit");
     show!("{}", printable(message));
     print_files(&before, &after)?;
     let mut choices = vec![
@@ -156,8 +156,8 @@ pub async fn ask_commit(
     choices.push((Choice::Stop, format!("{PAUSED} Stop here")));
     let mut viewed = false;
     loop {
-        let options = choices.iter().map(|(_, label)| label.clone()).collect();
-        let picked = spawn_blocking(|| select_menu("Commit these changes?", options)).await?;
+        let options: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
+        let picked = spawn_blocking(move || choose("Commit these changes?", &options)).await?;
         match picked.map(|v| choices[v].0) {
             Some(Choice::ShowDiff) => {
                 let now = Snapshot::take(repo)?;
@@ -165,7 +165,7 @@ pub async fn ask_commit(
                 let title = format!("Diff — {}", printable(message));
                 let diff_for_ui = diff.clone();
                 let handled =
-                    spawn_blocking(move || crate::utils::ui::show_diff(&title, &diff_for_ui))
+                    spawn_blocking(move || crate::domain::ui_port::show_diff(&title, &diff_for_ui))
                         .await
                         .unwrap_or(false);
                 if !handled {
@@ -223,7 +223,7 @@ pub fn print_files(before: &Snapshot, after: &Snapshot) -> Result<()> {
 }
 
 pub fn print_diff(diff: &[String], max_lines: usize) {
-    crate::utils::ui::start_line();
+    crate::domain::ui_port::start_line();
     for line in diff.iter().take(max_lines) {
         let line = printable(line);
         let color = match line.chars().next() {
@@ -266,10 +266,10 @@ impl UserPrompter for ReplPrompter {
     fn prompt(&mut self, question: &str) -> Result<String> {
         // Without a TTY, inquire fails or returns a default value, which must never
         // pass for the user's consent.
-        if !*crate::utils::IS_STDIN_TERMINAL {
+        if !*crate::base::IS_STDIN_TERMINAL {
             tell_refused("the question was not answered");
             bail!("user prompt unavailable: stdin is not a terminal (fail-closed refusal)");
         }
-        crate::utils::ui::answer(question).context("the question could not be asked")
+        crate::domain::ui_port::answer(question).context("the question could not be asked")
     }
 }

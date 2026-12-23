@@ -1,12 +1,13 @@
 //! The status line above the input: the fields that `tui.status` lists, in the colors of the
 //! palette. It becomes the status bar of the terminal UI.
-use super::usage::{cache_hit_rate, format_cost};
-use crate::chat::{Conversation, RoleLike};
-use crate::client::Model;
-use crate::config::settings::StatusSegment;
 #[cfg(test)]
-use crate::utils::style::{Color, Role, Style, paint, paint_with};
-use crate::utils::{current_branch, mascot};
+use crate::base::style::{Color, Role, Style, paint, paint_with};
+use crate::chat::usage::{cache_hit_rate, format_cost};
+use crate::chat::{Conversation, RoleLike};
+use crate::domain::config::settings::StatusSegment;
+use crate::domain::ui_port;
+use crate::infra::client::retrieve_model;
+use crate::infra::sys::current_branch;
 
 use std::collections::HashMap;
 
@@ -36,7 +37,7 @@ impl Conversation {
         let get = |name: &str| variables.get(name).filter(|v| !v.is_empty()).cloned();
         let value = |field: &str| -> Option<String> {
             match field {
-                "penpen" => Some(mascot::head()),
+                "penpen" => Some(ui_port::mascot_head()),
                 "mode" => Some(match get("mode.code") {
                     Some(_) => match get("code_pilot") {
                         Some(pilot) => format!("CODE {pilot}"),
@@ -141,7 +142,7 @@ impl Conversation {
                 .as_ref()
                 .and_then(|v| v.model_id())
                 .unwrap_or_else(|| self.code_model_id());
-            Model::retrieve_model(&self.settings.providers.read(), model_id)
+            retrieve_model(&self.settings.providers.read(), model_id)
                 .unwrap_or_else(|_| self.base_model())
         } else {
             role.model().clone()
@@ -152,7 +153,7 @@ impl Conversation {
         output.insert("model", prompt_model.id());
         output.insert(
             "reasoning",
-            crate::utils::reasoning_level(prompt_model.reasoning()),
+            crate::base::reasoning_level(prompt_model.reasoning()),
         );
         output.insert("client_name", role.model().client_name().to_string());
         output.insert("model_name", role.model().name().to_string());
@@ -215,8 +216,8 @@ impl Conversation {
                 .rev()
                 .find(|m| m.role.is_assistant())
                 .and_then(|m| match &m.content {
-                    crate::client::MessageContent::Text(text) => {
-                        crate::utils::extract_think_tag(text)
+                    crate::domain::client::MessageContent::Text(text) => {
+                        crate::base::extract_think_tag(text)
                     }
                     _ => None,
                 })
@@ -224,8 +225,7 @@ impl Conversation {
             output.insert("thinking", thinking);
         } else if let Some(last_message) = &self.last_message {
             // Without a session, the last reply is the only place to find it.
-            let thinking =
-                crate::utils::extract_think_tag(&last_message.output).unwrap_or_default();
+            let thinking = crate::base::extract_think_tag(&last_message.output).unwrap_or_default();
             output.insert("thinking", thinking);
         } else {
             output.insert("thinking", String::new());

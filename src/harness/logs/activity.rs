@@ -4,15 +4,15 @@
 //! (`D-2/T-5`), as the harness set it before the agents ran. The rows of `harness` are
 //! the steps of the harness itself: a deliverable started, an acceptance failed, a review
 //! asked for changes, the user decided.
-use crate::chat::TokenUsage;
-use crate::config::settings::{HarnessSettings, Shared};
-use crate::utils::activity::ACTIVITY_LOCK;
-pub use crate::utils::activity::{
+use crate::base::activity::ACTIVITY_LOCK;
+pub use crate::base::activity::{
     ACTIVITY_FILE, DEFAULT_ACTIVITY_LOG_MAX_LINES, SUMMARY_FILE, WITHOUT_PRICE, activity_path,
     append_activity_row, current_rss_kb,
 };
 #[cfg(test)]
-pub use crate::utils::activity::{ACTIVITY_HEADER, activity_row, csv_escape};
+pub use crate::base::activity::{ACTIVITY_HEADER, activity_row, csv_escape};
+use crate::chat::TokenUsage;
+use crate::domain::config::settings::{HarnessSettings, Shared};
 
 use anyhow::{Context, Result};
 
@@ -301,19 +301,19 @@ pub fn write_summary(dir: &Path) -> Result<Option<(PathBuf, String)>> {
 pub fn print_and_save_summary(dir: &Path) {
     match summarize_log(dir) {
         Ok(Some(summary)) => {
-            crate::utils::ui::show!("\n{summary}");
+            crate::domain::ui_port::show!("\n{summary}");
             match save_summary_file(dir, &summary) {
                 Ok(path) => {
-                    crate::utils::ui::show!("\nSummary saved to `{}`.", path.display());
+                    crate::domain::ui_port::show!("\nSummary saved to `{}`.", path.display());
                 }
                 Err(err) => {
-                    crate::utils::ui::say!(Warning, "Could not save summary file: {err:#}");
+                    crate::domain::ui_port::say!(Warning, "Could not save summary file: {err:#}");
                 }
             }
         }
         Ok(None) => {}
         Err(err) => {
-            crate::utils::ui::say!(Warning, "Could not summarize logs: {err:#}");
+            crate::domain::ui_port::say!(Warning, "Could not summarize logs: {err:#}");
         }
     }
 }
@@ -328,7 +328,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "penpen-activity-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

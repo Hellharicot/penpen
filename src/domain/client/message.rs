@@ -1,0 +1,206 @@
+use super::tool::ToolResult;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Message {
+    pub role: MessageRole,
+    pub content: MessageContent,
+}
+
+impl Default for Message {
+    fn default() -> Self {
+        Self {
+            role: MessageRole::User,
+            content: MessageContent::Text(String::new()),
+        }
+    }
+}
+
+impl Message {
+    pub fn new(role: MessageRole, content: MessageContent) -> Self {
+        Self { role, content }
+    }
+
+    /// Puts the system message ahead of this one. Tool calls cannot hold it.
+    pub fn merge_system(&mut self, system: MessageContent) {
+        if let (Some(mut parts), Some(own_parts)) = (system.to_parts(), self.content.to_parts()) {
+            parts.extend(own_parts);
+            self.content = MessageContent::Array(parts);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageRole {
+    System,
+    Assistant,
+    User,
+    Tool,
+}
+
+impl MessageRole {
+    pub fn is_system(&self) -> bool {
+        matches!(self, MessageRole::System)
+    }
+
+    pub fn is_user(&self) -> bool {
+        matches!(self, MessageRole::User)
+    }
+
+    pub fn is_assistant(&self) -> bool {
+        matches!(self, MessageRole::Assistant)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum MessageContent {
+    Text(String),
+    Array(Vec<MessageContentPart>),
+    // Note: This type is primarily for convenience and does not exist in OpenAI's API.
+    ToolCalls(MessageContentToolCalls),
+}
+
+impl MessageContent {
+    pub fn to_text(&self) -> String {
+        match self {
+            MessageContent::Text(text) => text.to_string(),
+            MessageContent::Array(parts) => join_texts(parts, "\n\n"),
+            MessageContent::ToolCalls(_) => String::new(),
+        }
+    }
+
+    fn to_parts(&self) -> Option<Vec<MessageContentPart>> {
+        match self {
+            MessageContent::Text(text) => Some(vec![MessageContentPart::Text {
+                text: text.to_string(),
+            }]),
+            MessageContent::Array(parts) => Some(parts.clone()),
+            MessageContent::ToolCalls(_) => None,
+        }
+    }
+
+    pub fn image_urls(&self) -> impl Iterator<Item = &str> {
+        let parts = match self {
+            MessageContent::Array(parts) => parts.as_slice(),
+            _ => &[],
+        };
+        parts.iter().filter_map(|v| v.as_image_url())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MessageContentPart {
+    Text { text: String },
+    ImageUrl { image_url: ImageUrl },
+}
+
+impl MessageContentPart {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            MessageContentPart::Text { text } => Some(text),
+            MessageContentPart::ImageUrl { .. } => None,
+        }
+    }
+
+    pub fn as_image_url(&self) -> Option<&str> {
+        match self {
+            MessageContentPart::Text { .. } => None,
+            MessageContentPart::ImageUrl { image_url } => Some(&image_url.url),
+        }
+    }
+}
+
+fn join_texts(parts: &[MessageContentPart], separator: &str) -> String {
+    let texts: Vec<&str> = parts.iter().filter_map(|v| v.as_text()).collect();
+    texts.join(separator)
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ImageUrl {
+    pub url: String,
+}
+
+/// The tools a model called at once, and their results.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MessageContentToolCalls {
+    pub tool_results: Vec<ToolResult>,
+    /// What the model said before them, with its reasoning.
+    pub text: String,
+}
+
+impl MessageContentToolCalls {
+    pub fn new(tool_results: Vec<ToolResult>, text: String) -> Self {
+        Self { tool_results, text }
+    }
+}
+
+pub fn extract_system_message(messages: &mut Vec<Message>) -> Option<String> {
+    if messages[0].role.is_system() {
+        let system_message = messages.remove(0);
+        return Some(system_message.content.to_text());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tool::{ToolCall, ToolResult};
+    use super::{
+        ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
+    };
+
+    use serde_json::{Value, json};
+
+    fn text(text: &str) -> MessageContent {
+        MessageContent::Text(text.into())
+    }
+
+    fn text_part(text: &str) -> MessageContentPart {
+        MessageContentPart::Text { text: text.into() }
+    }
+
+    fn image_part(url: &str) -> MessageContentPart {
+        MessageContentPart::ImageUrl {
+            image_url: ImageUrl { url: url.into() },
+        }
+    }
+
+    fn tool_calls(text: &str) -> MessageContent {
+        let result = |name: &str| {
+            let call = ToolCall::new(name.into(), json!({"a": 1}), None);
+            ToolResult::new(call, json!("out"))
+        };
+        let results = vec![result("mine"), result("other")];
+        MessageContent::ToolCalls(MessageContentToolCalls::new(results, text.into()))
+    }
+
+    fn merged(content: MessageContent, system: MessageContent) -> Value {
+        let mut message = Message::new(MessageRole::User, content);
+        message.merge_system(system);
+        json!(message.content)
+    }
+
+    #[test]
+    fn the_system_message_goes_first_when_merged() {
+        let part = |v: &str| json!({"type": "text", "text": v});
+        let list = |v: &[&str]| MessageContent::Array(v.iter().map(|v| text_part(v)).collect());
+        let all = |v: &[&str]| -> Value { v.iter().map(|v| part(v)).collect() };
+        assert_eq!(merged(text("u"), text("s")), all(&["s", "u"]));
+        assert_eq!(merged(list(&["u", "v"]), text("s")), all(&["s", "u", "v"]));
+        assert_eq!(merged(text("u"), list(&["s", "t"])), all(&["s", "t", "u"]));
+        assert_eq!(merged(list(&["u"]), list(&["s"])), all(&["s", "u"]));
+        assert_eq!(merged(tool_calls("x"), text("s")), json!(tool_calls("x")));
+    }
+
+    #[test]
+    fn text_is_extracted_from_every_kind_of_content() {
+        assert_eq!(text("a").to_text(), "a");
+        let list = vec![text_part("a"), image_part("u"), text_part("b")];
+        assert_eq!(MessageContent::Array(list).to_text(), "a\n\nb");
+        assert_eq!(tool_calls("x").to_text(), "");
+    }
+}

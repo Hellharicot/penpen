@@ -1,7 +1,7 @@
 //! The socket of an editor that PenPen works for, as with `penpen acp`. A conversation that has
 //! one shows there what it does, and asks there what the terminal would be asked.
-use crate::client::ToolCall;
-use crate::utils::AbortSignal;
+use crate::base::AbortSignal;
+use crate::domain::client::ToolCall;
 
 use serde_json::{Value, json};
 
@@ -69,7 +69,7 @@ pub async fn ask_editor(
 ) -> Option<Value> {
     let signal = abort_signal
         .cloned()
-        .unwrap_or_else(crate::utils::create_abort_signal);
+        .unwrap_or_else(crate::base::create_abort_signal);
     if editor.approve(proposal, &signal).await && !signal.aborted() {
         return None;
     }

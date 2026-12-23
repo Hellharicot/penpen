@@ -1,7 +1,7 @@
 use super::set_command::SETTABLE;
+use crate::base::fuzzy_filter;
 use crate::chat::{Conversation, list_agents, list_user_agents};
-use crate::config::settings::AutoMode;
-use crate::utils::fuzzy_filter;
+use crate::domain::config::settings::AutoMode;
 
 use std::collections::HashSet;
 

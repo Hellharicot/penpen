@@ -1,7 +1,18 @@
 //! Compressing a long session into a summary.
-use super::Session;
-use crate::chat::conversation::SESSION_STATE_OPEN_TAG;
-use crate::client::{Message, MessageContent, MessageRole};
+use super::state::Session;
+use crate::domain::client::{Message, MessageContent, MessageRole};
+
+pub(in crate::chat) const SESSION_STATE_OPEN_TAG: &str = "<session_state>";
+pub(in crate::chat) const SESSION_STATE_CLOSE_TAG: &str = "</session_state>";
+
+/// Extracts the first `<session_state>…</session_state>` block of a text
+/// (tags included), or `None` when the text holds no complete block.
+pub(in crate::chat) fn extract_session_state_block(text: &str) -> Option<&str> {
+    let open = text.find(SESSION_STATE_OPEN_TAG)?;
+    let rest = &text[open + SESSION_STATE_OPEN_TAG.len()..];
+    let end = rest.find(SESSION_STATE_CLOSE_TAG)?;
+    Some(&text[open..open + SESSION_STATE_OPEN_TAG.len() + end + SESSION_STATE_CLOSE_TAG.len()])
+}
 
 impl Session {
     pub fn need_compress(&self, global_compress_threshold: usize) -> bool {

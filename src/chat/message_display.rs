@@ -1,6 +1,8 @@
 //! How a past message is shown in the terminal: as the user would have typed it.
-use crate::client::{MessageContent, MessageContentPart, MessageContentToolCalls, ToolResult};
-use crate::utils::{dimmed_text, multiline_text};
+use crate::base::{dimmed_text, multiline_text};
+use crate::domain::client::{
+    MessageContent, MessageContentPart, MessageContentToolCalls, ToolResult,
+};
 
 /// `resolve_url_fn` turns an image URL into what the user typed for it.
 pub fn render_input(content: &MessageContent, resolve_url_fn: impl Fn(&str) -> String) -> String {
@@ -41,10 +43,10 @@ fn render_tool_calls(calls: &MessageContentToolCalls) -> String {
 #[cfg(test)]
 mod tests {
     use super::render_input;
-    use crate::client::{
+    use crate::base::dimmed_text;
+    use crate::domain::client::{
         ImageUrl, MessageContent, MessageContentPart, MessageContentToolCalls, ToolCall, ToolResult,
     };
-    use crate::utils::dimmed_text;
 
     use serde_json::json;
 

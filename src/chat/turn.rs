@@ -1,13 +1,14 @@
 //! One exchange with the model: send the input, show the answer, record usage and
 //! evaluate the tools it asks for.
+use super::tools::{DelegateFn, eval_input_calls_with_delegate};
+use crate::base::{AbortSignal, wait_abort_signal};
 use crate::chat::{
-    AppContext, Conversation, Editor, Input, Request, RoleLike, Shown, check_invalid_streak,
-    eval_input_calls,
+    AppContext, Editor, Input, Request, RoleLike, Shown, abortable_run_with_spinner,
+    check_invalid_streak,
 };
-use crate::client::{ChatCompletionsOutput, Client, SseEvent, SseHandler, ToolResult};
-use crate::render::{SplitThinking, print_markdown, render_error, render_stream};
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, abortable_run_with_spinner, wait_abort_signal};
+use crate::domain::client::{ChatCompletionsOutput, SplitThinking, SseEvent, ToolResult};
+use crate::domain::ui_port::{render_error, say, show};
+use crate::infra::client::{Client, SseHandler};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -57,6 +58,16 @@ pub async fn call_chat_completions(
     client: &dyn Client,
     abort_signal: AbortSignal,
 ) -> Result<(String, Vec<ToolResult>)> {
+    call_chat_completions_with(input, print, client, abort_signal, None).await
+}
+
+async fn call_chat_completions_with(
+    input: &Input,
+    print: bool,
+    client: &dyn Client,
+    abort_signal: AbortSignal,
+    delegate_fn: Option<DelegateFn>,
+) -> Result<(String, Vec<ToolResult>)> {
     let ret = abortable_run_with_spinner(
         chat_completions(client, input),
         "Generating",
@@ -74,10 +85,10 @@ pub async fn call_chat_completions(
                     show_split(editor.as_ref(), &mut split, event);
                 }
             }
-            None => print_markdown(&input.context().settings.display.read(), &output.text)?,
+            None => input.context().print_markdown(&output.text)?,
         }
     }
-    evaluate(input, output, abort_signal).await
+    evaluate(input, output, abort_signal, delegate_fn).await
 }
 
 fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
@@ -96,9 +107,9 @@ fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
         };
         let mut detail = format!("round {round}, cache {cache_pct:.0}%");
         if spent.has_unknown_cost {
-            detail.push_str(crate::utils::activity::WITHOUT_PRICE);
+            detail.push_str(crate::base::activity::WITHOUT_PRICE);
         }
-        crate::chat::activity::log_event(
+        crate::chat::activity_log::log_event(
             input.context(),
             "llm_round",
             "",
@@ -116,6 +127,7 @@ async fn evaluate(
     input: &Input,
     output: ChatCompletionsOutput,
     abort_signal: AbortSignal,
+    delegate_fn: Option<DelegateFn>,
 ) -> Result<(String, Vec<ToolResult>)> {
     if output.is_cut {
         match &input.context().editor {
@@ -123,7 +135,8 @@ async fn evaluate(
             None => say!(Warning, "{ANSWER_CUT}"),
         }
     }
-    let results = eval_input_calls(input, output.tool_calls, abort_signal).await?;
+    let results =
+        eval_input_calls_with_delegate(input, output.tool_calls, abort_signal, delegate_fn).await?;
     check_invalid_streak(input.earlier_results(), &results)?;
     Ok((output.text, results))
 }
@@ -132,6 +145,15 @@ pub async fn call_chat_completions_streaming(
     input: &Input,
     client: &dyn Client,
     abort_signal: AbortSignal,
+) -> Result<(String, Vec<ToolResult>)> {
+    call_chat_completions_streaming_with(input, client, abort_signal, None).await
+}
+
+async fn call_chat_completions_streaming_with(
+    input: &Input,
+    client: &dyn Client,
+    abort_signal: AbortSignal,
+    delegate_fn: Option<DelegateFn>,
 ) -> Result<(String, Vec<ToolResult>)> {
     let (tx, rx) = unbounded_channel();
     let mut handler = SseHandler::new(tx, abort_signal.clone());
@@ -143,7 +165,10 @@ pub async fn call_chat_completions_streaming(
                 Ok(())
             }
             None => {
-                render_stream(rx, &input.context().settings.display, abort_signal.clone()).await
+                input
+                    .context()
+                    .render_stream(rx, abort_signal.clone())
+                    .await
             }
         }
     };
@@ -171,7 +196,7 @@ pub async fn call_chat_completions_streaming(
     if !output.text.is_empty() && !output.text.ends_with('\n') {
         show!();
     }
-    evaluate(input, output, abort_signal).await
+    evaluate(input, output, abort_signal, delegate_fn).await
 }
 
 async fn show_stream(mut rx: UnboundedReceiver<SseEvent>, editor: &dyn Editor) {
@@ -195,10 +220,15 @@ fn show_split(editor: &dyn Editor, split: &mut SplitThinking, event: SseEvent) {
     }
 }
 
-/// Sends the input, then the results of the tools it called until there are none.
-pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Input) -> Result<()> {
+/// Returns `true` when the turn finished normally (so the caller may start compression).
+pub(super) async fn run_turn_with(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    input: Input,
+    delegate_fn: Option<DelegateFn>,
+) -> Result<bool> {
     if input.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     while config.conversation.read().is_compressing_session() {
         if abort_signal.aborted() {
@@ -206,12 +236,22 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    crate::chat::activity::log_rss_event(config, "turn_start");
-    crate::chat::activity::log_event(config, "turn_start", "", "turn started", "", 0, 0, 0, 0.0);
+    crate::chat::activity_log::log_rss_event(config, "turn_start");
+    crate::chat::activity_log::log_event(
+        config,
+        "turn_start",
+        "",
+        "turn started",
+        "",
+        0,
+        0,
+        0,
+        0.0,
+    );
     let client = match input.create_client() {
         Ok(client) => client,
         Err(err) => {
-            crate::chat::activity::log_event(
+            crate::chat::activity_log::log_event(
                 config,
                 "turn_end",
                 "",
@@ -227,23 +267,39 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
     };
     let mut input = input;
     loop {
-        config.conversation.write().before_chat_completion(&input)?;
+        config
+            .conversation
+            .write()
+            .before_chat_completion(input.data())?;
         let reply = if abort_signal.aborted() {
             // Such as during its tools: nothing more is sent.
             Err(anyhow::anyhow!("Aborted."))
         } else if input.stream() {
-            call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await
+            call_chat_completions_streaming_with(
+                &input,
+                client.as_ref(),
+                abort_signal.clone(),
+                delegate_fn,
+            )
+            .await
         } else {
-            call_chat_completions(&input, true, client.as_ref(), abort_signal.clone()).await
+            call_chat_completions_with(
+                &input,
+                true,
+                client.as_ref(),
+                abort_signal.clone(),
+                delegate_fn,
+            )
+            .await
         };
         let (output, tool_results) = match reply {
             Ok(reply) => reply,
             Err(err) => {
-                if let Err(error) = config.conversation.write().keep_failed_turn(&input) {
+                if let Err(error) = config.conversation.write().keep_failed_turn(input.data()) {
                     render_error(error.context("Failed to keep what the tools did"));
                 }
                 if abort_signal.aborted() {
-                    crate::chat::activity::log_event(
+                    crate::chat::activity_log::log_event(
                         config,
                         "interrupted",
                         "",
@@ -255,7 +311,7 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
                         0.0,
                     );
                 } else {
-                    crate::chat::activity::log_event(
+                    crate::chat::activity_log::log_event(
                         config,
                         "turn_end",
                         "",
@@ -273,12 +329,11 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
         config
             .conversation
             .write()
-            .after_chat_completion(&input, &output, &tool_results)?;
+            .after_chat_completion(input.data(), &output, &tool_results)?;
         if tool_results.is_empty() {
-            crate::chat::activity::log_rss_event(config, "turn_end");
-            crate::chat::activity::log_event(config, "turn_end", "", "ok", "", 0, 0, 0, 0.0);
-            Conversation::maybe_compress_session(config.clone());
-            return Ok(());
+            crate::chat::activity_log::log_rss_event(config, "turn_end");
+            crate::chat::activity_log::log_event(config, "turn_end", "", "ok", "", 0, 0, 0, 0.0);
+            return Ok(true);
         }
         input = input.with_tool_round(output, tool_results);
     }
@@ -287,13 +342,12 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
 #[cfg(test)]
 mod tests {
     use super::{call_chat_completions, call_chat_completions_streaming};
+    use crate::base::create_abort_signal;
     use crate::chat::Input;
     use crate::chat::{AppContext, FakeDevMode};
-    use crate::client::{
-        ChatCompletionsData, ChatCompletionsOutput, Client, Model, SseHandler, ToolCall,
-    };
-    use crate::config::WorkingMode;
-    use crate::utils::create_abort_signal;
+    use crate::domain::client::{ChatCompletionsData, ChatCompletionsOutput, Model, ToolCall};
+    use crate::domain::config::WorkingMode;
+    use crate::infra::client::{Client, SseHandler};
 
     use anyhow::{Result, bail};
 

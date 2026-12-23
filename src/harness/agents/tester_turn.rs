@@ -1,10 +1,10 @@
 //! The turn of `_tester`: the copy it works in, and the tester that waits for the reviewer.
 use crate::chat::AppContext;
+use crate::domain::ui_port::say;
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
-use crate::harness::sandbox::snapshot::{Snapshot, git_in};
 use crate::harness::sandbox::tester::TesterCopy;
 use crate::harness::workspace::project::project_root;
-use crate::utils::ui::say;
+use crate::infra::tools::snapshot::{Snapshot, git_in};
 
 use anyhow::{Context, Result};
 use serde_json::Value;

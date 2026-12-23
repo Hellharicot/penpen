@@ -1,11 +1,11 @@
 //! Adjusts a conversation's system prompt for the model it is sent to, just before
 //! sending: the model's prefix, the current date, and models that take no system
 //! message.
-use crate::client::{Message, MessageContent, MessageContentPart, MessageRole, Model};
+use crate::domain::client::{Message, MessageContent, MessageContentPart, MessageRole, Model};
 
 pub fn patch_messages(messages: &mut Vec<Message>, model: &Model, system_prompt_date: bool) {
     if system_prompt_date {
-        let date = crate::utils::current_date();
+        let date = crate::base::current_date();
         patch_messages_with_date(messages, model, true, &date);
     } else {
         patch_messages_with_date(messages, model, false, "");
@@ -76,7 +76,7 @@ fn add_system_prefix(messages: &mut Vec<Message>, prefix: MessageContent) {
 #[cfg(test)]
 mod tests {
     use super::{patch_messages, patch_messages_with_date};
-    use crate::client::{Message, MessageContent, MessageRole, Model};
+    use crate::domain::client::{Message, MessageContent, MessageRole, Model};
 
     use serde_json::{Value, json};
 
@@ -198,7 +198,7 @@ mod tests {
             !messages[0]
                 .content
                 .to_text()
-                .contains(&format!("Current date: {}", crate::utils::current_date()))
+                .contains(&format!("Current date: {}", crate::base::current_date()))
         );
     }
 

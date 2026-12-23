@@ -197,7 +197,7 @@ pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, Strin
     for f in pilot_files(phase) {
         let path = dir.join(f);
         if let Ok(content) = read_to_string(&path) {
-            out.insert(f.to_string(), crate::utils::sha256(&content));
+            out.insert(f.to_string(), crate::base::sha256(&content));
         }
     }
     out
@@ -412,7 +412,7 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
     let path = dir.join(file);
     let content =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let sum = crate::utils::sha256(&content);
+    let sum = crate::base::sha256(&content);
     let state_path = state_path(dir);
     let mut state: BlackboardState = if state_path.exists() {
         let text = read_to_string(&state_path)
@@ -599,7 +599,7 @@ pub fn changed_files(dir: &Path) -> Result<Vec<String>> {
         }
         let content = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        if crate::utils::sha256(&content) != *expected {
+        if crate::base::sha256(&content) != *expected {
             changed.push(file.clone());
         }
     }
@@ -636,7 +636,7 @@ mod tests {
         let d = env::temp_dir().join(format!(
             "penpen-state-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         create_dir_all(&d).unwrap();

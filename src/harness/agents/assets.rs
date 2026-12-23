@@ -2,7 +2,7 @@
 //! role may use.
 
 #[cfg(test)]
-pub use crate::config::settings::HARNESS_AGENT_ROLES as HARNESS_ROLES;
+pub use crate::domain::config::settings::HARNESS_AGENT_ROLES as HARNESS_ROLES;
 
 macro_rules! harness_asset {
     ($name:ident, $path:literal) => {

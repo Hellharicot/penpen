@@ -5,7 +5,7 @@
 use crate::harness::agents::pilot_session::phase_session_name;
 use crate::harness::board::copies::DELIVERABLE_COPY;
 use crate::harness::board::state::pilot_phase;
-use crate::harness::sandbox::edit::diff;
+use crate::infra::tools::edit::diff;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};

@@ -2,11 +2,11 @@
 //! to call.
 use super::menu::{Choice, choose};
 use super::reply::ask;
-use super::{Flow, Invocation, show_data_window};
+use super::types::{Flow, Invocation, show_data_window};
 use crate::chat::{
     AppContext, Conversation, Input, Kind, agent_description, is_internal_agent_name, list_agents,
 };
-use crate::utils::ui::say;
+use crate::domain::ui_port::say;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -102,6 +102,6 @@ pub fn leave(call: &Invocation) -> Result<Flow> {
 }
 
 pub fn delete(call: &Invocation) -> Result<Flow> {
-    Conversation::delete(&call.config, Kind::Agent, call.args())?;
+    crate::chat::delete_item(&call.config, Kind::Agent, call.args())?;
     Ok(Flow::Continue)
 }

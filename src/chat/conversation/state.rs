@@ -1,10 +1,10 @@
 use crate::chat::conversation::ContextSize;
 use crate::chat::session::Session;
 use crate::chat::{Attachments, DevMode, LastMessage, StateFlags, TokenUsage};
-use crate::client::Model;
-use crate::config::WorkingMode;
-use crate::config::settings::{Settings, Shared};
-use crate::function::ToolRegistry;
+use crate::domain::client::Model;
+use crate::domain::config::WorkingMode;
+use crate::domain::config::settings::{Settings, Shared};
+use crate::domain::function::ToolRegistry;
 
 use anyhow::Result;
 
@@ -127,8 +127,23 @@ impl Conversation {
     /// Ensures an active unnamed session exists in CHAT/REPL mode.
     pub fn ensure_session(&mut self) {
         if self.session.is_none() && !self.working_mode.is_dev() {
-            self.session = Some(Session::new(self, None));
+            self.session = Some(self.new_session(None));
         }
+    }
+
+    pub(crate) fn new_session(&self, name: Option<&str>) -> Session {
+        let role = self.extract_role();
+        let save_session = self.settings.sessions.read().save_session;
+        Session::new(role, save_session, name)
+    }
+
+    pub(crate) fn load_session(&self, name: &str, path: &std::path::Path) -> Result<Session> {
+        // Clone so the read guard is dropped before `load_role` runs `retrieve_agent`,
+        // which may read `settings.providers` again (deadlocking if a writer is queued).
+        let providers = self.settings.providers.read().clone();
+        Session::load(&providers, name, path, |role_name| {
+            self.retrieve_agent(role_name).ok()
+        })
     }
 
     /// Short display title for this conversation's chat tab:

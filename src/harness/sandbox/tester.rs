@@ -3,12 +3,12 @@
 //!
 //! The copy is a repository of its own, rather than a worktree: that would share the branches,
 //! the settings and the hooks of the user.
-use crate::config::paths::tester_dir;
-use crate::function::truncate_tool_output_with;
-use crate::harness::sandbox::lsp::real_path;
-use crate::harness::sandbox::snapshot::{Snapshot, git_in};
-use crate::utils::ui::say;
-use crate::utils::{new_uuid_v4, sha256, temp_file};
+use crate::base::{new_uuid_v4, sha256, temp_file};
+use crate::domain::function::truncate_tool_output_with;
+use crate::domain::ui_port::say;
+use crate::infra::storage::paths::tester_dir;
+use crate::infra::tools::lsp::real_path;
+use crate::infra::tools::snapshot::{Snapshot, git_in};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -143,7 +143,7 @@ impl Drop for TesterCopy {
 #[cfg(all(test, unix))]
 mod tests {
     use super::TesterCopy;
-    use crate::harness::sandbox::snapshot::git_in;
+    use crate::infra::tools::snapshot::git_in;
 
     use std::fs;
 

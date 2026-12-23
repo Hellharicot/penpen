@@ -726,7 +726,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-run-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

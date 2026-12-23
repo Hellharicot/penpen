@@ -1,7 +1,7 @@
 //! The messages of a session, and what is sent to the model.
-use super::Session;
+use super::state::Session;
 use crate::chat::role::Role;
-use crate::client::{Message, MessageContent, MessageContentToolCalls, MessageRole};
+use crate::domain::client::{Message, MessageContent, MessageContentToolCalls, MessageRole};
 
 use anyhow::Result;
 
@@ -192,7 +192,9 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{MessageContentPart, MessageContentToolCalls, ToolCall, ToolResult};
+    use crate::domain::client::{
+        MessageContentPart, MessageContentToolCalls, ToolCall, ToolResult,
+    };
     use serde_json::Value;
 
     fn session_with_turns(turns: usize) -> Session {

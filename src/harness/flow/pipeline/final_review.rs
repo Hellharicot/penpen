@@ -1,10 +1,10 @@
 //! The review of the whole branch.
+use crate::base::AbortSignal;
 use crate::chat::AppContext;
+use crate::domain::ui_port::{confirm, edit_text, say, show};
 use crate::harness::board::run;
 use crate::harness::board::state::Verdict;
 use crate::harness::flow::close::current_review_verdict;
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, confirm, edit_text};
 
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;

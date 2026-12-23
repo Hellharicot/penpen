@@ -1,15 +1,14 @@
 //! The review of a deliverable, and what corrects it.
+use crate::base::AbortSignal;
+use crate::base::icons::{COMMENT, OK, PAUSED};
 use crate::chat::AppContext;
+use crate::domain::ui_port::{Eye, choose, edit_text, say, show};
 use crate::harness::agents::lead;
 use crate::harness::board::backlog::{Deliverable, load_backlog, load_deliverables};
 use crate::harness::board::folders::execution_file;
 use crate::harness::board::run;
 use crate::harness::board::run::DeliverableStatus;
 use crate::harness::flow::gate::{open_document, read_label};
-use crate::utils::icons::{COMMENT, OK, PAUSED};
-use crate::utils::mascot::Eye;
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, edit_text, select_menu};
 
 use anyhow::{Result, bail};
 use serde_json::json;
@@ -159,7 +158,11 @@ pub(super) async fn run_reviewer_turn(
         }
         DeliverableStatus::Reviewed => {
             note(config, "review_approved", "");
-            crate::utils::ui::mascot_say(Eye::Happy, OK, &format!("deliverable {id} reviewed."));
+            crate::domain::ui_port::mascot_say(
+                Eye::Happy,
+                OK,
+                &format!("deliverable {id} reviewed."),
+            );
             Ok(true)
         }
         _ => {
@@ -218,7 +221,7 @@ pub(super) async fn correct_defects(
         ];
         let picked = loop {
             let (title, options) = (title.clone(), options.clone());
-            match spawn_blocking(move || select_menu(&title, options)).await? {
+            match spawn_blocking(move || choose(&title, &options)).await? {
                 Some(3) => open_document(&config.settings, dir, &review).await,
                 picked => break picked,
             }
@@ -233,7 +236,7 @@ pub(super) async fn correct_defects(
             Some(0) => {}
             Some(1) => {
                 run::accept_after_review(dir, id)?;
-                crate::utils::ui::mascot_say(
+                crate::domain::ui_port::mascot_say(
                     Eye::Happy,
                     OK,
                     &format!("deliverable {id} accepted."),

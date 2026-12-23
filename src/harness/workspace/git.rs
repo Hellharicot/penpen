@@ -1,5 +1,7 @@
 //! Git, as CODE mode uses it: the work branch, commit subjects, and what an agent must not move.
-use crate::utils::{IS_STDIN_TERMINAL, current_branch, git, select_menu};
+use crate::base::IS_STDIN_TERMINAL;
+use crate::domain::ui_port::choose;
+use crate::infra::sys::{current_branch, git};
 
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -57,7 +59,7 @@ pub fn repo_fingerprint() -> Result<String> {
         "{}|{}|{}",
         branch.trim(),
         head.trim(),
-        crate::utils::sha256(&status)
+        crate::base::sha256(&status)
     ))
 }
 
@@ -276,9 +278,9 @@ pub fn determine_base_branch() -> Result<String> {
         0 => None,
         1 => Some(0),
         _ if !*IS_STDIN_TERMINAL => None,
-        _ => select_menu(
+        _ => choose(
             "Which branch does the work start from, and go back to?",
-            names.clone(),
+            &names,
         ),
     };
     match picked {
@@ -309,8 +311,9 @@ pub fn checkout_workbench(parent: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::timestamp;
     use crate::harness::test_support::CWD_TEST_LOCK;
-    use crate::utils::{run_command_with_output, timestamp};
+    use crate::infra::sys::run_command_with_output;
     use std::env;
     use std::fs::{create_dir_all, write};
     use std::path::{Path, PathBuf};

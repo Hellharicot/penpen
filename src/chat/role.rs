@@ -1,9 +1,9 @@
 //! What a request is built from: a system prompt and the settings of the model. An agent, once
 //! loaded, is one; so is what a session or the base settings give.
-use crate::client::{Message, MessageContent, MessageRole, Model};
-use crate::config::ensure_parent_exists;
-use crate::utils::interpolate_variables;
-use crate::utils::ui::say;
+use crate::base::ensure_parent_exists;
+use crate::domain::client::{Message, MessageContent, MessageRole, Model};
+use crate::domain::ui_port::say;
+use crate::infra::sys::interpolate_variables;
 
 use anyhow::{Context, Result};
 use fancy_regex::Regex;

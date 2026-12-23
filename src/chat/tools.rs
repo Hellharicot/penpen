@@ -1,19 +1,20 @@
-//! Evaluates the tool calls a model asks for, and the socket that other modules
-//! plug their built-in tools into.
-use crate::chat::delegate::{DELEGATE, delegate};
+//! Evaluates the tool calls a model asks for.
+use super::delegate_spec::DELEGATE;
+use crate::base::{AbortSignal, wait_abort_signal};
 use crate::chat::{AppContext, Input, Proposal, Shown, ask_editor};
-use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
-use crate::config::settings::Settings;
-use crate::function::{
-    ToolCommand, Toolkit, WEB_FETCH, WEB_SEARCH, eval_web_fetch, eval_web_search, print_tool_call,
-    run_tool_command, truncate_tool_output, web_search_title,
-};
-use crate::utils::{AbortSignal, wait_abort_signal};
+use crate::domain::client::{ToolCall, ToolResult};
+use crate::domain::function::{format_tool_detail, truncate_tool_output};
+use crate::domain::ui_port;
+use crate::infra::tools::external::{ToolCommand, run_tool_command};
+use crate::infra::tools::web_fetch::{WEB_FETCH, eval_web_fetch};
+use crate::infra::tools::web_search::{WEB_SEARCH, eval_web_search, web_search_title};
 
 use anyhow::{Result, anyhow, bail};
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use std::fmt::Debug;
+pub(super) type DelegateFn =
+    for<'a> fn(&'a AppContext, &'a Value, Option<AbortSignal>) -> BoxFuture<'a, Result<Value>>;
 
 const LOAD_TOOLKIT: &str = "load_toolkit";
 const INVALID_ARGUMENTS: &str = "invalid_arguments";
@@ -21,52 +22,45 @@ const INVALID_ARGUMENTS: &str = "invalid_arguments";
 const MAX_INVALID_ROUNDS: usize = 3;
 const MAX_QUOTED_CHARS: usize = 2000;
 
-/// Its name, what it is, and its tools.
-pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
-
-/// Tools implemented in Rust by a module above `chat`. The entry point plugs an
-/// implementation into `AppContext`, so `chat` never names that module.
-#[async_trait::async_trait]
-pub trait NativeTools: Debug + Send + Sync {
-    /// Those that roles and agents can use.
-    fn toolkits(&self, settings: &Settings, root: &std::path::Path) -> Vec<NativeToolkit>;
-
-    /// Adds what depends on the settings of now to what the model is told.
-    fn describe(
-        &self,
-        functions: &mut Vec<FunctionDeclaration>,
-        settings: &Settings,
-        root: &std::path::Path,
-    );
-
-    /// Offered every call before any other tool. `None` declines the call; any
-    /// value, including an error object, is its final result.
-    async fn try_eval(
-        &self,
-        context: &AppContext,
-        call: &ToolCall,
-        abort_signal: Option<AbortSignal>,
-    ) -> Option<Value>;
-
-    /// Runs once per batch, with the results in call order.
-    fn after_calls(&self, context: &AppContext, results: &[ToolResult]);
-}
-
 pub async fn eval_tool_calls(
     context: &AppContext,
     calls: Vec<ToolCall>,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Vec<ToolResult>> {
-    eval_calls(context, None, calls, abort_signal).await
+    eval_calls(context, None, calls, abort_signal, None).await
 }
 
 /// The same for a message of the user: only what the model was offered can run.
+#[cfg(test)]
 pub async fn eval_input_calls(
     input: &Input,
     calls: Vec<ToolCall>,
     abort_signal: AbortSignal,
 ) -> Result<Vec<ToolResult>> {
-    eval_calls(input.context(), Some(input), calls, Some(abort_signal)).await
+    eval_calls(
+        input.context(),
+        Some(input),
+        calls,
+        Some(abort_signal),
+        None,
+    )
+    .await
+}
+
+pub(super) async fn eval_input_calls_with_delegate(
+    input: &Input,
+    calls: Vec<ToolCall>,
+    abort_signal: AbortSignal,
+    delegate_fn: Option<DelegateFn>,
+) -> Result<Vec<ToolResult>> {
+    eval_calls(
+        input.context(),
+        Some(input),
+        calls,
+        Some(abort_signal),
+        delegate_fn,
+    )
+    .await
 }
 
 async fn eval_calls(
@@ -74,6 +68,7 @@ async fn eval_calls(
     input: Option<&Input>,
     calls: Vec<ToolCall>,
     abort_signal: Option<AbortSignal>,
+    delegate_fn: Option<DelegateFn>,
 ) -> Result<Vec<ToolResult>> {
     if calls.is_empty() {
         return Ok(vec![]);
@@ -89,7 +84,7 @@ async fn eval_calls(
             WEB_SEARCH => web_search_title(&context.settings.search.read()),
             name => name.to_string(),
         };
-        crate::chat::activity::log_event(
+        crate::chat::activity_log::log_event(
             context,
             "tool_call",
             &call.name,
@@ -103,14 +98,22 @@ async fn eval_calls(
         let refusal = refuse_invalid_arguments(&mut call);
         match &context.editor {
             Some(editor) => editor.show(Shown::ToolStarted(&call)),
-            None => print_tool_call(&title, &call.arguments),
+            None => {
+                ui_port::start_line();
+                let detail = format_tool_detail(&call.arguments);
+                ui_port::tool_call(&title, &detail);
+                // The next block could stick to this line: always leave a blank one.
+                ui_port::text("");
+            }
         }
         let is_stopped = abort_signal.as_ref().is_some_and(|v| v.aborted());
         let mut output = match (refusal, input) {
             _ if is_stopped => json!({"error": "not run: the user interrupted"}),
             (Some(refusal), _) => refusal,
-            (None, Some(input)) => eval_offered_call(input, &call, abort_signal.clone()).await,
-            (None, None) => eval_tool_call(context, &call, abort_signal.clone()).await,
+            (None, Some(input)) => {
+                eval_offered_call(input, &call, abort_signal.clone(), delegate_fn).await
+            }
+            (None, None) => eval_tool_call(context, &call, abort_signal.clone(), delegate_fn).await,
         };
         if output.is_null() {
             output = json!("DONE");
@@ -120,9 +123,9 @@ async fn eval_calls(
         if let Some(editor) = &context.editor {
             editor.show(Shown::ToolEnded(&output));
         } else {
-            crate::utils::ui::tool_end();
+            crate::domain::ui_port::tool_end();
         }
-        crate::chat::activity::log_event(
+        crate::chat::activity_log::log_event(
             context,
             "tool_result",
             &call.name,
@@ -185,6 +188,7 @@ async fn eval_offered_call(
     input: &Input,
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
+    delegate_fn: Option<DelegateFn>,
 ) -> Value {
     let name = &call.name;
     let is_offered = name == LOAD_TOOLKIT || input.functions().iter().any(|v| v.name == *name);
@@ -195,7 +199,7 @@ async fn eval_offered_call(
     let is_own = context.tool_registry.read().functions.is_own(name);
     match is_own {
         true => to_output(eval_external_tool(context, call, abort_signal).await),
-        false => eval_tool_call(context, call, abort_signal).await,
+        false => eval_tool_call(context, call, abort_signal, delegate_fn).await,
     }
 }
 
@@ -207,6 +211,7 @@ async fn eval_tool_call(
     context: &AppContext,
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
+    delegate_fn: Option<DelegateFn>,
 ) -> Value {
     if let Some(native_tools) = &context.native_tools
         && let Some(output) = native_tools
@@ -227,7 +232,10 @@ async fn eval_tool_call(
             unless_aborted(fetch, abort_signal).await
         }
         LOAD_TOOLKIT => Ok(load_toolkit(context, call)),
-        DELEGATE => delegate(context, &call.arguments, abort_signal).await,
+        DELEGATE => match delegate_fn {
+            Some(run) => run(context, &call.arguments, abort_signal).await,
+            None => Err(anyhow!("Delegation is not available here")),
+        },
         _ => eval_external_tool(context, call, abort_signal).await,
     };
     to_output(result)
@@ -296,7 +304,7 @@ async fn eval_external_tool(
                 return Ok(refusal);
             }
             // Where no one can type: it runs apart, and the turn can stop it.
-            let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
+            let signal = abort_signal.unwrap_or_else(crate::base::create_abort_signal);
             command.unattended = Some((context.project()?, signal));
             tokio::task::spawn_blocking(move || run_tool_command(command)).await??
         }
@@ -317,12 +325,14 @@ async fn eval_external_tool(
 
 #[cfg(test)]
 mod tests {
-    use super::{NativeToolkit, NativeTools, eval_input_calls, eval_tool_calls};
+    use super::super::context::{NativeToolkit, NativeTools};
+    use super::{eval_input_calls, eval_tool_calls};
+    use crate::base::{AbortSignal, create_abort_signal};
     use crate::chat::{AppContext, Input};
-    use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
-    use crate::config::settings::Settings;
-    use crate::function::{Toolkit, Toolkits};
-    use crate::utils::{AbortSignal, create_abort_signal};
+    use crate::domain::client::{FunctionDeclaration, ToolCall, ToolResult};
+    use crate::domain::config::settings::Settings;
+    use crate::domain::function::Toolkit;
+    use crate::infra::storage::tools::load_toolkits;
 
     use parking_lot::Mutex;
     use serde_json::{Value, json};
@@ -473,7 +483,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("toolkits.yaml");
         std::fs::write(&path, "web:\n  description: Web tools\n  tools: [fetch]\n").unwrap();
-        context.tool_registry.write().toolkits = Toolkits::init(&path).unwrap();
+        context.tool_registry.write().toolkits = load_toolkits(&path).unwrap();
 
         let calls = vec![call("load_toolkit", json!({"name": "web"}))];
         let results = eval_tool_calls(&context, calls, None).await.unwrap();

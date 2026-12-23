@@ -1,59 +1,18 @@
 //! Help, information, model and settings, and leaving the TUI.
 use super::menu::choose_model;
-use super::{Flow, Invocation, REPL_COMMANDS, show_data_window};
+use super::types::{Flow, Invocation, show_data_window};
+use crate::chat::AppContext;
 use crate::chat::session::QuitKind;
-use crate::chat::{AppContext, Conversation};
-use crate::config::paths;
-use crate::config::settings::AutoMode;
-use crate::config::ui_state::UiState;
-use crate::utils::ui::say;
+use crate::domain::config::settings::AutoMode;
+use crate::domain::ui_port::say;
+use crate::infra::storage::paths;
+use crate::infra::storage::ui_state::UiState;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
 
 pub fn unknown_command() -> Result<Flow> {
     bail!(r#"Unknown command. Type ":help" for additional help."#);
-}
-
-pub fn help(_call: &Invocation) -> Result<Flow> {
-    let mut out = String::from("command         shortcut  what it does\n");
-    for command in REPL_COMMANDS.iter() {
-        let name = match command.name.split_once(' ') {
-            // The actions are under their thing: `:session`, then `save`.
-            Some((_, action)) => format!("    {action}"),
-            // Nothing but a shortcut.
-            None if command.name == command.shortcut => String::new(),
-            None => command.name.to_string(),
-        };
-        let shortcut = command.shortcut;
-        out.push_str(&format!(
-            "{name:<15} {shortcut:<9} {}\n",
-            command.description
-        ));
-    }
-    out.push_str(
-        r###"
-:session, :agent, :model and :open alone show a list to choose from.
-
-In the TUI:
-  Shift+Tab        cycle auto-approval mode (configured via tui.auto_modes)
-  Alt+Enter        insert a newline
-  Ctrl+O           open the input buffer in $EDITOR
-  Alt+N / Alt+W    open a new chat tab / close the current chat tab (CHAT mode)
-  Alt+1..9         switch chat tabs (CHAT mode) or Design/Plan/Build circuits (CODE mode, Alt+S split)
-  Alt+Tab / Alt+[] cycle next / previous chat tab (CHAT mode) or circuits (CODE mode)
-  Alt+P            open full untruncated Plan & Backlog view (CODE mode, or click sidebar)
-  Alt+B            toggle synthetic Plan & Backlog sidebar (CODE mode)
-  Ctrl+←/→         move cursor by word · Ctrl+Backspace delete previous word
-  Tab              complete :commands, @files or filesystem paths
-  Alt+F            fuzzy-pick or manage attached files
-  Alt+R            toggle reasoning blocks
-  Alt+T            fold / unfold tool call details
-  Alt+A            answer a pending Plan or Build prompt
-  Click & drag     select text directly and auto-copy to clipboard (Alt+M toggles mouse)
-  Ctrl+C / Ctrl+D  cancel current turn or clear input / exit PenPen"###,
-    );
-    Ok(show_data_window("Help", &out))
 }
 
 /// Shows settings and paths; `:agent show` shows the active agent.
@@ -63,12 +22,12 @@ pub fn info(call: &Invocation) -> Result<Flow> {
 }
 
 pub fn config(call: &Invocation) -> Result<Flow> {
-    call.config.settings.tui.read().edit_config()?;
+    crate::infra::sys::editor::edit_config(&call.config.settings.tui.read())?;
     Ok(Flow::Continue)
 }
 
 pub fn clients(call: &Invocation) -> Result<Flow> {
-    call.config.settings.tui.read().edit_clients()?;
+    crate::infra::sys::editor::edit_clients_file(&call.config.settings.tui.read())?;
     Ok(Flow::Continue)
 }
 
@@ -101,7 +60,7 @@ pub fn sync(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 pub fn set(call: &Invocation) -> Result<Flow> {
     match call.args() {
         Some(args) => {
-            Conversation::update(&call.config, args)?;
+            crate::chat::update_setting(&call.config, args)?;
             if let Some((key, value)) = args.split_once(' ') {
                 let value = value.trim();
                 if value == "null" {
@@ -364,9 +323,9 @@ pub fn exit(call: &Invocation) -> Result<Flow> {
 mod tests {
     use super::apply_auto_default;
     use crate::chat::AppContext;
-    use crate::config::WorkingMode;
-    use crate::config::settings::{AutoMode, DefaultAutoMode};
-    use crate::config::ui_state::UiState;
+    use crate::domain::config::WorkingMode;
+    use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
+    use crate::infra::storage::ui_state::UiState;
 
     use std::sync::atomic::{AtomicU64, Ordering};
 

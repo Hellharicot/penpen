@@ -1,7 +1,10 @@
 //! One deliverable after the other: built, checked, reviewed, merged.
+use crate::base::AbortSignal;
+use crate::base::icons::OK;
 use crate::chat::AppContext;
-use crate::config::settings::AskBefore;
-use crate::function::truncate_tool_output_with;
+use crate::domain::config::settings::AskBefore;
+use crate::domain::function::truncate_tool_output_with;
+use crate::domain::ui_port::{Eye, confirm, say, show};
 use crate::harness::agents::lead;
 use crate::harness::agents::lead::Route;
 use crate::harness::board::attempts;
@@ -15,10 +18,6 @@ use crate::harness::board::run::DeliverableStatus;
 use crate::harness::sandbox::oracle::run_acceptance_command;
 use crate::harness::workspace::git::head_commit;
 use crate::harness::workspace::project::project_harness_dir;
-use crate::utils::icons::OK;
-use crate::utils::mascot::Eye;
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, confirm};
 
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;
@@ -196,7 +195,7 @@ async fn merge_reviewed(
                 "merged",
                 &format!("{} into {parent}", merged.join(" ")),
             );
-            crate::utils::ui::mascot_say(
+            crate::domain::ui_port::mascot_say(
                 Eye::Happy,
                 OK,
                 &format!("{} merged into `{parent}`.", merged.join(", ")),
@@ -269,7 +268,7 @@ async fn build_deliverable(
                 "deliverable_built",
                 &format!("head {}", head_commit()),
             );
-            crate::utils::ui::mascot_say(Eye::Happy, OK, &format!("deliverable {id} built."));
+            crate::domain::ui_port::mascot_say(Eye::Happy, OK, &format!("deliverable {id} built."));
             return Ok(true);
         }
         let max_chars = config.settings.tools.read().max_tool_output_chars;
@@ -345,7 +344,7 @@ async fn settle_acceptance(
                         "deliverable_built",
                         "accepted by the user, without its check",
                     );
-                    crate::utils::ui::mascot_say(
+                    crate::domain::ui_port::mascot_say(
                         Eye::Happy,
                         OK,
                         &format!("deliverable {} accepted.", subject.id),
@@ -409,7 +408,7 @@ fn commits_since(base: &str) -> Vec<String> {
         return vec![];
     }
     let range = format!("{base}..HEAD");
-    match crate::utils::git(&["log", "--reverse", "--no-merges", "--format=%s", &range]) {
+    match crate::infra::sys::git(&["log", "--reverse", "--no-merges", "--format=%s", &range]) {
         Ok((true, out, _)) => out.lines().map(String::from).collect(),
         _ => vec![],
     }
@@ -422,7 +421,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -433,7 +432,7 @@ mod tests {
     fn single_deliverable_skips_deliverable_review_when_global_review_runs() {
         use super::should_review_deliverable;
         use crate::chat::AppContext;
-        use crate::config::settings::MergeAfter;
+        use crate::domain::config::settings::MergeAfter;
         use crate::harness::board::backlog::{Deliverable, save_deliverables};
 
         let dir = tmp_bb("single-deliv-review");

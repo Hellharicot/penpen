@@ -1,14 +1,102 @@
 //! Settings plus the live conversation, for code that coordinates several parts.
 //! Take a narrower handle when one part is enough.
-use crate::chat::{ChatActivityLog, Conversation, Editor, NativeTools};
-use crate::config::settings::{Settings, Shared};
-use crate::function::ToolRegistry;
+use crate::base::{AbortSignal, IS_STDOUT_TERMINAL, wait_abort_signal};
+use crate::chat::{ChatActivityLog, Conversation, Editor};
+use crate::domain::client::{FunctionDeclaration, SseEvent, ToolCall, ToolResult};
+use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
+use crate::domain::function::{ToolRegistry, Toolkit};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
+use serde_json::Value;
+use tokio::sync::mpsc::UnboundedReceiver;
 
+use std::fmt::Debug;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Its name, what it is, and its tools.
+pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
+
+/// Tools implemented in Rust by a module above `chat`. The entry point plugs an
+/// implementation into `AppContext`, so `chat` never names that module.
+#[async_trait::async_trait]
+pub trait NativeTools: Debug + Send + Sync {
+    /// Those that roles and agents can use.
+    fn toolkits(&self, settings: &Settings, root: &std::path::Path) -> Vec<NativeToolkit>;
+
+    /// Adds what depends on the settings of now to what the model is told.
+    fn describe(
+        &self,
+        functions: &mut Vec<FunctionDeclaration>,
+        settings: &Settings,
+        root: &std::path::Path,
+    );
+
+    /// Offered every call before any other tool. `None` declines the call; any
+    /// value, including an error object, is its final result.
+    async fn try_eval(
+        &self,
+        context: &AppContext,
+        call: &ToolCall,
+        abort_signal: Option<AbortSignal>,
+    ) -> Option<Value>;
+
+    /// Runs once per batch, with the results in call order.
+    fn after_calls(&self, context: &AppContext, results: &[ToolResult]);
+}
+
+/// Renders replies in a terminal or UI layer plugged into `AppContext`, so `chat` and
+/// `harness` never depend on `render`.
+#[async_trait::async_trait]
+pub trait ReplyRenderer: Debug + Send + Sync {
+    fn print_markdown(&self, settings: &DisplaySettings, text: &str) -> Result<()>;
+
+    async fn render_stream(
+        &self,
+        rx: UnboundedReceiver<SseEvent>,
+        display: &Shared<DisplaySettings>,
+        abort_signal: AbortSignal,
+    ) -> Result<()>;
+}
+
+/// Runs `task` behind the active UI's spinner, aborting on Ctrl-C or `abort_signal`.
+pub async fn abortable_run_with_spinner<F, T>(
+    task: F,
+    message: &str,
+    abort_signal: AbortSignal,
+) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    let _spinner = crate::domain::ui_port::start_spinner(message, &abort_signal);
+    if *IS_STDOUT_TERMINAL {
+        tokio::select! {
+            ret = task => ret,
+            _ = tokio::signal::ctrl_c() => {
+                abort_signal.set_ctrlc();
+                bail!("Aborted!")
+            },
+            _ = wait_abort_signal(&abort_signal) => {
+                bail!("Aborted.");
+            },
+        }
+    } else {
+        tokio::select! {
+            ret = task => ret,
+            _ = wait_abort_signal(&abort_signal) => bail!("Aborted."),
+        }
+    }
+}
+
+pub async fn drain_stream(mut rx: UnboundedReceiver<SseEvent>) {
+    while let Some(event) = rx.recv().await {
+        if matches!(event, SseEvent::Done) {
+            break;
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AppContext {
@@ -16,6 +104,7 @@ pub struct AppContext {
     pub conversation: Shared<Conversation>,
     pub tool_registry: Shared<ToolRegistry>,
     pub native_tools: Option<Arc<dyn NativeTools>>,
+    pub renderer: Option<Arc<dyn ReplyRenderer>>,
     /// When PenPen works for an editor instead of a terminal.
     pub editor: Option<Arc<dyn Editor>>,
     /// Optional per-session activity log target (used by ACP so each session has its own subdir).
@@ -28,9 +117,43 @@ impl AppContext {
             settings: conversation.settings.clone(),
             tool_registry: conversation.tool_registry.clone(),
             native_tools: None,
+            renderer: None,
             editor: None,
             activity_log: None,
             conversation: Arc::new(RwLock::new(conversation)),
+        }
+    }
+
+    pub fn with_renderer(mut self, renderer: Arc<dyn ReplyRenderer>) -> Self {
+        self.renderer = Some(renderer);
+        self
+    }
+
+    pub fn print_markdown(&self, text: &str) -> Result<()> {
+        match &self.renderer {
+            Some(renderer) => renderer.print_markdown(&self.settings.display.read(), text),
+            None => {
+                crate::domain::ui_port::show!("{text}");
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn render_stream(
+        &self,
+        rx: UnboundedReceiver<SseEvent>,
+        abort_signal: AbortSignal,
+    ) -> Result<()> {
+        match &self.renderer {
+            Some(renderer) => {
+                renderer
+                    .render_stream(rx, &self.settings.display, abort_signal)
+                    .await
+            }
+            None => {
+                drain_stream(rx).await;
+                Ok(())
+            }
         }
     }
 
@@ -45,7 +168,8 @@ impl AppContext {
     }
 
     pub fn take_activity_log_dir_if_enabled(&self) -> Option<PathBuf> {
-        crate::chat::activity::take_session_log_dir_if_enabled(self)
+        let dir = self.activity_log.as_ref()?.take_dir()?;
+        super::activity::activity_log_enabled(&self.settings.chat).then_some(dir)
     }
 
     /// Where its tools work: the folder of the conversation, or else of the process.
@@ -76,7 +200,7 @@ impl AppContext {
         let base = self.conversation.read();
         let chat_model = base.chat_model.clone();
         let model = if !chat_model.is_empty() {
-            crate::client::Model::retrieve_model(&self.settings.providers.read(), &chat_model)
+            crate::infra::client::retrieve_model(&self.settings.providers.read(), &chat_model)
                 .unwrap_or_else(|_| base.model.clone())
         } else {
             base.model.clone()
@@ -90,7 +214,7 @@ impl AppContext {
             top_p: base.top_p,
             use_tools: base.use_tools.clone(),
             info_flag: base.info_flag,
-            working_mode: crate::config::WorkingMode::Repl,
+            working_mode: crate::domain::config::WorkingMode::Repl,
             model,
             workdir: base.workdir.clone(),
             ..Default::default()
@@ -101,6 +225,7 @@ impl AppContext {
             settings: self.settings.clone(),
             tool_registry,
             native_tools: self.native_tools.clone(),
+            renderer: self.renderer.clone(),
             editor: self.editor.clone(),
             activity_log: self.activity_log.clone(),
             conversation: Arc::new(RwLock::new(conv)),

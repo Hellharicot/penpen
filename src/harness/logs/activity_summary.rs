@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use crate::utils::activity::WITHOUT_PRICE;
+use crate::base::activity::WITHOUT_PRICE;
 
 /// Chronological order: rotated `logs.csv.1`, then current `logs.csv`.
 const LOG_FILE_CANDIDATES: &[&str] = &["logs.csv"];
@@ -1428,7 +1428,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "penpen-activity-summary-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

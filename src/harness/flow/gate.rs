@@ -1,14 +1,13 @@
 //! The question at the end of a phase, with what the phase wrote for the user to read.
-use crate::config::settings::{AuditMode, Settings};
+use crate::base::IS_STDIN_TERMINAL;
+use crate::base::icons::{ACCEPT, NEXT, PAUSED, READ};
+use crate::domain::config::settings::{AuditMode, Settings};
+use crate::domain::ui_port::{choose, confirm, say};
 use crate::harness::board::backlog::load_backlog;
 use crate::harness::board::folders::execution_file;
 use crate::harness::board::specs::read_specs;
 use crate::harness::board::state::{Phase, changed_files, record_checksum};
-use crate::utils::IS_STDIN_TERMINAL;
-use crate::utils::confirm;
-use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
-use crate::utils::ui::say;
-use crate::utils::{edit_file, select_menu};
+use crate::infra::sys::edit_file;
 use anyhow::bail;
 
 use anyhow::{Context, Result};
@@ -82,7 +81,7 @@ pub async fn ask_gate(
         let mut options: Vec<_> = files.iter().map(|v| read_label(v)).collect();
         options.extend(answers.iter().map(|(_, label)| label.clone()));
         let title = question.to_string();
-        let Some(index) = spawn_blocking(move || select_menu(&title, options)).await? else {
+        let Some(index) = spawn_blocking(move || choose(&title, &options)).await? else {
             return Ok(Answer::NotYet);
         };
         if let Some(file) = files.get(index) {
@@ -108,7 +107,7 @@ pub fn read_label(file: &str) -> String {
 
 /// In the editor of the user, who can also change it. Its errors are shown: the menu goes on.
 pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
-    let editor = settings.tui.read().editor();
+    let editor = crate::infra::sys::editor::editor(&settings.tui.read());
     let path = dir.join(file);
     let open = async || -> Result<()> {
         // What was changed before is not the doing of the user now.
@@ -139,7 +138,7 @@ pub(crate) fn check_document(dir: &Path, file: &str) -> Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{Phase, check_document, existing_documents, open_document};
-    use crate::config::settings::Settings;
+    use crate::domain::config::settings::Settings;
     use crate::harness::board::setup::init_blackboard;
     use crate::harness::board::state::changed_files;
 

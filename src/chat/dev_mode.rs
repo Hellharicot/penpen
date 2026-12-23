@@ -1,6 +1,6 @@
 //! The socket DEV mode plugs into a conversation. What runs DEV mode (the harness)
 //! keeps its own state behind this trait; `chat` only asks what it shows.
-use crate::chat::TokenUsage;
+use super::usage::TokenUsage;
 
 use std::any::Any;
 use std::fmt::Debug;

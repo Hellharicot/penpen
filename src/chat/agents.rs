@@ -5,7 +5,7 @@
 //! Names such as `_dev` belong to the agents of CODE mode, which users can neither list nor
 //! select.
 use crate::chat::Role;
-use crate::config::paths;
+use crate::infra::storage::paths;
 
 use std::collections::BTreeSet;
 use std::fs::{read_dir, read_to_string};

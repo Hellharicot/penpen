@@ -6,7 +6,7 @@ use crate::harness::workspace::git::repo_fingerprint;
 use crate::harness::workspace::git::workbench_branch;
 use crate::harness::workspace::project;
 use crate::harness::workspace::project::project_harness_dir;
-use crate::utils::current_branch;
+use crate::infra::sys::current_branch;
 use anyhow::bail;
 use std::fs::write;
 
@@ -125,7 +125,7 @@ pub(in crate::harness) fn verify_git_integrity(
 #[cfg(test)]
 mod tests {
     use super::verify_git_integrity;
-    use crate::utils::timestamp;
+    use crate::base::timestamp;
     use std::env;
     use std::fs::{create_dir_all, write};
 

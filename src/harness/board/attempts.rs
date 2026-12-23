@@ -1,6 +1,6 @@
 //! What was tried on each task of Phase 4: why it failed, and the advice for the next
 //! attempt. In RAM only: a new phase starts from nothing.
-use crate::config::settings::HarnessLimits;
+use crate::domain::config::settings::HarnessLimits;
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};

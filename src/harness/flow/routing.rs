@@ -1,13 +1,13 @@
 //! Who gets a message: the pilot of the Design lane (`_specifier`) for the user's free
 //! messages, and the calling agent (per lane) for the questions of a sub-agent. Also the
 //! state to forget between phases.
+use crate::base::AbortSignal;
 use crate::chat::AppContext;
 use crate::harness::board::attempts;
 use crate::harness::board::state::{Phase, current_phase};
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::lane;
 use crate::harness::lane::Lane;
-use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
 

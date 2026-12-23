@@ -1,14 +1,15 @@
 //! What the background lanes share: the terminal, which each takes for one whole question at a
 //! time, how they show their steps, and how they are stopped. `build` and `plan` run them.
+use crate::base::AbortSignal;
+use crate::domain::ui_port::{Eye, Message, Pick, Ui};
 use crate::harness::lane;
 use crate::harness::lane::Lane;
-use crate::utils::AbortSignal;
-use crate::utils::ui::{Message, Pick, Terminal, Ui};
 
 use parking_lot::{Condvar, Mutex};
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 static BUILD_SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
 static PLAN_SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
@@ -42,8 +43,8 @@ pub fn stop(lane: Lane) {
         signal.set_ctrlc();
     }
     match lane {
-        Lane::Build => crate::utils::ui::cancel_build_prompts(),
-        Lane::Plan => crate::utils::ui::cancel_plan_prompts(),
+        Lane::Build => crate::domain::ui_port::cancel_build_prompts(),
+        Lane::Plan => crate::domain::ui_port::cancel_plan_prompts(),
         Lane::Design => {}
     }
     CHANGED.notify_all();
@@ -52,14 +53,31 @@ pub fn stop(lane: Lane) {
 /// One line for the lane: in its circuit of the TUI, or as plain text outside it.
 pub fn step(lane: Lane, text: &str) {
     let summary = text.lines().next().unwrap_or_default();
-    if crate::utils::ui::step(summary) {
+    if crate::domain::ui_port::step(summary) {
         return;
     }
     let name = match lane {
         Lane::Plan => "plan",
         _ => "build",
     };
-    Terminal.show(Message::Text(format!("  {name} │ {summary}")));
+    let line = Message::Text(format!("  {name} │ {summary}"));
+    #[cfg(test)]
+    if crate::domain::ui_port::recorder::is_active() {
+        crate::domain::ui_port::show_message(line);
+        return;
+    }
+    let inner = {
+        let guard = INSTALLED.lock();
+        guard
+            .as_ref()
+            .filter(|(g, _)| crate::domain::ui_port::ui_generation() == *g)
+            .and_then(|(_, weak)| weak.upgrade())
+    };
+    if let Some(inner) = inner {
+        inner.show(line);
+    } else {
+        crate::domain::ui_port::show_message(line);
+    }
 }
 
 fn lane_step(text: &str) {
@@ -115,7 +133,7 @@ pub fn turn(title: &str) -> Option<Turn> {
         return None;
     }
     // Under the TUI, background lane output goes to its own circuit buffer and prompts queue in the TUI.
-    if crate::utils::ui::is_tui() {
+    if crate::domain::ui_port::is_tui() {
         return Some(Turn { id: None });
     }
     let mut queue = QUEUE.lock();
@@ -140,7 +158,7 @@ pub async fn turn_async(title: &str) -> Option<Turn> {
     if !lane::current().is_background() || HANDED.load(Ordering::SeqCst) {
         return Some(Turn { id: None });
     }
-    if crate::utils::ui::is_tui() {
+    if crate::domain::ui_port::is_tui() {
         return (!is_stopped(lane::current())).then_some(Turn { id: None });
     }
     let title = title.to_string();
@@ -188,18 +206,41 @@ fn is_quiet() -> bool {
     lane::current().is_background() && !HANDED.load(Ordering::SeqCst)
 }
 
-/// The UI of the whole process once background lanes can run: as the terminal, except for
-/// background lanes (`Plan`, `Build`), which show only their steps and ask only through `turn`.
-pub struct LaneUi;
+static INSTALLED: Mutex<Option<(u64, Weak<dyn Ui + Send + Sync>)>> = Mutex::new(None);
+
+/// Wraps the active non-TUI UI in `LaneUi` (idempotently) so background lanes (`Plan`, `Build`)
+/// show only their steps and serialize interactive prompts through [`turn`].
+pub fn install_lane_ui() {
+    let mut installed = INSTALLED.lock();
+    let last_gen = installed.as_ref().map(|(g, _)| *g);
+    let mut inner_weak = None;
+    let new_gen = crate::domain::ui_port::wrap_ui_if(
+        |generation, ui| !ui.is_tui() && ui.is_interactive() && last_gen != Some(generation),
+        |inner| {
+            inner_weak = Some(Arc::downgrade(&inner));
+            Arc::new(LaneUi { inner })
+        },
+    );
+    if let (Some(generation), Some(weak)) = (new_gen, inner_weak) {
+        *installed = Some((generation, weak));
+    }
+}
+
+/// Decorates the active non-TUI UI once background lanes can run: background lanes (`Plan`,
+/// `Build`) show only their steps and ask only through [`turn`], while delegating actual I/O
+/// to the wrapped UI adapter.
+struct LaneUi {
+    inner: Arc<dyn Ui + Send + Sync>,
+}
 
 impl Ui for LaneUi {
     /// Background lanes say one line per step: what happens next, what went well or wrong.
     /// Their details, lists and diffs stay in the log.
     fn show(&self, message: Message) {
         if !is_quiet() {
-            return Terminal.show(message);
+            return self.inner.show(message);
         }
-        use crate::utils::ui::Kind;
+        use crate::domain::ui_port::Kind;
         match message {
             Message::Note(Kind::Next | Kind::Paused | Kind::Warning | Kind::Failed, text) => {
                 lane_step(&text)
@@ -211,7 +252,7 @@ impl Ui for LaneUi {
 
     fn choose(&self, title: &str, options: &[String]) -> Option<usize> {
         let _turn = turn(title)?;
-        Terminal.choose(title, options)
+        self.inner.choose(title, options)
     }
 
     fn choose_many(
@@ -222,42 +263,152 @@ impl Ui for LaneUi {
         help: &str,
     ) -> Option<Vec<usize>> {
         let _turn = turn(title)?;
-        Terminal.choose_many(title, options, chosen, help)
+        self.inner.choose_many(title, options, chosen, help)
     }
 
     fn secret(&self, prompt: &str, help: &str) -> Option<String> {
         let _turn = turn(prompt)?;
-        Terminal.secret(prompt, help)
+        self.inner.secret(prompt, help)
     }
 
     fn pick(&self, pick: &Pick) -> Option<usize> {
         let _turn = turn(&pick.title)?;
-        Terminal.pick(pick)
+        self.inner.pick(pick)
     }
 
     fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
         let _turn = turn(prompt)?;
-        Terminal.confirm(prompt, default_yes)
+        self.inner.confirm(prompt, default_yes)
     }
 
     fn edit_text(&self, prompt: &str, initial: &str) -> Option<String> {
         let _turn = turn(prompt)?;
-        Terminal.edit_text(prompt, initial)
+        self.inner.edit_text(prompt, initial)
     }
 
     fn answer(&self, prompt: &str) -> Option<String> {
         let _turn = turn(prompt)?;
-        Terminal.answer(prompt)
+        self.inner.answer(prompt)
     }
 
     fn start_line(&self) {
         if !is_quiet() {
-            Terminal.start_line();
+            self.inner.start_line();
         }
     }
 
     fn shows_streams(&self) -> bool {
-        !is_quiet()
+        !is_quiet() && self.inner.shows_streams()
+    }
+
+    fn is_tui(&self) -> bool {
+        self.inner.is_tui()
+    }
+
+    fn styled_lines(&self, lines: &[crate::base::style::Line]) -> bool {
+        !is_quiet() && self.inner.styled_lines(lines)
+    }
+
+    fn stream_start(&self) {
+        if !is_quiet() {
+            self.inner.stream_start();
+        }
+    }
+
+    fn stream_thinking(&self, text: &str) {
+        if !is_quiet() {
+            self.inner.stream_thinking(text);
+        }
+    }
+
+    fn stream_text(&self, text: &str) {
+        if !is_quiet() {
+            self.inner.stream_text(text);
+        }
+    }
+
+    fn stream_end(&self) {
+        if !is_quiet() {
+            self.inner.stream_end();
+        }
+    }
+
+    fn error(&self, text: &str) -> bool {
+        if is_quiet() {
+            false
+        } else {
+            self.inner.error(text)
+        }
+    }
+
+    fn spinner(&self, message: Option<&str>) -> bool {
+        !is_quiet() && self.inner.spinner(message)
+    }
+
+    fn start_spinner(&self, message: &str, abort_signal: &AbortSignal) -> Option<Box<dyn Send>> {
+        if is_quiet() {
+            None
+        } else {
+            self.inner.start_spinner(message, abort_signal)
+        }
+    }
+
+    fn step(&self, text: &str) -> bool {
+        self.inner.step(text)
+    }
+
+    fn set_mood(&self, eye: Eye) {
+        self.inner.set_mood(eye);
+    }
+
+    fn set_mascot(&self, is_on: bool) {
+        self.inner.set_mascot(is_on);
+    }
+
+    fn mascot_head(&self) -> String {
+        self.inner.mascot_head()
+    }
+
+    fn is_mascot_shown(&self) -> bool {
+        self.inner.is_mascot_shown()
+    }
+
+    fn cancel_plan_prompts(&self) {
+        self.inner.cancel_plan_prompts();
+    }
+
+    fn cancel_build_prompts(&self) {
+        self.inner.cancel_build_prompts();
+    }
+
+    fn suspend_external(&self, work: &mut dyn FnMut()) {
+        self.inner.suspend_external(work);
+    }
+
+    fn show_diff(&self, title: &str, lines: &[String]) -> bool {
+        self.inner.show_diff(title, lines)
+    }
+
+    fn show_window(&self, title: &str, lines: &[String]) -> bool {
+        self.inner.show_window(title, lines)
+    }
+
+    fn set_diff_preview(&self, preview: Option<(&str, &[String])>) {
+        self.inner.set_diff_preview(preview);
+    }
+
+    fn tool_end(&self) {
+        if !is_quiet() {
+            self.inner.tool_end();
+        }
+    }
+
+    fn select_design(&self) {
+        self.inner.select_design();
+    }
+
+    fn clear_history(&self) {
+        self.inner.clear_history();
     }
 }
 
@@ -288,5 +439,89 @@ mod tests {
         handle.join().unwrap();
         assert!(!receiver.recv().unwrap(), "it has the terminal");
         assert!(waiting().is_empty());
+    }
+
+    #[test]
+    fn lane_ui_delegates_to_wrapped_ui_adapter() {
+        use crate::domain::ui_port::{Message, Pick, Ui};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct CaptureUi {
+            shown: Mutex<Vec<Message>>,
+        }
+
+        impl Ui for CaptureUi {
+            fn show(&self, message: Message) {
+                self.shown.lock().unwrap().push(message);
+            }
+            fn choose(&self, _title: &str, _options: &[String]) -> Option<usize> {
+                Some(2)
+            }
+            fn choose_many(
+                &self,
+                _title: &str,
+                _options: &[String],
+                _chosen: &[usize],
+                _help: &str,
+            ) -> Option<Vec<usize>> {
+                None
+            }
+            fn secret(&self, _prompt: &str, _help: &str) -> Option<String> {
+                None
+            }
+            fn pick(&self, _pick: &Pick) -> Option<usize> {
+                None
+            }
+            fn confirm(&self, _prompt: &str, _default_yes: bool) -> Option<bool> {
+                None
+            }
+            fn edit_text(&self, _prompt: &str, _initial: &str) -> Option<String> {
+                None
+            }
+            fn answer(&self, _prompt: &str) -> Option<String> {
+                None
+            }
+            fn mascot_head(&self) -> String {
+                "( ^ >".to_string()
+            }
+            fn is_mascot_shown(&self) -> bool {
+                true
+            }
+            fn error(&self, _text: &str) -> bool {
+                true
+            }
+        }
+
+        let inner = Arc::new(CaptureUi::default());
+        let lane_ui = super::LaneUi {
+            inner: Arc::clone(&inner) as Arc<dyn Ui + Send + Sync>,
+        };
+        assert_eq!(lane_ui.mascot_head(), "( ^ >");
+        assert!(lane_ui.is_mascot_shown());
+        assert_eq!(lane_ui.choose("q", &[]), Some(2));
+        assert!(lane_ui.error("boom"));
+        lane_ui.show(Message::Text("hello".into()));
+        assert_eq!(
+            *inner.shown.lock().unwrap(),
+            [Message::Text("hello".into())]
+        );
+
+        let lane_ui_bg = super::LaneUi {
+            inner: Arc::clone(&inner) as Arc<dyn Ui + Send + Sync>,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle =
+            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
+                tx.send(lane_ui_bg.error("boom")).unwrap();
+            })
+            .unwrap();
+        handle.join().unwrap();
+        assert!(!rx.recv().unwrap(), "quiet background errors fall back");
+
+        let recorded = crate::domain::ui_port::recorder::record(&[], || {
+            super::step(crate::harness::lane::Lane::Build, "step line");
+        });
+        assert_eq!(recorded, [Message::Text("  build │ step line".into())]);
     }
 }

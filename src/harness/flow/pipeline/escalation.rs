@@ -1,6 +1,9 @@
 //! After a failure: who goes on, up to the user.
+use crate::base::AbortSignal;
+use crate::base::icons::{COMMENT, EDIT, OK, PAUSED};
 use crate::chat::AppContext;
-use crate::function::truncate_tool_output_with;
+use crate::domain::function::truncate_tool_output_with;
+use crate::domain::ui_port::{choose, edit_text, say, show};
 use crate::harness::agents::blackboard_tools::eval_blackboard_tool;
 use crate::harness::agents::lead;
 use crate::harness::agents::lead::Route;
@@ -13,9 +16,6 @@ use crate::harness::board::folders::fix_file;
 use crate::harness::flow::gate::{open_document, read_label};
 use crate::harness::flow::routing::Caller;
 use crate::harness::sandbox::oracle::run_success_command;
-use crate::utils::icons::{COMMENT, EDIT, OK, PAUSED};
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, edit_text, select_menu};
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -228,7 +228,7 @@ pub(super) async fn ask_user_acceptance(
     ];
     let picked = loop {
         let (title, options) = (title.clone(), options.clone());
-        match spawn_blocking(move || select_menu(&title, options)).await? {
+        match spawn_blocking(move || choose(&title, &options)).await? {
             Some(4) => open_document(&config.settings, dir, &fix_file(dir)).await,
             picked => break picked,
         }
@@ -307,7 +307,7 @@ pub(super) async fn ask_user(
     ];
     let picked = loop {
         let (title, options) = (title.clone(), options.clone());
-        match spawn_blocking(move || select_menu(&title, options)).await? {
+        match spawn_blocking(move || choose(&title, &options)).await? {
             Some(4) => open_document(&config.settings, dir, &fix_file(dir)).await,
             picked => break picked,
         }

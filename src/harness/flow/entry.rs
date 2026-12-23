@@ -1,6 +1,8 @@
 //! Entering CODE mode: a new session, or the one the project already has.
+use crate::base::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, timestamp};
 use crate::chat::AppContext;
-use crate::config::WorkingMode;
+use crate::domain::config::WorkingMode;
+use crate::domain::ui_port::{choose, confirm, say, show};
 use crate::harness::board::setup::ensure_git_integrity;
 use crate::harness::board::setup::init_blackboard;
 use crate::harness::board::setup::record_repo_state;
@@ -24,15 +26,7 @@ use crate::harness::workspace::git::workbench_branch;
 use crate::harness::workspace::git::workbench_exists;
 use crate::harness::workspace::project;
 use crate::harness::workspace::project::project_harness_dir;
-use crate::utils::CODE_NEEDS_TERMINAL;
-use crate::utils::IS_STDIN_TERMINAL;
-use crate::utils::confirm;
-use crate::utils::current_branch;
-use crate::utils::git;
-use crate::utils::select_menu;
-use crate::utils::timestamp;
-use crate::utils::ui::say;
-use crate::utils::ui::show;
+use crate::infra::sys::{current_branch, git};
 use anyhow::Result;
 use anyhow::bail;
 use std::env;
@@ -117,9 +111,9 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             ];
             match apply_orphan_session_choice(
                 &harness_dir,
-                select_menu(
+                choose(
                     "The project's `.git` directory is gone: the harness session is orphan. What do you want to do?",
-                    options,
+                    &options,
                 ),
             )? {
                 Some(()) => {}
@@ -138,9 +132,9 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                     "Delete it and start from scratch".to_string(),
                     "Cancel".to_string(),
                 ];
-                let choice = select_menu(
+                let choice = choose(
                     "The repository has changed since the harness session was left. What do you want to do?",
-                    options,
+                    &options,
                 );
                 if choice == Some(0) {
                     resume_changed_repo(&harness_dir)?;
@@ -223,7 +217,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             format!("Delete `{workbench}` and start clean from {base_branch}"),
             "Cancel and go back to :chat mode".to_string(),
         ];
-        match select_menu(&format!("`{workbench}` already exists:"), options) {
+        match choose(&format!("`{workbench}` already exists:"), &options) {
             Some(0) => checkout_workbench(&base_branch)?,
             Some(1) => {
                 match confirm(

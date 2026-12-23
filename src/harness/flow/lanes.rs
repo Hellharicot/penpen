@@ -101,7 +101,9 @@ where
                 .build();
             match runtime {
                 Ok(runtime) => runtime.block_on(work(config)),
-                Err(err) => crate::utils::ui::say!(Failed, "The {label} lane cannot start: {err}"),
+                Err(err) => {
+                    crate::domain::ui_port::say!(Failed, "The {label} lane cannot start: {err}")
+                }
             }
         })
         .with_context(|| format!("Unable to start the {label} lane"))

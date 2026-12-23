@@ -1,23 +1,28 @@
 use crate::chat::role::RoleLike;
 use crate::chat::{AppContext, Conversation, Input, Role, StateFlags};
-use crate::client::Model;
-use crate::config::{WorkingMode, paths};
+use crate::domain::client::Model;
+use crate::domain::config::WorkingMode;
+use crate::infra::storage::paths;
 
 use serde_json::json;
 
 #[test]
 fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, None);
+    let mut session = config.new_session(None);
     session.add_usage(100, 80, 10, None);
-    session.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::User,
-        crate::client::MessageContent::Text("hello".to_string()),
-    ));
-    session.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::Assistant,
-        crate::client::MessageContent::Text("hi".to_string()),
-    ));
+    session
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::User,
+            crate::domain::client::MessageContent::Text("hello".to_string()),
+        ));
+    session
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::Assistant,
+            crate::domain::client::MessageContent::Text("hi".to_string()),
+        ));
     config.session = Some(session);
     let vars = config.generate_prompt_context();
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("80%"));
@@ -28,7 +33,7 @@ fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
 #[test]
 fn prompt_chat_shows_billed_totals_like_stats() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, None);
+    let mut session = config.new_session(None);
     // Billed totals (incl. subagent): input 1000, cached 400, output 200.
     session.add_usage(900, 300, 150, None);
     session.add_subagent_usage(100, 100, 50, 0.0);
@@ -44,20 +49,20 @@ fn prompt_chat_shows_billed_totals_like_stats() {
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("40%"));
     // consume_percent = context of the last request / max_input_tokens * 100 = 300/2000 = 15.
     assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("15"));
-    let segment: crate::config::settings::StatusSegment =
+    let segment: crate::domain::config::settings::StatusSegment =
         serde_yaml_ng::from_str("fields: [tokens, cached, context]").unwrap();
     config.settings.tui.write().status = vec![segment];
-    let status = crate::utils::style::strip_ansi(&config.render_status());
+    let status = crate::base::style::strip_ansi(&config.render_status());
     assert_eq!(status, "1.2k tok · 40% cached · 15% context", "{status}");
     config.settings.tui.write().status_separator = "⋅".into();
-    let custom = crate::utils::style::strip_ansi(&config.render_status());
+    let custom = crate::base::style::strip_ansi(&config.render_status());
     assert_eq!(custom, "1.2k tok ⋅ 40% cached ⋅ 15% context", "{custom}");
 }
 
 #[test]
 fn prompt_chat_consume_percent_ignores_the_totals_and_is_0_without_max() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, None);
+    let mut session = config.new_session(None);
     session.add_usage(3000, 0, 0, None);
     let mut model = Model::new("test", "test-model");
     model.data_mut().max_input_tokens = Some(2000);
@@ -68,7 +73,7 @@ fn prompt_chat_consume_percent_ignores_the_totals_and_is_0_without_max() {
     assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("25"));
 
     let mut config2 = Conversation::default();
-    let mut session2 = crate::chat::session::Session::new(&config2, None);
+    let mut session2 = config2.new_session(None);
     session2.add_usage(3000, 0, 0, None);
     config2.session = Some(session2);
     let vars2 = config2.generate_prompt_context();
@@ -102,7 +107,7 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
 #[test]
 fn prompt_dev_model_uses_client_reasoning_without_an_agent_override() {
     use crate::chat::FakeDevMode;
-    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     let mut listed = ModelData::new("base");
@@ -126,7 +131,7 @@ fn prompt_in_code_mode_shows_the_code_tag() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
     config.dev = Some(Box::new(crate::chat::FakeDevMode::default()));
-    let rendered = crate::utils::style::strip_ansi(&config.render_prompt_left());
+    let rendered = crate::base::style::strip_ansi(&config.render_prompt_left());
     assert!(
         rendered.contains("CODE") && rendered.ends_with("❯ "),
         "the status must show CODE, then the input line: {rendered:?}"
@@ -136,31 +141,37 @@ fn prompt_in_code_mode_shows_the_code_tag() {
 #[test]
 fn thinking_var_full_flow_session_think_then_render_prompt() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, None);
-    session.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::User,
-        crate::client::MessageContent::Text("hello".to_string()),
-    ));
-    session.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::Assistant,
-        crate::client::MessageContent::Text("<think>xxx</think>answer".to_string()),
-    ));
+    let mut session = config.new_session(None);
+    session
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::User,
+            crate::domain::client::MessageContent::Text("hello".to_string()),
+        ));
+    session
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::Assistant,
+            crate::domain::client::MessageContent::Text("<think>xxx</think>answer".to_string()),
+        ));
     config.session = Some(session);
     let vars = config.generate_prompt_context();
     assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some("xxx"));
     let mut config2 = Conversation::default();
-    let mut session2 = crate::chat::session::Session::new(&config2, None);
-    session2.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::Assistant,
-        crate::client::MessageContent::Text("answer".to_string()),
-    ));
+    let mut session2 = config2.new_session(None);
+    session2
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::Assistant,
+            crate::domain::client::MessageContent::Text("answer".to_string()),
+        ));
     config2.session = Some(session2);
     let vars2 = config2.generate_prompt_context();
     assert_eq!(vars2.get("thinking").map(|s| s.as_str()), Some(""));
 }
 
 fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Conversation {
-    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
 
     // Without `models`, `list_models` falls back on a list cached for the whole process.
     let models = vec![
@@ -228,7 +239,7 @@ fn test_dev_mode_sessions_are_ram_only() {
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
-        cfg.session = Some(crate::chat::session::Session::new(&cfg, Some("pilot")));
+        cfg.session = Some(cfg.new_session(Some("pilot")));
         config = cfg;
     }
     config
@@ -250,11 +261,11 @@ fn test_dev_mode_sessions_are_ram_only() {
 
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
-    config.session = Some(crate::chat::session::Session::new(&config, Some("pilot")));
+    config.session = Some(config.new_session(Some("pilot")));
     assert!(config.save_session(Some("x")).is_err());
 
     let global = AppContext::new(config.clone());
-    Conversation::maybe_compress_session(global);
+    crate::chat::maybe_compress_session(global);
 }
 
 #[tokio::test]
@@ -263,11 +274,13 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
     config.working_mode = WorkingMode::Dev;
     // A threshold of 1 guarantees need_compress() is true for any non-empty message.
     config.settings.sessions.write().compress_threshold = 1;
-    let mut session = crate::chat::session::Session::new(&config, Some("pilot"));
-    session.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::User,
-        crate::client::MessageContent::Text("hello".to_string()),
-    ));
+    let mut session = config.new_session(Some("pilot"));
+    session
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::User,
+            crate::domain::client::MessageContent::Text("hello".to_string()),
+        ));
     session.update_tokens();
     assert!(
         session.need_compress(1),
@@ -276,7 +289,7 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
     config.session = Some(session);
 
     let global = AppContext::new(config);
-    Conversation::maybe_compress_session(global.clone());
+    crate::chat::maybe_compress_session(global.clone());
 
     assert!(
         global
@@ -296,9 +309,9 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
     conv.use_agent_obj(role).unwrap();
     {
         let s = conv.session.as_mut().unwrap();
-        s.messages_mut().push(crate::client::Message::new(
-            crate::client::MessageRole::User,
-            crate::client::MessageContent::Text("hello".to_string()),
+        s.messages_mut().push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::User,
+            crate::domain::client::MessageContent::Text("hello".to_string()),
         ));
         s.update_tokens();
         assert!(
@@ -307,14 +320,14 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
         );
     }
     // Leaving a dirty session asks whether to save it; answer "no" instead of using the terminal.
-    crate::utils::ui::recorder::record(&["no"], || {
+    crate::domain::ui_port::recorder::record(&["no"], || {
         conv.use_session(None).unwrap();
     });
     {
         let s = conv.session.as_mut().unwrap();
-        s.messages_mut().push(crate::client::Message::new(
-            crate::client::MessageRole::User,
-            crate::client::MessageContent::Text("hello".to_string()),
+        s.messages_mut().push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::User,
+            crate::domain::client::MessageContent::Text("hello".to_string()),
         ));
         s.update_tokens();
         assert!(
@@ -327,17 +340,19 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
 #[tokio::test]
 async fn compress_session_fails_cleanly_on_unknown_compress_model() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, None);
-    session.messages_mut().push(crate::client::Message::new(
-        crate::client::MessageRole::User,
-        crate::client::MessageContent::Text("hello".to_string()),
-    ));
+    let mut session = config.new_session(None);
+    session
+        .messages_mut()
+        .push(crate::domain::client::Message::new(
+            crate::domain::client::MessageRole::User,
+            crate::domain::client::MessageContent::Text("hello".to_string()),
+        ));
     config.session = Some(session);
     let global = AppContext::new(config);
     global.settings.sessions.write().compress_model =
         Some("unknown-client:unknown-model".to_string());
 
-    let err = Conversation::compress_session(&global).await.unwrap_err();
+    let err = crate::chat::compress_session(&global).await.unwrap_err();
     let msg = format!("{err:#}");
     assert!(
         msg.contains("Unable to resolve compress model 'unknown-client:unknown-model'"),
@@ -347,7 +362,7 @@ async fn compress_session_fails_cleanly_on_unknown_compress_model() {
 
 #[test]
 fn test_set_working_mode_resolves_base_model() {
-    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".into();
@@ -369,7 +384,7 @@ fn test_set_working_mode_resolves_base_model() {
 
 #[test]
 fn entering_code_with_the_same_model_restores_client_reasoning() {
-    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     let mut listed = ModelData::new("base");
@@ -560,7 +575,7 @@ fn test_chat_command_applies_the_start_after_dev() {
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
-        cfg.session = Some(crate::chat::session::Session::new(&cfg, Some("pilot")));
+        cfg.session = Some(cfg.new_session(Some("pilot")));
         config = cfg;
     }
     assert!(config.state().contains(StateFlags::SESSION_EMPTY));
@@ -595,12 +610,16 @@ mod e2e_tests {
         let input = Input::from_str(&global, "question", None);
         {
             let mut cfg = global.conversation.write();
-            cfg.before_chat_completion(&input).unwrap();
+            cfg.before_chat_completion(input.data()).unwrap();
         }
         {
             let mut cfg = global.conversation.write();
-            cfg.after_chat_completion(&input, "<think>e2e analysis</think>\n\ne2e answer", &[])
-                .unwrap();
+            cfg.after_chat_completion(
+                input.data(),
+                "<think>e2e analysis</think>\n\ne2e answer",
+                &[],
+            )
+            .unwrap();
         }
         let cfg = global.conversation.read();
         let vars = cfg.generate_prompt_context();
@@ -614,8 +633,7 @@ mod e2e_tests {
 
 #[test]
 fn long_chat_session_has_no_duplicate_date_line_across_turns() {
-    use crate::chat::session::Session;
-    use crate::client::{Message, Model};
+    use crate::domain::client::{Message, Model};
     use std::env;
     use std::fs;
 
@@ -628,7 +646,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     config.chat_model = "openai:gpt-4o".to_string();
     config.model = Model::new("openai", "gpt-4o");
     {
-        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     }
@@ -653,10 +671,10 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     for turn in 0..TURNS {
         let mut conversation = global.conversation.write();
         if session_path.exists() {
-            let loaded = Session::load(&conversation, "long", &session_path).unwrap();
+            let loaded = conversation.load_session("long", &session_path).unwrap();
             conversation.session = Some(loaded);
         } else {
-            conversation.session = Some(Session::new(&conversation, Some("long")));
+            conversation.session = Some(conversation.new_session(Some("long")));
         }
         drop(conversation);
 
@@ -688,7 +706,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     );
 
     let conversation = global.conversation.read();
-    let loaded = Session::load(&conversation, "long", &session_path).unwrap();
+    let loaded = conversation.load_session("long", &session_path).unwrap();
     drop(conversation);
     let global2 = AppContext::new({
         let mut c = Conversation::default();
@@ -696,7 +714,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
         c.model = Model::new("openai", "gpt-4o");
         c.session = Some(loaded);
         {
-            use crate::config::providers::{ModelData, ProviderEntry};
+            use crate::domain::config::providers::{ModelData, ProviderEntry};
             c.settings.providers.write().clients =
                 vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
         }
@@ -711,14 +729,13 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
 
 #[test]
 fn chat_session_date_midnight() {
-    use crate::chat::session::Session;
-    use crate::client::Message;
+    use crate::domain::client::Message;
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".to_string();
     config.model = Model::new("openai", "gpt-4o");
     {
-        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     }
@@ -726,7 +743,7 @@ fn chat_session_date_midnight() {
     global.settings.run.write().system_prompt_date = true;
     {
         let mut conversation = global.conversation.write();
-        conversation.session = Some(Session::new(&conversation, Some("midnight")));
+        conversation.session = Some(conversation.new_session(Some("midnight")));
     }
 
     let model = Model::new("openai", "gpt-4o");
@@ -772,9 +789,9 @@ fn chat_session_date_midnight() {
 
     {
         let mut conversation = global.conversation.write();
-        conversation.before_chat_completion(&first).unwrap();
+        conversation.before_chat_completion(first.data()).unwrap();
         conversation
-            .after_chat_completion(&first, "first answer", &[])
+            .after_chat_completion(first.data(), "first answer", &[])
             .unwrap();
     }
     let raw_before_second = raw_messages();
@@ -799,8 +816,7 @@ fn chat_session_date_midnight() {
 /// model while leaving the persisted session untouched.
 #[test]
 fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
-    use crate::chat::session::Session;
-    use crate::client::{
+    use crate::domain::client::{
         Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
     };
     use serde_json::Value;
@@ -809,13 +825,13 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
     config.chat_model = "openai:gpt-4o".to_string();
     config.model = Model::new("openai", "gpt-4o");
     {
-        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     }
 
     let turns = 8;
-    let mut session = Session::new(&config, None);
+    let mut session = config.new_session(None);
     for i in 0..turns {
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -857,7 +873,8 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
 
     // DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST = 6 user turns are kept; the new question is
     // the 9th user message, so the 3 oldest tool outputs (turns 0..2) are masked.
-    let masked_count = turns + 1 - crate::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
+    let masked_count =
+        turns + 1 - crate::domain::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
     assert_eq!(masked_count, 3);
     for (i, output) in tool_outputs.iter().enumerate() {
         if i < masked_count {
@@ -886,21 +903,20 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
 /// instead of erroring; without compressed history the bail behavior is unchanged.
 #[test]
 fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exceeds_max() {
-    use crate::chat::session::Session;
-    use crate::client::{Message, MessageContent, MessageRole, Model};
+    use crate::domain::client::{Message, MessageContent, MessageRole, Model};
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".to_string();
     config.model = Model::new("openai", "gpt-4o");
     {
-        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
         config.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     }
 
     // Build a session with a compressed tail: compress() moves the oldest
     // messages into `compressed_messages`, and a summary stands for them.
-    let mut session = Session::new(&config, None);
+    let mut session = config.new_session(None);
     for i in 1..=6 {
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -935,11 +951,11 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
     config2.chat_model = "openai:gpt-4o".to_string();
     config2.model = Model::new("openai", "gpt-4o");
     {
-        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::domain::config::providers::{ModelData, ProviderEntry};
         config2.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     }
-    let mut session2 = Session::new(&config2, None);
+    let mut session2 = config2.new_session(None);
     session2.messages_mut().push(Message::new(
         MessageRole::User,
         MessageContent::Text("hello".to_string()),
@@ -955,7 +971,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
 }
 
 fn with_tool_round(input: Input) -> Input {
-    use crate::client::{ToolCall, ToolResult};
+    use crate::domain::client::{ToolCall, ToolResult};
     let call = ToolCall::new("write_file".into(), json!({"path": "new.txt"}), None);
     let result = ToolResult::new(call, json!({"output": "written: new.txt"}));
     input.with_tool_round(String::new(), vec![result])
@@ -963,8 +979,8 @@ fn with_tool_round(input: Input) -> Input {
 
 fn texts_sent(input: &Input) -> Vec<String> {
     let messages = input.build_messages().unwrap();
-    let text = |v: &crate::client::Message| match &v.content {
-        crate::client::MessageContent::ToolCalls(_) => "<tools>".to_string(),
+    let text = |v: &crate::domain::client::Message| match &v.content {
+        crate::domain::client::MessageContent::ToolCalls(_) => "<tools>".to_string(),
         content => content.to_text(),
     };
     messages.iter().map(text).collect()
@@ -978,18 +994,21 @@ fn retry_after_a_failure_sends_the_message_that_failed() {
     let first = Input::from_str(&context, "first", None);
     let mut conversation = context.conversation.write();
     conversation
-        .after_chat_completion(&first, "one", &[])
+        .after_chat_completion(first.data(), "one", &[])
         .unwrap();
     drop(conversation);
 
     let second = Input::from_str(&context, "second", None);
     let mut conversation = context.conversation.write();
-    conversation.before_chat_completion(&second).unwrap();
-    conversation.keep_failed_turn(&second).unwrap();
+    conversation.before_chat_completion(second.data()).unwrap();
+    conversation.keep_failed_turn(second.data()).unwrap();
     let last = conversation.last_message.clone().unwrap();
     drop(conversation);
 
-    assert_eq!(texts_sent(&last.to_retry()), ["first", "one", "second"]);
+    assert_eq!(
+        texts_sent(&Input::from_data(&context, last.to_retry_data(), true)),
+        ["first", "one", "second"]
+    );
 }
 
 #[test]
@@ -1003,22 +1022,25 @@ fn a_failed_turn_keeps_what_its_tools_did() {
         let context = AppContext::new(conversation);
         let input = with_tool_round(Input::from_str(&context, "write it", None));
         let mut conversation = context.conversation.write();
-        conversation.before_chat_completion(&input).unwrap();
-        conversation.keep_failed_turn(&input).unwrap();
+        conversation.before_chat_completion(input.data()).unwrap();
+        conversation.keep_failed_turn(input.data()).unwrap();
         let last = conversation.last_message.clone().unwrap();
         drop(conversation);
 
-        assert_eq!(texts_sent(&last.to_retry()), ["write it", "<tools>"]);
+        assert_eq!(
+            texts_sent(&Input::from_data(&context, last.to_retry_data(), true)),
+            ["write it", "<tools>"]
+        );
         if !has_session {
             continue;
         }
         let next = Input::from_str(&context, "next", None);
         assert_eq!(texts_sent(&next), ["write it", "<tools>", STOPPED, "next"]);
 
-        let retried = last.to_retry();
+        let retried = Input::from_data(&context, last.to_retry_data(), true);
         let mut conversation = context.conversation.write();
         conversation
-            .after_chat_completion(&retried, "done", &[])
+            .after_chat_completion(retried.data(), "done", &[])
             .unwrap();
         drop(conversation);
         assert_eq!(texts_sent(&next), ["write it", "<tools>", "done", "next"]);
@@ -1027,7 +1049,7 @@ fn a_failed_turn_keeps_what_its_tools_did() {
 
 #[test]
 fn model_default_conversation_pins_mistral_models() {
-    use crate::config::settings::{ModelDefaults, Settings};
+    use crate::domain::config::settings::{ModelDefaults, Settings};
     let config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(
@@ -1038,8 +1060,8 @@ fn model_default_conversation_pins_mistral_models() {
 
 #[test]
 fn model_default_setup_picks_pinned_model_over_first_available() {
-    use crate::config::providers::{ModelData, ProviderEntry};
-    use crate::config::settings::{ModelDefaults, Settings};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::settings::{ModelDefaults, Settings};
     // No user config: an empty chat model must resolve to the pinned default, not to
     // the first model the provider lists.
     let mut config = Conversation::from_parts((
@@ -1065,8 +1087,8 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
 
 #[test]
 fn code_model_default_uses_the_client_model_reasoning() {
-    use crate::config::providers::{ModelData, ProviderEntry};
-    use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
 
     // The pinned CODE/harness default.
     assert_eq!(DEFAULT_CODE_MODEL, "mistral:mistral-large-latest");
@@ -1098,8 +1120,8 @@ fn code_model_default_uses_the_client_model_reasoning() {
 #[test]
 fn obj_2_code_mode_default_model_reasoning() {
     use crate::chat::conversation::Conversation;
-    use crate::config::providers::{ModelData, ProviderEntry};
-    use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
+    use crate::domain::config::providers::{ModelData, ProviderEntry};
+    use crate::domain::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
 
     let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
     config.settings.providers.write().clients = vec![ProviderEntry::new(
@@ -1122,7 +1144,7 @@ fn obj_2_code_mode_default_model_reasoning() {
 // OBJ-5: session persistence to local disk only
 #[test]
 fn obj_5_sessions_dir_is_local() {
-    use crate::config::paths::SESSIONS_DIR_NAME;
+    use crate::infra::storage::paths::SESSIONS_DIR_NAME;
     assert_eq!(
         SESSIONS_DIR_NAME, "sessions",
         "OBJ-5: Sessions directory name must be 'sessions'"
@@ -1131,7 +1153,7 @@ fn obj_5_sessions_dir_is_local() {
 
 #[test]
 fn new_sessions_and_mode_switches_apply_per_mode_default_auto_mode() {
-    use crate::config::settings::{AutoMode, DefaultAutoMode};
+    use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
 
     let mut conv = Conversation::default();
     conv.settings.tui.write().default_auto_mode = DefaultAutoMode {

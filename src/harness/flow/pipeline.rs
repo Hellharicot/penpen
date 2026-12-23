@@ -1,7 +1,10 @@
 //! The loop of CODE mode: a message can start the build, the build ends in the closing menu,
 //! and the menu starts a pilot again. What never calls back into that loop is in `pipeline/`.
+use crate::base::icons::{NEXT, OK};
+use crate::base::{AbortSignal, dimmed_text};
 use crate::chat::AppContext;
-use crate::config::settings::AuditMode;
+use crate::domain::config::settings::AuditMode;
+use crate::domain::ui_port::{Eye, choose, confirm, edit_text, say, show};
 use crate::harness::agents::lead;
 use crate::harness::agents::lead::Route;
 use crate::harness::agents::pilot_session::load_pilot_session;
@@ -19,10 +22,6 @@ use crate::harness::flow::gate::{Answer, ask_gate};
 use crate::harness::flow::routing::{is_aborted, route_free_message};
 use crate::harness::workspace::git::{is_git_dirty, workbench_branch};
 use crate::harness::workspace::project::project_harness_dir;
-use crate::utils::icons::{NEXT, OK};
-use crate::utils::mascot::Eye;
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, confirm, dimmed_text, edit_text, select_menu};
 
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;
@@ -1011,7 +1010,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             (false, false, true) => "Deliverables built and reviewed".to_string(),
             (false, false, false) => "The work is finished — no review configured".to_string(),
         };
-        crate::utils::ui::heading(&heading);
+        crate::domain::ui_port::heading(&heading);
         show!(
             "{} {NEXT} {parent}: {}",
             workbench_branch(parent),
@@ -1042,7 +1041,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 merge_and_continue,
             ),
         };
-        let labels = choices.iter().map(|(_, label)| label.clone()).collect();
+        let labels: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
         let dirty_note = if dirty { " · uncommitted changes" } else { "" };
         let title = if merges_each && feature.commits.is_empty() {
             format!("{heading}{dirty_note} · Esc: decide later")
@@ -1053,7 +1052,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 count_commits(feature.commits.len()),
             )
         };
-        let picked = spawn_blocking(move || select_menu(&title, labels)).await?;
+        let picked = spawn_blocking(move || choose(&title, &labels)).await?;
         let closing = picked.map_or(Closing::Later, |v| choices[v].0);
         if !matches!(closing, Closing::ShowDiff | Closing::ReadReview) {
             note(config, "user_decision", &format!("closing: {closing:?}"));
@@ -1085,7 +1084,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                         "merged",
                         &format!("{merged} into {parent}; session kept open"),
                     );
-                    crate::utils::ui::mascot_say(
+                    crate::domain::ui_port::mascot_say(
                         Eye::Happy,
                         OK,
                         &format!("{merged} merged into `{parent}`. The session stays open."),
@@ -1110,10 +1109,11 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     let lines: Vec<String> =
                         text.trim_end().lines().map(|v| v.to_string()).collect();
                     let for_ui = lines.clone();
-                    let handled =
-                        spawn_blocking(move || crate::utils::ui::show_window(&doc_title, &for_ui))
-                            .await
-                            .unwrap_or(false);
+                    let handled = spawn_blocking(move || {
+                        crate::domain::ui_port::show_window(&doc_title, &for_ui)
+                    })
+                    .await
+                    .unwrap_or(false);
                     if !handled {
                         for line in &lines {
                             show!("{line}");
@@ -1126,7 +1126,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 let diff = feature.before.diff(&feature.after)?;
                 let diff_for_ui = diff.clone();
                 let handled = spawn_blocking(move || {
-                    crate::utils::ui::show_diff("Feature diff", &diff_for_ui)
+                    crate::domain::ui_port::show_diff("Feature diff", &diff_for_ui)
                 })
                 .await
                 .unwrap_or(false);
@@ -1154,7 +1154,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     Done,
                     "Nothing was merged — back to the specs, no questions asked."
                 );
-                crate::utils::ui::select_design();
+                crate::domain::ui_port::select_design();
                 return back_to_specs(config, &dir);
             }
             Closing::Merge => {
@@ -1205,9 +1205,9 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 }
                 match action {
                     CloseAction::Merge if merges_each => {
-                        crate::utils::ui::mascot_say(Eye::Happy, OK, "The feature is closed.")
+                        crate::domain::ui_port::mascot_say(Eye::Happy, OK, "The feature is closed.")
                     }
-                    CloseAction::Merge => crate::utils::ui::mascot_say(
+                    CloseAction::Merge => crate::domain::ui_port::mascot_say(
                         Eye::Happy,
                         OK,
                         &format!("Merged into `{parent}`."),
@@ -1217,7 +1217,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 say!(Done, "Its documents are in `{}`.", archive.display());
                 if quit {
                     say!(Done, "Quitting PenPen.");
-                    crate::utils::ui::request_quit();
+                    crate::domain::ui_port::request_quit();
                     return Ok(());
                 }
                 return start_new_feature(config, abort_signal).await;
@@ -1249,7 +1249,7 @@ pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
 
 /// With an empty blackboard: nothing is left of the previous one.
 async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    crate::utils::ui::select_design();
+    crate::domain::ui_port::select_design();
     if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
         crate::harness::flow::build::request_new_feature();
         say!(
@@ -1539,7 +1539,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

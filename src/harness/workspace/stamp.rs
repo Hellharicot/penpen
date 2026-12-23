@@ -4,11 +4,11 @@
 //! (`code.commit_signature: full`). Signed by the penguin, or with plain trailers.
 //!
 //! It only says what PenPen knows: approving a commit is not proof that it was read.
-use crate::config::settings::{AskBefore, CommitSignature, HarnessSettings};
+use crate::domain::config::settings::{AskBefore, CommitSignature, HarnessSettings};
+use crate::domain::ui_port::{Eye, mascot_still};
 use crate::harness::board::backlog::BacklogTask;
 use crate::harness::board::run::{DeliverableRun, DeliverableStatus, deliverable_run};
 use crate::harness::decision::Decision;
-use crate::utils::mascot::{Eye, still};
 
 use anyhow::Result;
 use std::path::Path;
@@ -61,7 +61,7 @@ impl Stamp {
                     side.push(format!("Human: {human}"));
                 }
                 let refs: Vec<&str> = side.iter().map(String::as_str).collect();
-                let lines = still(Eye::Happy, &refs);
+                let lines = mascot_still(Eye::Happy, &refs);
                 let lines: Vec<&str> = lines.iter().map(|v| v.trim_end()).collect();
                 lines.join("\n")
             }
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_user_decides_how_much_is_said() {
-        use crate::config::settings::CommitSignature;
+        use crate::domain::config::settings::CommitSignature;
         let stamp = Stamp {
             ai: "approved".into(),
             human: "decided the specs".into(),
@@ -237,7 +237,7 @@ mod tests {
         };
         let text = stamp.sign_with(
             "- Total of a cart (OBJ-1)",
-            crate::config::settings::CommitSignature::Full,
+            crate::domain::config::settings::CommitSignature::Full,
             true,
         );
         let version = env!("CARGO_PKG_VERSION");
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn without_a_review_the_ai_line_is_omitted_from_mascot_and_trailers() {
-        use crate::config::settings::CommitSignature;
+        use crate::domain::config::settings::CommitSignature;
         let version = env!("CARGO_PKG_VERSION");
         let stamp = Stamp {
             ai: String::new(),

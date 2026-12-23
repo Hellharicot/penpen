@@ -1,7 +1,8 @@
 //! `_tester` only adds tests: no line of the branch changes, even in its copy, or what it
 //! reports would be about other code, or weaker tests, than those of the branch.
 use crate::harness::agents::outline::is_always_in_scope;
-use crate::harness::sandbox::snapshot::Snapshot;
+use crate::infra::tools::edit::Edit;
+use crate::infra::tools::snapshot::Snapshot;
 
 use anyhow::Result;
 
@@ -40,6 +41,15 @@ pub fn undo_changes(original: &Snapshot, after: &Snapshot) -> Result<Vec<String>
     }
     original.restore(after, &undone)?;
     Ok(undone)
+}
+
+/// Whether an edit only adds tests to the original, as `_tester` may. It can then change what
+/// it added.
+pub fn edit_adds_tests(edit: &Edit, original: &Snapshot) -> Result<bool> {
+    Ok(match edit.proposed_text() {
+        Some((name, after)) => adds_tests(name, original.read(name)?.as_deref(), after),
+        None => false,
+    })
 }
 
 /// Whether `after` is `original` with tests added. `original` is `None` for a new file.
@@ -119,7 +129,7 @@ fn test_module_len(lines: &[&str]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{adds_tests, is_test_file, undo_changes, without_test_modules};
-    use crate::harness::sandbox::snapshot::{Snapshot, git_in};
+    use crate::infra::tools::snapshot::{Snapshot, git_in};
 
     use std::fs;
     use std::path::PathBuf;
@@ -296,5 +306,58 @@ mod tests {
         // Not closed: nothing tells where the code starts again.
         let open = "#[cfg(test)]\nmod tests {\nfn d() {}";
         assert_eq!(without_test_modules(open).len(), 3);
+    }
+
+    #[test]
+    fn the_tester_can_change_what_it_added_and_nothing_else() {
+        use super::edit_adds_tests;
+        use crate::infra::tools::edit::Edit;
+        use crate::infra::tools::snapshot::{Snapshot, git_in};
+        use serde_json::json;
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-test-scope-{}-{}",
+            std::process::id(),
+            crate::base::timestamp()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let code = "fn a() {}\nfn b() {}\n";
+        fs::write(dir.join("src/a.rs"), code).unwrap();
+        let git = |args: &[&str]| git_in(&dir, args, None).unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "init",
+        ]);
+        let original = Snapshot::of_commit(&dir, "HEAD").unwrap();
+        let tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n";
+        for (path, content, expected) in [
+            ("tests/a.rs", "x".to_string(), true),
+            ("src/a.rs", format!("{code}{tests}"), true),
+            ("src/a.rs", format!("fn c() {{}}\n{tests}"), false),
+            ("src/new.rs", "fn c() {}".to_string(), false),
+        ] {
+            let arguments = json!({"path": path, "content": content});
+            let edit = Edit::prepare(&dir, "write_file", &arguments).unwrap();
+            let found = edit_adds_tests(&edit, &original).unwrap();
+            assert_eq!(found, expected, "{path}: {content}");
+        }
+        fs::create_dir_all(dir.join("tests")).unwrap();
+        fs::write(dir.join("tests/mine.rs"), "first try").unwrap();
+        let arguments = json!({"path": "tests/mine.rs", "content": "second try"});
+        let edit = Edit::prepare(&dir, "write_file", &arguments).unwrap();
+        assert!(edit_adds_tests(&edit, &original).unwrap(), "it is its own");
+        let paths = json!({"from": "src/a.rs", "to": "tests/a.rs"});
+        let edit = Edit::prepare(&dir, "move_file", &paths).unwrap();
+        assert!(!edit_adds_tests(&edit, &original).unwrap());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

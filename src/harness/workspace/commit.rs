@@ -1,7 +1,7 @@
 //! The commit of a task.
 use crate::harness::workspace::git::{CommitType, conventional_subject, is_git_dirty, repo_root};
 use crate::harness::workspace::project;
-use crate::utils::git;
+use crate::infra::sys::git;
 
 use anyhow::{Result, bail};
 use std::path::Path;

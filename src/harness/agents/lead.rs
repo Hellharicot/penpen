@@ -8,7 +8,8 @@
 //! After each failed attempt, it chooses who goes on with the task (`route_task`). The
 //! harness then runs that choice, within its limits.
 use crate::chat::session::Session;
-use crate::function::truncate_tool_output_with;
+use crate::domain::function::truncate_tool_output_with;
+use crate::domain::ui_port::say;
 use crate::harness::agents::pilot_session::{
     load_subagent_session, save_subagent_session, subagent_session_path,
 };
@@ -16,7 +17,6 @@ use crate::harness::board::backlog::{
     BacklogTask, Deliverable, build_task_context, describe_deliverable, load_backlog,
     load_deliverables, next_pending_task, next_task_in,
 };
-use crate::utils::ui::say;
 
 use anyhow::{Context, Result, bail};
 

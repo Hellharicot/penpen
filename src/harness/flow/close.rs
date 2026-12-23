@@ -1,18 +1,18 @@
 //! The end of a feature: its branch is merged, sent back to the specs or abandoned. The next
 //! feature then starts from the branch of the user.
 
-use crate::config::settings::History;
+use crate::base::timestamp;
+use crate::domain::config::settings::History;
 use crate::harness::board::setup::{init_blackboard, remember_repo};
 use crate::harness::board::state::{Verdict, simple_state, spec_state};
 use crate::harness::board::transitions::update_state_typed;
-use crate::harness::sandbox::snapshot::Snapshot;
 use crate::harness::workspace::archive::archive_session;
 use crate::harness::workspace::git::{
     checkout_workbench, create_workbench, is_git_dirty, repo_root, workbench_branch,
 };
 use crate::harness::workspace::stamp::{Stamp, deliverable_stamp};
-use crate::utils::git;
-use crate::utils::timestamp;
+use crate::infra::sys::git;
+use crate::infra::tools::snapshot::Snapshot;
 
 use anyhow::{Context, Result, bail};
 
@@ -482,7 +482,7 @@ mod tests {
         let dir = env::temp_dir().join(format!(
             "penpen-close-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

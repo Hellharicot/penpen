@@ -1,11 +1,10 @@
 //! What `_planner` is told first, and the questions about sending the specs to it.
-use crate::config::settings::AuditMode;
+use crate::base::icons::{ACCEPT, NEXT, PAUSED, READ};
+use crate::domain::config::settings::AuditMode;
+use crate::domain::ui_port::{choose, say};
 use crate::harness::board::run;
 use crate::harness::board::run::DeliverableStatus;
 use crate::harness::flow::gate::{Answer, check_document, open_document, read_label};
-use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
-use crate::utils::select_menu;
-use crate::utils::ui::say;
 
 use anyhow::Result;
 use tokio::task::spawn_blocking;
@@ -84,7 +83,7 @@ pub(super) async fn ask_plan_timing(
     exec_busy: bool,
 ) -> Result<Option<PlanTiming>> {
     let options = plan_timing_options(plan_busy, exec_busy);
-    let labels = options.iter().map(|(_, label)| label.clone()).collect();
+    let labels: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
     let title = match (plan_busy, exec_busy) {
         (true, true) => {
             "Plan and Exec are still working. When should the specs go to the Plan lane?"
@@ -98,7 +97,7 @@ pub(super) async fn ask_plan_timing(
         (false, false) => "When should the specs go to the Plan lane?",
     }
     .to_string();
-    let picked = spawn_blocking(move || select_menu(&title, labels)).await?;
+    let picked = spawn_blocking(move || choose(&title, &labels)).await?;
     Ok(picked.map(|index| options[index].0))
 }
 
@@ -213,7 +212,7 @@ fn plan_gate_title(plan_busy: bool, exec_busy: bool, plan_increment: &str) -> St
 }
 
 pub(super) async fn ask_plan_gate(
-    settings: &crate::config::settings::Settings,
+    settings: &crate::domain::config::settings::Settings,
     dir: &Path,
     plan_busy: bool,
     exec_busy: bool,
@@ -224,7 +223,7 @@ pub(super) async fn ask_plan_gate(
         let choices = plan_gate_choices(plan_busy, exec_busy, audit);
         let labels: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
         let title = plan_gate_title(plan_busy, exec_busy, &plan_inc);
-        let picked = spawn_blocking(move || select_menu(&title, labels)).await?;
+        let picked = spawn_blocking(move || choose(&title, &labels)).await?;
         let Some(index) = picked else {
             return Ok((Answer::NotYet, None));
         };
@@ -249,7 +248,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -288,7 +287,7 @@ mod tests {
 
     #[test]
     fn unified_plan_gate_merges_audit_and_queue_choices() {
-        use crate::config::settings::AuditMode;
+        use crate::domain::config::settings::AuditMode;
         use crate::harness::flow::gate::Answer;
 
         // Free -> single menu with audit / skip audit / not yet.

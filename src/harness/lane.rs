@@ -54,6 +54,7 @@ pub fn current() -> Lane {
 }
 
 pub(in crate::harness) fn mark(lane: Lane) {
+    crate::infra::tools::slot::set_slot(lane.index());
     LANE.with(|v| v.set(lane));
 }
 

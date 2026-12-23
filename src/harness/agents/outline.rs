@@ -1,6 +1,7 @@
 //! The outline of a task: where the code has to change, and what it affects. `_outliner`
 //! writes it just before the task starts, as the previous ones have changed the code.
-use crate::config::settings::Settings;
+use crate::base::AbortSignal;
+use crate::domain::config::settings::Settings;
 use crate::harness::board::attempts;
 use crate::harness::board::backlog::{BacklogTask, build_task_context, mark_task_done, read_task};
 use crate::harness::board::lock;
@@ -8,7 +9,7 @@ use crate::harness::board::run::Outline;
 use crate::harness::board::run::save_outline;
 use crate::harness::sandbox::oracle::run_success_command;
 use crate::harness::workspace::git::head_commit;
-use crate::utils::{AbortSignal, git, git_in_folder};
+use crate::infra::sys::{git, git_in_folder};
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -494,7 +495,7 @@ mod tests {
     use crate::harness::board::attempts;
     use crate::harness::board::backlog::{BacklogTask, build_task_context, read_task, save_tasks};
     use crate::harness::test_support::CWD_TEST_LOCK;
-    use crate::utils::git;
+    use crate::infra::sys::git;
 
     use serde_json::json;
 

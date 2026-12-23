@@ -1,40 +1,33 @@
 #![cfg_attr(test, allow(clippy::field_reassign_with_default))]
 
-mod acp;
+mod base;
 mod chat;
-mod cli;
-mod client;
 mod commands;
 mod completion;
-mod config;
+mod domain;
 mod first_run;
-mod function;
 mod harness;
+mod infra;
 mod model_picker;
-mod render;
-mod tui;
-mod utils;
+mod ui;
 
-use crate::chat::AppContext;
-use crate::chat::Attachments;
-use crate::chat::Conversation;
-use crate::chat::Input;
-use crate::chat::is_internal_agent_name;
-use crate::chat::list_agents;
-use crate::cli::{Cli, Command};
-use crate::client::list_models;
-use crate::client::set_debug;
-use crate::config::WorkingMode;
-use crate::config::ensure_parent_exists;
-use crate::config::load_env_file;
-use crate::config::log_config;
-use crate::render::render_error;
-use crate::utils::{
+use crate::base::{
     CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
-    get_env_name,
+    ensure_parent_exists, get_env_name,
 };
-
+use crate::chat::{AppContext, Conversation, Input, is_internal_agent_name, list_agents};
+use crate::domain::config::WorkingMode;
+use crate::domain::ui_port::{self, Kind, render_error};
 use crate::harness::agents::tools::HarnessTools;
+use crate::infra::client::{list_models, set_debug};
+use crate::infra::storage::ui_state::UiState;
+use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
+use crate::infra::storage::{load_env_file, log_config, paths};
+use crate::ui::cli::{Cli, Command, Completers, set_completers};
+use crate::ui::render::TerminalRenderer;
+use crate::ui::terminal::Terminal;
+use crate::ui::tui::runner::{StoredUiPrefs, TuiServices};
+
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
@@ -44,8 +37,14 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    ui_port::set_ui(Box::new(Terminal));
+    set_completers(Completers {
+        models: completion::models,
+        sessions: completion::sessions,
+        agents: completion::agents,
+    });
     // Conversations, keys and logs are personal data: no other user of the machine reads them.
-    crate::config::paths::make_own_folders_private()?;
+    paths::make_own_folders_private()?;
     load_env_file()?;
     // Answers the shell and exits, when it is asking for completions.
     CompleteEnv::with_factory(Cli::command).complete();
@@ -57,9 +56,9 @@ async fn main() -> Result<()> {
                 log::warn!("Could not write chat activity summary: {err:#}");
             }
         });
-        let served = crate::acp::serve(Arc::new(HarnessTools), write_summary).await;
+        let served = crate::infra::acp::serve(Arc::new(HarnessTools), write_summary).await;
         // They would outlive PenPen.
-        drop(crate::harness::sandbox::lsp::ServersGuard);
+        drop(crate::infra::tools::lsp::ServersGuard);
         return served;
     }
     let is_query = cli.is_query();
@@ -74,7 +73,7 @@ async fn main() -> Result<()> {
         if cli.code {
             bail!("{CODE_NEEDS_TERMINAL}");
         }
-        crate::utils::ui::note(crate::utils::ui::Kind::Warning, CANNOT_ASK);
+        ui_port::note(Kind::Warning, CANNOT_ASK);
     }
     setup_logger()?;
     if cli.sync_models {
@@ -86,12 +85,61 @@ async fn main() -> Result<()> {
         false => WorkingMode::Repl,
     };
     let config = AppContext::new(Conversation::init(working_mode, is_query)?)
-        .with_native_tools(Arc::new(HarnessTools));
+        .with_native_tools(Arc::new(HarnessTools))
+        .with_renderer(Arc::new(TerminalRenderer));
     if let Err(err) = run(config, cli, first_message).await {
         render_error(err);
         std::process::exit(1);
     }
     Ok(())
+}
+
+fn tui_services() -> TuiServices {
+    TuiServices {
+        history_file: paths::history_file(),
+        start_watcher: Arc::new(|settings| {
+            let files = ConfigFiles {
+                config: paths::config_file(),
+                clients: paths::clients_file(),
+            };
+            Box::new(ConfigWatcher::start(files, settings.clone()))
+        }),
+        load_ui_prefs: Arc::new(|| {
+            let s = UiState::load(&paths::ui_state_file());
+            StoredUiPrefs {
+                show_thinking: s.show_thinking,
+                show_tools: s.show_tools,
+                show_progress: s.show_progress,
+                split: s.split,
+                mouse: s.mouse,
+            }
+        }),
+        save_ui_prefs: Arc::new(|patch| {
+            UiState::update_file(&paths::ui_state_file(), |state| {
+                if let Some(v) = patch.show_thinking {
+                    state.show_thinking = Some(v);
+                }
+                if let Some(v) = patch.show_tools {
+                    state.show_tools = Some(v);
+                }
+                if let Some(v) = patch.show_progress {
+                    state.show_progress = Some(v);
+                }
+                if let Some(v) = patch.split {
+                    state.split = Some(v);
+                }
+                if let Some(v) = patch.mouse {
+                    state.mouse = Some(v);
+                }
+            })
+            .map(|_| ())
+        }),
+        copy_text: Arc::new(crate::infra::sys::set_text),
+        find_editor: Arc::new(crate::infra::sys::editor::editor),
+        sync_models: Arc::new(|settings| {
+            Box::pin(async move { model_picker::sync_on_startup(&settings).await })
+        }),
+    }
 }
 
 async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Result<()> {
@@ -152,26 +200,26 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         return Ok(());
     }
     if !cli.file.is_empty() {
-        Attachments::attach(&config, cli.file, abort_signal).await?;
+        crate::chat::attach(&config, cli.file, abort_signal).await?;
         if first_message.is_none() {
             println!("They go with your next message.");
         }
     }
     config.conversation.write().apply_start()?;
     if *IS_STDIN_TERMINAL && *IS_STDOUT_TERMINAL {
-        return crate::tui::run(&config, cli.code, first_message).await;
+        return crate::ui::tui::run(&config, cli.code, first_message, tui_services()).await;
     }
     if cli.code {
         bail!("{CODE_NEEDS_TERMINAL}");
     }
     if let Some(text) = first_message {
         let input = Input::from_str(&config, &text, None);
-        crate::utils::ui::say!(Dim, ">> {}", input.summary());
+        ui_port::say!(Dim, ">> {}", input.summary());
         if let Err(err) = crate::commands::send_message(&config, create_abort_signal(), &text).await
         {
             render_error(err);
         }
-        crate::utils::ui::show!();
+        ui_port::show!();
     }
     let exit_res = config.conversation.write().exit_session();
     if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&config.settings.chat)

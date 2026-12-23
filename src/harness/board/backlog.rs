@@ -1487,7 +1487,7 @@ mod tests {
         let d = env::temp_dir().join(format!(
             "penpen-backlog-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();

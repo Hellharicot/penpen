@@ -1,8 +1,8 @@
 //! What the closing menu offers.
+use crate::base::icons::{COMMENT, DELETE, DIFF, MERGE, OK, READ};
 use crate::harness::board::backlog::load_deliverables;
 use crate::harness::board::folders::review_file;
 use crate::harness::board::state::Verdict;
-use crate::utils::icons::{COMMENT, DELETE, DIFF, MERGE, OK, READ};
 
 use std::path::Path;
 
@@ -180,7 +180,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::utils::timestamp()
+            crate::base::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

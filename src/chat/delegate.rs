@@ -1,14 +1,14 @@
 //! `delegate`: an agent gives a task to another one, which starts from nothing and answers once.
 //!
 //! The file of an agent lists those it may call. An agent that was called cannot call others.
+use super::delegate_spec::DELEGATE;
+use crate::base::{AbortSignal, create_abort_signal, strip_think_tag};
 use crate::chat::{
-    AppContext, Conversation, Delegated, Editor, Input, agent_description, call_chat_completions,
+    AppContext, Conversation, Delegated, Editor, Input, call_chat_completions,
     call_chat_completions_streaming, has_agent,
 };
-use crate::client::FunctionDeclaration;
-use crate::function::truncate_tool_output;
-use crate::utils::ui::say;
-use crate::utils::{AbortSignal, create_abort_signal, strip_think_tag};
+use crate::domain::function::truncate_tool_output;
+use crate::domain::ui_port::say;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
@@ -17,14 +17,6 @@ use serde_json::{Value, json};
 
 use std::sync::Arc;
 
-pub const DELEGATE: &str = "delegate";
-const DECLARATION: &str = include_str!("../../assets/tools/delegate.yaml");
-
-/// `None` when there is no one to call.
-pub fn delegate_declaration(conversation: &Conversation) -> Option<FunctionDeclaration> {
-    declare(&callable_agents(conversation))
-}
-
 /// Those that its file lists and that exist. None for an agent that was itself called.
 fn callable_agents(conversation: &Conversation) -> Vec<String> {
     if conversation.is_delegate {
@@ -32,23 +24,6 @@ fn callable_agents(conversation: &Conversation) -> Vec<String> {
     }
     let listed = conversation.agent_delegates().into_iter();
     listed.filter(|v| has_agent(v)).collect()
-}
-
-fn declare(agents: &[String]) -> Option<FunctionDeclaration> {
-    if agents.is_empty() {
-        return None;
-    }
-    let mut declaration: FunctionDeclaration =
-        serde_yaml_ng::from_str(DECLARATION).expect("a valid declaration");
-    let properties = declaration.parameters.properties.as_mut()?;
-    let agent = properties.get_mut("agent")?;
-    let lines = agents
-        .iter()
-        .map(|v| format!("\n- {v}: {}", agent_description(v)));
-    let described = agent.description.take().unwrap_or_default() + &lines.collect::<String>();
-    agent.description = Some(described);
-    agent.enum_value = Some(agents.to_vec());
-    Some(declaration)
 }
 
 /// Boxed, as the agent that is called uses tools too.
@@ -69,11 +44,11 @@ pub fn delegate<'a>(
             bail!("`{name}` cannot be called. Can be: {}", agents.join(", "));
         }
         let signal = abort_signal.unwrap_or_else(create_abort_signal);
-        let caller_subject = crate::chat::activity::subject_for_context(context);
+        let caller_subject = crate::chat::activity_log::subject_for_context(context);
         let callee = fresh_context(context);
         callee.conversation.write().delegate_subject = Some(caller_subject.clone());
         callee.conversation.write().use_agent(name)?;
-        crate::chat::activity::log_event_with_role(
+        crate::chat::activity_log::log_event_with_role(
             context,
             &caller_subject,
             name,
@@ -92,7 +67,7 @@ pub fn delegate<'a>(
             Ok(res) => res,
             Err(err) => {
                 if signal.aborted() {
-                    crate::chat::activity::log_event_with_role(
+                    crate::chat::activity_log::log_event_with_role(
                         context,
                         &caller_subject,
                         name,
@@ -106,7 +81,7 @@ pub fn delegate<'a>(
                         0.0,
                     );
                 } else {
-                    crate::chat::activity::log_event_with_role(
+                    crate::chat::activity_log::log_event_with_role(
                         context,
                         &caller_subject,
                         name,
@@ -123,7 +98,7 @@ pub fn delegate<'a>(
                 return Err(err);
             }
         };
-        crate::chat::activity::log_event_with_role(
+        crate::chat::activity_log::log_event_with_role(
             context,
             &caller_subject,
             name,
@@ -168,6 +143,7 @@ fn fresh_context(context: &AppContext) -> AppContext {
     let editor = context.editor.clone();
     AppContext {
         native_tools: context.native_tools.clone(),
+        renderer: context.renderer.clone(),
         editor: editor.map(|v| Arc::new(Delegated(v)) as Arc<dyn Editor>),
         activity_log: context.activity_log.clone(),
         ..AppContext::new(conversation)
@@ -211,7 +187,8 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{DELEGATE, declare, delegate, delegate_declaration, fresh_context};
+    use super::super::delegate_spec::{DELEGATE, declare, delegate_declaration};
+    use super::{delegate, fresh_context};
     use crate::chat::AppContext;
 
     use serde_json::json;
@@ -242,7 +219,9 @@ mod tests {
     #[tokio::test]
     async fn an_agent_is_told_whom_it_may_call() {
         with_agents(async |context| {
-            let declaration = delegate_declaration(&context.conversation.read()).unwrap();
+            let conv = context.conversation.read();
+            let declaration =
+                delegate_declaration(conv.is_delegate, conv.agent_delegates()).unwrap();
             assert_eq!(declaration.name, DELEGATE);
             let agent = &declaration.parameters.properties.unwrap()["agent"];
             assert_eq!(agent.enum_value, Some(vec!["worker".to_string()]));
@@ -270,12 +249,41 @@ mod tests {
     #[tokio::test]
     async fn an_agent_that_was_called_starts_afresh_and_calls_no_one() {
         with_agents(async |context| {
+            #[derive(Debug)]
+            struct NoopRenderer;
+            #[async_trait::async_trait]
+            impl crate::chat::ReplyRenderer for NoopRenderer {
+                fn print_markdown(
+                    &self,
+                    _settings: &crate::domain::config::settings::DisplaySettings,
+                    _text: &str,
+                ) -> anyhow::Result<()> {
+                    Ok(())
+                }
+
+                async fn render_stream(
+                    &self,
+                    _rx: tokio::sync::mpsc::UnboundedReceiver<crate::domain::client::SseEvent>,
+                    _display: &crate::domain::config::settings::Shared<
+                        crate::domain::config::settings::DisplaySettings,
+                    >,
+                    _abort_signal: crate::base::AbortSignal,
+                ) -> anyhow::Result<()> {
+                    Ok(())
+                }
+            }
+            let context = context.with_renderer(std::sync::Arc::new(NoopRenderer));
             let loaded = "web".to_string();
             context.tool_registry.write().active_toolkits.insert(loaded);
             let callee = fresh_context(&context);
+            assert!(callee.renderer.is_some());
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
             callee.conversation.write().use_agent("worker").unwrap();
-            assert!(delegate_declaration(&callee.conversation.read()).is_none());
+            let (is_delegate, delegates) = {
+                let conv = callee.conversation.read();
+                (conv.is_delegate, conv.agent_delegates())
+            };
+            assert!(delegate_declaration(is_delegate, delegates).is_none());
             let arguments = json!({"agent": "boss", "task": "x"});
             assert!(delegate(&callee, &arguments, None).await.is_err());
         })

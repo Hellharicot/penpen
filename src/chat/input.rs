@@ -1,52 +1,58 @@
+use super::delegate_spec::delegate_declaration;
+use super::input_data::InputData;
 use crate::chat::attachments::Attachments;
-use crate::chat::delegate::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::{Exchange, Session, mask_old_tool_outputs};
 use crate::chat::{AppContext, Conversation, patch_messages, patch_messages_with_date};
-use crate::client::{
-    ChatCompletionsData, Client, FunctionDeclaration, ImageUrl, Message, MessageContent,
-    MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
+use crate::domain::client::{
+    ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageContentToolCalls,
+    MessageRole, Model, ToolResult,
 };
+use crate::infra::client::{Client, init_client};
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-use std::collections::HashMap;
 
 const SUMMARY_MAX_WIDTH: usize = 80;
 
 #[derive(Debug, Clone)]
 pub struct Input {
     config: AppContext,
-    text: String,
-    #[cfg_attr(not(test), allow(dead_code))]
-    raw: (String, Vec<String>),
-    last_reply: Option<String>,
-    regenerate: bool,
-    medias: Vec<String>,
-    data_urls: HashMap<String, String>,
-    /// One after the other.
-    tool_rounds: Vec<MessageContentToolCalls>,
-    role: Role,
-    with_session: bool,
-    with_agent: bool,
+    data: InputData,
 }
 
 impl Input {
+    pub fn from_data(config: &AppContext, mut data: InputData, refresh: bool) -> Self {
+        if refresh {
+            let role = config.conversation.read().extract_role();
+            data.refresh_role(role);
+        }
+        Self {
+            config: config.clone(),
+            data,
+        }
+    }
+
+    pub fn data(&self) -> &InputData {
+        &self.data
+    }
+
     pub fn from_str(config: &AppContext, text: &str, role: Option<Role>) -> Self {
         let (role, with_session, with_agent) = resolve_role(&config.conversation.read(), role);
         Self {
             config: config.clone(),
-            text: text.to_string(),
-            raw: (text.to_string(), vec![]),
-            last_reply: None,
-            regenerate: false,
-            medias: Default::default(),
-            data_urls: Default::default(),
-            tool_rounds: vec![],
-            role,
-            with_session,
-            with_agent,
+            data: InputData {
+                text: text.to_string(),
+                raw: (text.to_string(), vec![]),
+                last_reply: None,
+                regenerate: false,
+                medias: Default::default(),
+                data_urls: Default::default(),
+                tool_rounds: vec![],
+                role,
+                with_session,
+                with_agent,
+            },
         }
     }
 
@@ -59,37 +65,27 @@ impl Input {
             data_urls,
             ..
         } = attachments;
-        Self {
-            text: message,
-            raw: (text.to_string(), sources),
-            last_reply,
-            medias,
-            data_urls,
-            ..Self::from_str(config, text, None)
-        }
+        let mut input = Self::from_str(config, text, None);
+        input.data.text = message;
+        input.data.raw = (text.to_string(), sources);
+        input.data.last_reply = last_reply;
+        input.data.medias = medias;
+        input.data.data_urls = data_urls;
+        input
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.medias.is_empty()
+        self.data.text.is_empty() && self.data.medias.is_empty()
     }
 
     /// What a session keeps of this input, and sends from it.
     pub fn exchange(&self) -> Exchange<'_> {
-        Exchange {
-            role: self.role(),
-            content: self.message_content(),
-            tool_rounds: &self.tool_rounds,
-            data_urls: &self.data_urls,
-            regenerate: self.regenerate,
-        }
+        self.data.exchange()
     }
 
-    pub fn tool_rounds(&self) -> &[MessageContentToolCalls] {
-        &self.tool_rounds
-    }
-
+    #[cfg(test)]
     pub fn text(&self) -> String {
-        self.text.clone()
+        self.data.text.clone()
     }
 
     pub fn stream(&self) -> bool {
@@ -98,34 +94,17 @@ impl Input {
         stream && !self.role().model().no_stream()
     }
 
-    pub fn last_reply(&self) -> Option<&str> {
-        self.last_reply.as_deref()
-    }
-
-    /// The user may have changed the model since.
-    pub fn refresh_role(&mut self) {
-        let role = self.config.conversation.read().extract_role();
-        if role.name() == self.role().name() {
-            self.role = role;
-        }
-    }
-
-    pub fn set_regenerate(&mut self) {
-        self.refresh_role();
-        self.regenerate = true;
-        self.tool_rounds.clear();
-    }
-
     /// The same, with what the model said and the results of the tools it called.
     pub fn with_tool_round(mut self, text: String, tool_results: Vec<ToolResult>) -> Self {
         let round = MessageContentToolCalls::new(tool_results, text);
-        self.tool_rounds.push(round);
+        self.data.tool_rounds.push(round);
         self
     }
 
     /// Of this turn, the last one first.
     pub fn earlier_results(&self) -> impl Iterator<Item = &[ToolResult]> {
-        self.tool_rounds
+        self.data
+            .tool_rounds
             .iter()
             .rev()
             .map(|v| v.tool_results.as_slice())
@@ -144,7 +123,7 @@ impl Input {
         model: &Model,
         stream: bool,
     ) -> Result<ChatCompletionsData> {
-        self.prepare_completion_data_with_date(model, stream, &crate::utils::current_date())
+        self.prepare_completion_data_with_date(model, stream, &crate::base::current_date())
     }
 
     pub(crate) fn prepare_completion_data_with_date(
@@ -156,7 +135,8 @@ impl Input {
         let system_prompt_date = self.config.settings.run.read().system_prompt_date;
         let session_date = {
             let mut conversation = self.config.conversation.write();
-            self.session_mut(&mut conversation.session)
+            self.data
+                .session_mut(&mut conversation.session)
                 .and_then(|session| {
                     if system_prompt_date {
                         session.adopt_prompt_date();
@@ -227,8 +207,11 @@ impl Input {
         if let Some(native_tools) = &self.config.native_tools {
             native_tools.describe(&mut functions, settings, &root);
         }
-        if self.with_agent {
-            functions.extend(delegate_declaration(&conversation));
+        if self.data.with_agent {
+            functions.extend(delegate_declaration(
+                conversation.is_delegate,
+                conversation.agent_delegates(),
+            ));
         }
         functions
     }
@@ -240,7 +223,7 @@ impl Input {
             } else {
                 self.role().build_messages(self.message_content())
             };
-        messages.extend(self.tool_rounds.iter().map(|round| {
+        messages.extend(self.data.tool_rounds.iter().map(|round| {
             let content = MessageContent::ToolCalls(round.clone());
             Message::new(MessageRole::Assistant, content)
         }));
@@ -248,27 +231,16 @@ impl Input {
     }
 
     pub fn role(&self) -> &Role {
-        &self.role
+        self.data.role()
     }
 
     pub fn session<'a>(&self, session: &'a Option<Session>) -> Option<&'a Session> {
-        if self.with_session {
-            session.as_ref()
-        } else {
-            None
-        }
-    }
-
-    pub fn session_mut<'a>(&self, session: &'a mut Option<Session>) -> Option<&'a mut Session> {
-        if self.with_session {
-            session.as_mut()
-        } else {
-            None
-        }
+        self.data.session(session)
     }
 
     pub fn summary(&self) -> String {
         let text: String = self
+            .data
             .text
             .trim()
             .chars()
@@ -293,7 +265,7 @@ impl Input {
 
     #[cfg(test)]
     pub fn raw(&self) -> String {
-        let (text, files) = &self.raw;
+        let (text, files) = &self.data.raw;
         let mut segments = files.to_vec();
         if !segments.is_empty() {
             segments.insert(0, ":file".into());
@@ -308,22 +280,7 @@ impl Input {
     }
 
     pub fn message_content(&self) -> MessageContent {
-        if self.medias.is_empty() {
-            MessageContent::Text(self.text())
-        } else {
-            let mut list: Vec<MessageContentPart> = self
-                .medias
-                .iter()
-                .cloned()
-                .map(|url| MessageContentPart::ImageUrl {
-                    image_url: ImageUrl { url },
-                })
-                .collect();
-            if !self.text.is_empty() {
-                list.insert(0, MessageContentPart::Text { text: self.text() });
-            }
-            MessageContent::Array(list)
-        }
+        self.data.message_content()
     }
 }
 
@@ -342,7 +299,7 @@ fn resolve_role(config: &Conversation, role: Option<Role>) -> (Role, bool, bool)
 mod tests {
     use super::Input;
     use crate::chat::AppContext;
-    use crate::client::{ToolCall, ToolResult};
+    use crate::domain::client::{ToolCall, ToolResult};
 
     use serde_json::{Value, json};
 

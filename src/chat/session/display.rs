@@ -1,20 +1,18 @@
 //! Showing a session's history in the terminal, and how full its context is.
-use super::Session;
-use crate::chat::attachments::resolve_data_url;
-#[cfg(test)]
-use crate::chat::conversation::format_cost;
-use crate::chat::conversation::{
+use super::compress::{
     SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
 };
+use super::state::Session;
+use crate::base::{extract_think_tag, strip_think_tag};
+use crate::chat::attachments::resolve_data_url;
 use crate::chat::message_display::render_input;
 #[cfg(test)]
 use crate::chat::role::RoleLike;
-use crate::client::{Message, MessageContent, MessageRole};
-use crate::function::format_tool_detail;
 #[cfg(test)]
-use crate::render::MarkdownRender;
-use crate::utils::ui::{self, Message as UiMessage};
-use crate::utils::{extract_think_tag, strip_think_tag};
+use crate::chat::usage::format_cost;
+use crate::domain::client::{Message, MessageContent, MessageRole};
+use crate::domain::function::format_tool_detail;
+use crate::domain::ui_port::{self as ui, Message as UiMessage};
 
 #[cfg(test)]
 use anyhow::Result;
@@ -187,7 +185,7 @@ impl Session {
     }
 
     #[cfg(test)]
-    pub fn render(&self, render: &mut MarkdownRender) -> Result<String> {
+    pub fn render(&self, render: &mut impl FnMut(&str) -> String) -> Result<String> {
         let mut lines: Vec<String> = self
             .render_metadata()
             .lines()
@@ -209,7 +207,7 @@ impl Session {
                 }
                 if let Some(summary) = extract_summary_body(&self.messages) {
                     lines.push("───── Compressed summary ─────".into());
-                    lines.push(render.render(&summary));
+                    lines.push(render(&summary));
                     lines.push(String::new());
                 }
                 lines.push("───── Active context ─────".into());
@@ -218,7 +216,7 @@ impl Session {
             for message in &self.messages {
                 if message.role == MessageRole::System {
                     if self.compressed_messages.is_empty() {
-                        lines.push(render.render(&render_input(&message.content, resolve_url_fn)));
+                        lines.push(render(&render_input(&message.content, resolve_url_fn)));
                     }
                     continue;
                 }
@@ -282,17 +280,17 @@ fn emit_history_message(
 #[cfg(test)]
 fn render_plain_message(
     message: &Message,
-    render: &mut MarkdownRender,
+    render: &mut impl FnMut(&str) -> String,
     resolve_url_fn: &impl Fn(&str) -> String,
     lines: &mut Vec<String>,
 ) {
     match message.role {
         MessageRole::System => {
-            lines.push(render.render(&render_input(&message.content, resolve_url_fn)));
+            lines.push(render(&render_input(&message.content, resolve_url_fn)));
         }
         MessageRole::Assistant => {
             if let MessageContent::Text(text) = &message.content {
-                lines.push(render.render(text));
+                lines.push(render(text));
             }
             lines.push(String::new());
         }
@@ -311,15 +309,13 @@ fn render_plain_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::Message;
-    use crate::render::RenderOptions;
-    use crate::utils::style::Palette;
-    use crate::utils::ui::recorder::record;
+    use crate::domain::client::Message;
+    use crate::domain::ui_port::recorder::record;
 
     fn render_session(session: &Session) -> String {
-        let options = RenderOptions::new(Palette::default(), None, false, false);
-        let mut render = MarkdownRender::init(options).expect("failed to init MarkdownRender");
-        session.render(&mut render).expect("render failed")
+        session
+            .render(&mut |text| text.to_string())
+            .expect("render failed")
     }
 
     #[test]

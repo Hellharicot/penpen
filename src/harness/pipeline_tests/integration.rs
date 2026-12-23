@@ -247,7 +247,7 @@ mod tests {
             apply_close_action(
                 &bb,
                 CloseAction::Merge,
-                crate::config::settings::History::Tasks,
+                crate::domain::config::settings::History::Tasks,
                 Some(true),
             )
         })

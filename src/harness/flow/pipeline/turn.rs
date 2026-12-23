@@ -1,6 +1,9 @@
 //! One turn of a pilot, and one call of an agent.
+use crate::base::icons::NEXT;
+use crate::base::{AbortSignal, dimmed_text};
 use crate::chat::{AppContext, internal_agent_role};
-use crate::client::{Message, MessageContent, MessageRole};
+use crate::domain::client::{Message, MessageContent, MessageRole};
+use crate::domain::ui_port::{say, show};
 use crate::harness::agents::delegate::{
     compress_after_code_turn, eval_delegate_tool, note_interruption, run_subagent_session_inner,
 };
@@ -10,9 +13,6 @@ use crate::harness::board::seen::Seen;
 use crate::harness::board::state::Phase;
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 use crate::harness::workspace::project::project_harness_dir;
-use crate::utils::icons::NEXT;
-use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, dimmed_text};
 
 use anyhow::Result;
 use crossterm::cursor;
@@ -219,7 +219,7 @@ pub(super) async fn run_pilot_turn(
             0,
             0.0,
         );
-        crate::utils::ui::start_line();
+        crate::domain::ui_port::start_line();
         return Ok(None);
     } else {
         crate::harness::logs::activity::log_event(
@@ -255,7 +255,7 @@ pub(super) async fn run_pilot_turn(
         let u = dev_state(&cfg).usage_snapshot();
         (u.input_tokens, u.cached_tokens, u.output_tokens, u.cost_usd)
     };
-    if !crate::utils::ui::is_tui()
+    if !crate::domain::ui_port::is_tui()
         && let Ok((col, _)) = cursor::position()
         && col != 0
     {
@@ -277,7 +277,7 @@ pub(super) async fn ask_agent(
     abort_signal: &AbortSignal,
 ) -> Result<String> {
     let output = eval_delegate_tool(config, tool, args, Some(abort_signal.clone())).await?;
-    crate::utils::ui::start_line();
+    crate::domain::ui_port::start_line();
     let reply = output.as_ref().and_then(|v| v["response"].as_str());
     Ok(reply.unwrap_or_default().to_string())
 }
