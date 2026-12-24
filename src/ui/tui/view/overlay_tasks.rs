@@ -126,9 +126,7 @@ pub(super) fn push_overlay_deliverables(
             "idle".to_string()
         },
         build_running,
-        st.accent,
-        st.ok,
-        st.dim,
+        st,
     ));
     if progress.deliverables.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(

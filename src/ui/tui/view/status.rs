@@ -1,4 +1,4 @@
-use super::super::app::TuiApp;
+use super::super::app::{StatusSnapshot, TuiApp};
 use super::super::style::to_ratatui_style;
 use crate::base::style::{Color, Role, Style};
 use crate::domain::config::settings::{AutoMode, StatusSegment};
@@ -301,20 +301,17 @@ impl StatusStyleCtx<'_> {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "view rendering helper takes layout rectangles and display flags directly"
-)]
 pub(super) fn build_status_spans(
     segments: &[(String, StatusSegment)],
-    style_name: &str,
-    separator: &str,
+    status: &StatusSnapshot,
     auto_color: Color,
     default_bg: Option<Color>,
-    palette: &crate::base::style::Palette,
-    color: bool,
     hide_inline_head: bool,
 ) -> Vec<RatSpan<'static>> {
+    let style_name = status.style.as_str();
+    let separator = status.separator.as_str();
+    let palette = &status.palette;
+    let color = status.color;
     let mut spans: Vec<RatSpan<'static>> = Vec::new();
     let sep_str = format_status_sep(separator);
     let color_sep = !separator.is_empty();
@@ -392,20 +389,9 @@ pub(super) fn build_status_spans(
 }
 
 pub(super) fn draw_metrics_bar(frame: &mut Frame, app: &TuiApp, area: Rect) {
-    let palette = &app.status.palette;
-    let color = app.status.color;
-    let auto_color = auto_mode_color(app.status.auto_mode, palette);
+    let auto_color = auto_mode_color(app.status.auto_mode, &app.status.palette);
     let (_, metric_segments) = split_status_segments(&app.status.segments);
-    let mut spans = build_status_spans(
-        &metric_segments,
-        &app.status.style,
-        &app.status.separator,
-        auto_color,
-        None,
-        palette,
-        color,
-        false,
-    );
+    let mut spans = build_status_spans(&metric_segments, &app.status, auto_color, None, false);
     if !spans.is_empty() {
         spans.push(RatSpan::raw(" "));
     }

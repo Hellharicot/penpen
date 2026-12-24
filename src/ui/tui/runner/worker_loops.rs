@@ -165,87 +165,77 @@ async fn run_tab_work(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Passes the CODE worker handles explicitly without allocating a wrapper struct per task"
-)]
-pub(super) async fn run_code_worker_loop(
-    mut rx: UnboundedReceiver<CodeWork>,
-    config: Arc<dyn TuiContext>,
-    worker_abort: AbortSignal,
-    worker_busy: Arc<AtomicBool>,
-    registry: Arc<RwLock<TabRegistry>>,
-    handle: TuiHandle,
-    action_tx: UnboundedSender<UserAction>,
-    harness: Arc<dyn TuiHarness>,
-) {
+pub(super) struct CodeWorkerCtx {
+    pub(super) config: Arc<dyn TuiContext>,
+    pub(super) worker_abort: AbortSignal,
+    pub(super) worker_busy: Arc<AtomicBool>,
+    pub(super) registry: Arc<RwLock<TabRegistry>>,
+    pub(super) handle: TuiHandle,
+    pub(super) action_tx: UnboundedSender<UserAction>,
+    pub(super) harness: Arc<dyn TuiHarness>,
+}
+
+pub(super) async fn run_code_worker_loop(mut rx: UnboundedReceiver<CodeWork>, ctx: CodeWorkerCtx) {
     while let Some(work) = rx.recv().await {
-        run_code_work(
-            work,
-            &config,
-            &worker_abort,
-            &worker_busy,
-            &registry,
-            &handle,
-            &action_tx,
-            &harness,
-        )
-        .await;
+        run_code_work(work, &ctx).await;
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Passes the CODE worker handles explicitly without allocating a wrapper struct per task"
-)]
-async fn run_code_work(
-    work: CodeWork,
-    config: &Arc<dyn TuiContext>,
-    worker_abort: &AbortSignal,
-    worker_busy: &Arc<AtomicBool>,
-    registry: &Arc<RwLock<TabRegistry>>,
-    handle: &TuiHandle,
-    action_tx: &UnboundedSender<UserAction>,
-    harness: &Arc<dyn TuiHarness>,
-) {
+async fn run_code_work(work: CodeWork, ctx: &CodeWorkerCtx) {
     match work {
         CodeWork::OpenFiles => {
-            worker_abort.reset();
-            if let Err(err) = config.manage_attachments(worker_abort.clone()).await {
+            ctx.worker_abort.reset();
+            if let Err(err) = ctx
+                .config
+                .manage_attachments(ctx.worker_abort.clone())
+                .await
+            {
                 render_error(err);
             }
         }
         CodeWork::EnterDev { from_chat_tab } => {
-            worker_abort.reset();
+            ctx.worker_abort.reset();
             mascot::set_mood(mascot::Eye::Open);
-            worker_busy.store(true, Ordering::SeqCst);
-            handle.set_busy(CircuitId::Design, true);
+            ctx.worker_busy.store(true, Ordering::SeqCst);
+            ctx.handle.set_busy(CircuitId::Design, true);
             run_code_enter_dev(
-                config,
-                worker_abort,
-                registry,
-                handle,
-                harness,
+                &ctx.config,
+                &ctx.worker_abort,
+                &ctx.registry,
+                &ctx.handle,
+                &ctx.harness,
                 from_chat_tab,
             )
             .await;
-            worker_busy.store(false, Ordering::SeqCst);
-            handle.set_busy(CircuitId::Design, false);
+            ctx.worker_busy.store(false, Ordering::SeqCst);
+            ctx.handle.set_busy(CircuitId::Design, false);
         }
         CodeWork::FirstMessage(text) => {
-            worker_abort.reset();
+            ctx.worker_abort.reset();
             mascot::set_mood(mascot::Eye::Open);
-            worker_busy.store(true, Ordering::SeqCst);
-            handle.set_busy(CircuitId::Design, true);
-            if let Err(err) = config.send_message(worker_abort.clone(), &text).await {
+            ctx.worker_busy.store(true, Ordering::SeqCst);
+            ctx.handle.set_busy(CircuitId::Design, true);
+            if let Err(err) = ctx
+                .config
+                .send_message(ctx.worker_abort.clone(), &text)
+                .await
+            {
                 render_error(err);
             }
             show!();
-            worker_busy.store(false, Ordering::SeqCst);
-            handle.set_busy(CircuitId::Design, false);
+            ctx.worker_busy.store(false, Ordering::SeqCst);
+            ctx.handle.set_busy(CircuitId::Design, false);
         }
         CodeWork::Submit(line) => {
-            run_code_submit(config, worker_abort, worker_busy, handle, action_tx, &line).await;
+            run_code_submit(
+                &ctx.config,
+                &ctx.worker_abort,
+                &ctx.worker_busy,
+                &ctx.handle,
+                &ctx.action_tx,
+                &line,
+            )
+            .await;
         }
     }
 }

@@ -272,12 +272,9 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let default_status_bg = Some(crate::base::style::status_bar_bg(auto_color));
     let status_spans = build_status_spans(
         &context_segments,
-        &app.status.style,
-        &app.status.separator,
+        &app.status,
         auto_color,
         default_status_bg,
-        palette,
-        color,
         hide_inline_head,
     );
     if !status_spans.is_empty() {

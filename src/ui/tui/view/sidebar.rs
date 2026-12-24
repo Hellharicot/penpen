@@ -58,35 +58,29 @@ impl PlanPalette {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "view rendering helper takes layout rectangles and display flags directly"
-)]
 pub(super) fn progress_header_line(
     title: &str,
     ratio: f32,
     bar_w: usize,
     counter: String,
     active: bool,
-    accent: RatStyle,
-    ok: RatStyle,
-    dim: RatStyle,
+    st: PlanPalette,
 ) -> RatLine<'static> {
     let filled = ((ratio.clamp(0.0, 1.0) * bar_w as f32).round() as usize).min(bar_w);
     let empty = bar_w.saturating_sub(filled);
     let bar_style = if filled == bar_w && bar_w > 0 {
-        ok
+        st.ok
     } else if active {
-        accent
+        st.accent
     } else {
-        ok
+        st.ok
     };
     RatLine::from(vec![
-        RatSpan::styled(title.to_string(), if active { accent } else { dim }),
+        RatSpan::styled(title.to_string(), if active { st.accent } else { st.dim }),
         RatSpan::raw(" "),
         RatSpan::styled("█".repeat(filled), bar_style),
-        RatSpan::styled("░".repeat(empty), dim),
-        RatSpan::styled(format!(" {counter}"), dim),
+        RatSpan::styled("░".repeat(empty), st.dim),
+        RatSpan::styled(format!(" {counter}"), st.dim),
     ])
 }
 
@@ -162,9 +156,7 @@ fn push_sidebar_objectives(
         bar_w,
         obj_counter,
         !progress.specs_locked && obj_total > 0,
-        st.accent,
-        st.ok,
-        st.dim,
+        st,
     ));
     if progress.objectives.is_empty() {
         let note = if progress.specs_objectives == 0 {
@@ -239,9 +231,7 @@ fn push_sidebar_increments(
             "draft".to_string()
         },
         plan_running,
-        st.accent,
-        st.ok,
-        st.dim,
+        st,
     ));
     if progress.increments.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(
@@ -291,9 +281,7 @@ fn push_sidebar_deliverables(
             "idle".to_string()
         },
         build_running,
-        st.accent,
-        st.ok,
-        st.dim,
+        st,
     ));
     if progress.deliverables.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(

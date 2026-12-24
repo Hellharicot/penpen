@@ -1,7 +1,7 @@
 use super::super::bridge::{self, TuiHandle};
 use super::super::event::{ChatTabId, CircuitId};
 use super::types::{CodeWork, TabRegistry, TabWork, UserAction};
-use super::worker_loops::{run_code_worker_loop, run_tab_worker_loop};
+use super::worker_loops::{CodeWorkerCtx, run_code_worker_loop, run_tab_worker_loop};
 use crate::base::AbortSignal;
 use crate::domain::tui_host::{TuiContext, TuiHarness};
 
@@ -133,13 +133,15 @@ impl CodeWorker {
                 };
                 runtime.block_on(run_code_worker_loop(
                     rx,
-                    config,
-                    worker_abort,
-                    worker_busy,
-                    registry,
-                    handle,
-                    action_tx,
-                    harness,
+                    CodeWorkerCtx {
+                        config,
+                        worker_abort,
+                        worker_busy,
+                        registry,
+                        handle,
+                        action_tx,
+                        harness,
+                    },
                 ));
             })?;
         Ok(Self {

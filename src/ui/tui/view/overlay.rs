@@ -42,9 +42,7 @@ fn push_overlay_objectives(
         bar_w,
         obj_counter,
         !progress.specs_locked && obj_total > 0,
-        st.accent,
-        st.ok,
-        st.dim,
+        st,
     ));
     if progress.objectives.is_empty() {
         let note = if progress.specs_objectives == 0 {
@@ -146,9 +144,7 @@ fn push_overlay_increments(
             "draft".to_string()
         },
         plan_running,
-        st.accent,
-        st.ok,
-        st.dim,
+        st,
     ));
     if progress.increments.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(

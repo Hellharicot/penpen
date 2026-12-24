@@ -168,10 +168,14 @@ pub enum Event {
     Other,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent SSE stream parser state flags"
-)]
+#[derive(Default)]
+pub(super) enum StreamEnd {
+    #[default]
+    Open,
+    Complete,
+    Cut,
+}
+
 #[derive(Default)]
 pub struct StreamState {
     pub(super) output: Vec<Value>,
@@ -180,6 +184,5 @@ pub struct StreamState {
     pub(super) has_summary: bool,
     /// Between two parts of the summary.
     pub(super) needs_blank_line: bool,
-    pub(super) is_ended: bool,
-    pub(super) is_cut: bool,
+    pub(super) end: StreamEnd,
 }

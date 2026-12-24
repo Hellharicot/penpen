@@ -1,7 +1,7 @@
 use super::super::chat::ChatFormat;
 use super::super::models;
 use super::request::{Params, Request, Tool, build_items, read_reasoning};
-use super::response::{Event, Response, StreamState, answer, finish, texts};
+use super::response::{Event, Response, StreamEnd, StreamState, answer, finish, texts};
 use crate::domain::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
 use crate::infra::client::providers::provider::{
     API_KEY_PROMPT, ApiKeyProvider, Auth, SetupPrompt,
@@ -148,10 +148,11 @@ impl WireFormat for ResponsesFormat {
                     usage.output_tokens,
                 );
                 out.cache_write(usage.cache_write_extra());
-                state.is_ended = true;
-                state.is_cut = response.is_cut()?;
-                if state.is_cut {
+                if response.is_cut()? {
+                    state.end = StreamEnd::Cut;
                     out.cut();
+                } else {
+                    state.end = StreamEnd::Complete;
                 }
             }
             Event::Error(error) => return Err(error.describe()),
@@ -160,10 +161,12 @@ impl WireFormat for ResponsesFormat {
     }
 
     fn on_end(&self, state: &mut StreamState, out: &mut StreamWriter) -> Result<()> {
-        if !state.is_ended {
-            bail!("OpenAI stopped in the middle of its reply");
-        }
-        for call in finish(std::mem::take(&mut state.output), state.is_cut)? {
+        let is_cut = match state.end {
+            StreamEnd::Open => bail!("OpenAI stopped in the middle of its reply"),
+            StreamEnd::Complete => false,
+            StreamEnd::Cut => true,
+        };
+        for call in finish(std::mem::take(&mut state.output), is_cut)? {
             out.tool_call(call)?;
         }
         Ok(())
