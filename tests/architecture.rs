@@ -269,22 +269,7 @@ fn rust_tokens(source: &str) -> Vec<Token> {
         }
         // Nested block comment.
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let mut depth = 1usize;
-            i += 2;
-            while i < bytes.len() && depth > 0 {
-                if bytes[i] == b'\n' {
-                    line += 1;
-                    i += 1;
-                } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
+            i = skip_block_comment(bytes, i + 2, &mut line);
             continue;
         }
         // Raw string literal: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#.
@@ -302,26 +287,11 @@ fn rust_tokens(source: &str) -> Vec<Token> {
                 j += 1;
             }
             if bytes.get(j) == Some(&b'"') {
-                j += 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'\n' {
-                        line += 1;
-                        j += 1;
-                    } else if bytes[j] == b'"'
-                        && bytes[j + 1..].len() >= hashes
-                        && bytes[j + 1..j + 1 + hashes].iter().all(|c| *c == b'#')
-                    {
-                        j += 1 + hashes;
-                        break;
-                    } else {
-                        j += 1;
-                    }
-                }
+                i = skip_raw_string(bytes, j + 1, hashes, &mut line);
                 tokens.push(Token {
                     kind: TokenKind::Literal,
                     line,
                 });
-                i = j;
                 continue;
             }
         }
@@ -333,14 +303,7 @@ fn rust_tokens(source: &str) -> Vec<Token> {
                 .next()
                 .is_some_and(|c| c.is_alphabetic() || c == '_')
         {
-            let mut j = i + 2;
-            while let Some(ch) = source[j..].chars().next() {
-                if ch.is_alphanumeric() || ch == '_' {
-                    j += ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
+            let j = scan_ident_end(source, i + 2);
             tokens.push(Token {
                 kind: TokenKind::Ident(source[i + 2..j].to_string()),
                 line,
@@ -356,28 +319,12 @@ fn rust_tokens(source: &str) -> Vec<Token> {
         } else {
             None
         };
-        if let Some(mut j) = str_start {
-            while j < bytes.len() {
-                if bytes[j] == b'\\' {
-                    if bytes.get(j + 1) == Some(&b'\n') {
-                        line += 1;
-                    }
-                    j = (j + 2).min(bytes.len());
-                } else if bytes[j] == b'"' {
-                    j += 1;
-                    break;
-                } else {
-                    if bytes[j] == b'\n' {
-                        line += 1;
-                    }
-                    j += 1;
-                }
-            }
+        if let Some(j) = str_start {
+            i = skip_string_literal(bytes, j, &mut line);
             tokens.push(Token {
                 kind: TokenKind::Literal,
                 line,
             });
-            i = j;
             continue;
         }
         // Char literal (or byte char literal), distinguishing lifetimes like `'a`.
@@ -388,38 +335,13 @@ fn rust_tokens(source: &str) -> Vec<Token> {
         } else {
             None
         };
-        if let Some(j) = char_start {
-            if bytes.get(j) == Some(&b'\\') {
-                let mut k = j + 1;
-                while k < bytes.len() && bytes[k] != b'\'' && bytes[k] != b'\n' {
-                    if bytes[k] == b'\\' {
-                        k += 2;
-                    } else {
-                        k += 1;
-                    }
-                }
-                if bytes.get(k) == Some(&b'\'') {
-                    tokens.push(Token {
-                        kind: TokenKind::Literal,
-                        line,
-                    });
-                    i = k + 1;
-                    continue;
-                }
-            } else {
-                let rest = &source[j..];
-                let mut chars = rest.chars();
-                if let Some(ch) = chars.next()
-                    && chars.next() == Some('\'')
-                {
-                    tokens.push(Token {
-                        kind: TokenKind::Literal,
-                        line,
-                    });
-                    i = j + ch.len_utf8() + 1;
-                    continue;
-                }
-            }
+        if let Some(next) = char_start.and_then(|j| skip_char_literal(source, bytes, j)) {
+            tokens.push(Token {
+                kind: TokenKind::Literal,
+                line,
+            });
+            i = next;
+            continue;
         }
         // Raw identifier: r#ident.
         if b == b'r'
@@ -429,14 +351,7 @@ fn rust_tokens(source: &str) -> Vec<Token> {
                 .next()
                 .is_some_and(|c| c.is_alphabetic() || c == '_')
         {
-            let mut j = i + 2;
-            while let Some(ch) = source[j..].chars().next() {
-                if ch.is_alphanumeric() || ch == '_' {
-                    j += ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
+            let j = scan_ident_end(source, i + 2);
             tokens.push(Token {
                 kind: TokenKind::Ident(source[i..j].to_string()),
                 line,
@@ -450,14 +365,7 @@ fn rust_tokens(source: &str) -> Vec<Token> {
             .next()
             .is_some_and(|c| c.is_alphabetic() || c == '_')
         {
-            let mut j = i;
-            while let Some(ch) = source[j..].chars().next() {
-                if ch.is_alphanumeric() || ch == '_' {
-                    j += ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
+            let j = scan_ident_end(source, i);
             tokens.push(Token {
                 kind: TokenKind::Ident(source[i..j].to_string()),
                 line,
@@ -545,60 +453,7 @@ fn mod_rs_only_declares_modules_and_imports() {
             .to_string_lossy()
             .replace('\\', "/");
         let source = fs::read_to_string(&file).unwrap();
-        let lines: Vec<&str> = source.lines().collect();
-        let tokens = rust_tokens(&source);
-        let mut i = 0;
-
-        while i < tokens.len() {
-            // Skip outer (`#[...]`) and inner (`#![...]`) attributes.
-            if tokens[i].kind == TokenKind::Punct('#') {
-                let mut next = i + 1;
-                if tokens.get(next).map(|t| &t.kind) == Some(&TokenKind::Punct('!')) {
-                    next += 1;
-                }
-                if tokens.get(next).map(|t| &t.kind) == Some(&TokenKind::Punct('[')) {
-                    i = skip_balanced(&tokens, next, '[', ']');
-                    continue;
-                }
-            }
-
-            let stmt_line = tokens[i].line;
-            let j = skip_visibility(&tokens, i);
-            match tokens.get(j).map(|t| &t.kind) {
-                Some(TokenKind::Ident(kw)) if kw == "mod" => {
-                    let is_decl = matches!(
-                        tokens.get(j + 1).map(|t| &t.kind),
-                        Some(TokenKind::Ident(_))
-                    ) && tokens.get(j + 2).map(|t| &t.kind)
-                        == Some(&TokenKind::Punct(';'));
-                    if is_decl {
-                        i = j + 3;
-                    } else {
-                        let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
-                        offenders.push(format!("{relative}:{stmt_line}: {text}"));
-                        break;
-                    }
-                }
-                Some(TokenKind::Ident(kw)) if kw == "use" => {
-                    let mut k = j + 1;
-                    while k < tokens.len() && tokens[k].kind != TokenKind::Punct(';') {
-                        k += 1;
-                    }
-                    if k < tokens.len() {
-                        i = k + 1;
-                    } else {
-                        let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
-                        offenders.push(format!("{relative}:{stmt_line}: {text}"));
-                        break;
-                    }
-                }
-                _ => {
-                    let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
-                    offenders.push(format!("{relative}:{stmt_line}: {text}"));
-                    break;
-                }
-            }
-        }
+        check_mod_rs_file(&relative, &source, &mut offenders);
     }
 
     assert!(
@@ -606,6 +461,144 @@ fn mod_rs_only_declares_modules_and_imports() {
         "mod.rs files may only contain `mod` declarations and `use` statements:\n{}",
         offenders.join("\n")
     );
+}
+
+fn check_mod_rs_file(relative: &str, source: &str, offenders: &mut Vec<String>) {
+    let lines: Vec<&str> = source.lines().collect();
+    let tokens = rust_tokens(source);
+    let mut i = 0;
+
+    while i < tokens.len() {
+        // Skip outer (`#[...]`) and inner (`#![...]`) attributes.
+        if let Some(next) = skip_attribute_at(&tokens, i) {
+            i = next;
+            continue;
+        }
+
+        let stmt_line = tokens[i].line;
+        let j = skip_visibility(&tokens, i);
+        match parse_mod_rs_statement(&tokens, j) {
+            Some(next) => i = next,
+            None => {
+                let text = lines.get(stmt_line - 1).copied().unwrap_or("").trim();
+                offenders.push(format!("{relative}:{stmt_line}: {text}"));
+                break;
+            }
+        }
+    }
+}
+
+fn skip_attribute_at(tokens: &[Token], i: usize) -> Option<usize> {
+    if tokens[i].kind != TokenKind::Punct('#') {
+        return None;
+    }
+    let mut next = i + 1;
+    if tokens.get(next).map(|t| &t.kind) == Some(&TokenKind::Punct('!')) {
+        next += 1;
+    }
+    if tokens.get(next).map(|t| &t.kind) == Some(&TokenKind::Punct('[')) {
+        return Some(skip_balanced(tokens, next, '[', ']'));
+    }
+    None
+}
+
+fn parse_mod_rs_statement(tokens: &[Token], j: usize) -> Option<usize> {
+    match tokens.get(j).map(|t| &t.kind) {
+        Some(TokenKind::Ident(kw)) if kw == "mod" => {
+            let is_decl = matches!(
+                tokens.get(j + 1).map(|t| &t.kind),
+                Some(TokenKind::Ident(_))
+            ) && tokens.get(j + 2).map(|t| &t.kind) == Some(&TokenKind::Punct(';'));
+            is_decl.then_some(j + 3)
+        }
+        Some(TokenKind::Ident(kw)) if kw == "use" => {
+            let mut k = j + 1;
+            while k < tokens.len() && tokens[k].kind != TokenKind::Punct(';') {
+                k += 1;
+            }
+            (k < tokens.len()).then_some(k + 1)
+        }
+        _ => None,
+    }
+}
+
+fn skip_block_comment(bytes: &[u8], mut i: usize, line: &mut usize) -> usize {
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        if bytes[i] == b'\n' {
+            *line += 1;
+            i += 1;
+        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            depth += 1;
+            i += 2;
+        } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+            depth -= 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn skip_raw_string(bytes: &[u8], mut j: usize, hashes: usize, line: &mut usize) -> usize {
+    while j < bytes.len() {
+        if bytes[j] == b'\n' {
+            *line += 1;
+            j += 1;
+        } else if bytes[j] == b'"'
+            && bytes[j + 1..].len() >= hashes
+            && bytes[j + 1..j + 1 + hashes].iter().all(|c| *c == b'#')
+        {
+            return j + 1 + hashes;
+        } else {
+            j += 1;
+        }
+    }
+    j
+}
+
+fn skip_string_literal(bytes: &[u8], mut j: usize, line: &mut usize) -> usize {
+    while j < bytes.len() {
+        if bytes[j] == b'\\' {
+            if bytes.get(j + 1) == Some(&b'\n') {
+                *line += 1;
+            }
+            j = (j + 2).min(bytes.len());
+        } else if bytes[j] == b'"' {
+            return j + 1;
+        } else {
+            if bytes[j] == b'\n' {
+                *line += 1;
+            }
+            j += 1;
+        }
+    }
+    j
+}
+
+fn skip_char_literal(source: &str, bytes: &[u8], j: usize) -> Option<usize> {
+    if bytes.get(j) == Some(&b'\\') {
+        let mut k = j + 1;
+        while k < bytes.len() && bytes[k] != b'\'' && bytes[k] != b'\n' {
+            k += if bytes[k] == b'\\' { 2 } else { 1 };
+        }
+        return (bytes.get(k) == Some(&b'\'')).then_some(k + 1);
+    }
+    let mut chars = source[j..].chars();
+    let ch = chars.next()?;
+    (chars.next() == Some('\'')).then_some(j + ch.len_utf8() + 1)
+}
+
+fn scan_ident_end(source: &str, mut j: usize) -> usize {
+    while let Some(ch) = source[j..].chars().next() {
+        if ch.is_alphanumeric() || ch == '_' {
+            j += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    j
 }
 
 const FORBIDDEN_DOMAIN_PATHS: &[&[&str]] = &[
@@ -655,14 +648,7 @@ fn expand_use_tree(
                 i += 2;
             }
             TokenKind::Punct('{') => {
-                i += 1;
-                while i < tokens.len() && tokens[i].kind != TokenKind::Punct('}') {
-                    i = expand_use_tree(tokens, i, &path, out);
-                    if tokens.get(i).map(|t| &t.kind) == Some(&TokenKind::Punct(',')) {
-                        i += 1;
-                    }
-                }
-                return i + 1;
+                return expand_use_group(tokens, i + 1, &path, out);
             }
             TokenKind::Ident(kw) if kw == "as" => {
                 // Skip alias target (`as name`).
@@ -683,6 +669,62 @@ fn expand_use_tree(
     i
 }
 
+fn expand_use_group(
+    tokens: &[Token],
+    mut i: usize,
+    path: &[String],
+    out: &mut Vec<(usize, Vec<String>)>,
+) -> usize {
+    while i < tokens.len() && tokens[i].kind != TokenKind::Punct('}') {
+        i = expand_use_tree(tokens, i, path, out);
+        if tokens.get(i).map(|t| &t.kind) == Some(&TokenKind::Punct(',')) {
+            i += 1;
+        }
+    }
+    i + 1
+}
+
+fn record_forbidden_use_paths(
+    paths: Vec<(usize, Vec<String>)>,
+    forbidden: &[&[&str]],
+    offenders: &mut Vec<(usize, String)>,
+) {
+    for (line, path) in paths {
+        for rule in forbidden {
+            if path.len() >= rule.len()
+                && rule
+                    .iter()
+                    .zip(path.iter())
+                    .all(|(expected, actual)| actual == expected)
+            {
+                offenders.push((line, rule.join("::")));
+            }
+        }
+    }
+}
+
+fn matches_path_tail(tokens: &[Token], start: usize, tail: &[&str]) -> bool {
+    let mut pos = start;
+    for seg in tail {
+        let sep = matches!(
+            (
+                tokens.get(pos).map(|t| &t.kind),
+                tokens.get(pos + 1).map(|t| &t.kind)
+            ),
+            (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
+        );
+        let ident = matches!(
+            tokens.get(pos + 2).map(|t| &t.kind),
+            Some(TokenKind::Ident(name)) if name == seg
+        );
+        if !sep || !ident {
+            return false;
+        }
+        pos += 3;
+    }
+    true
+}
+
 fn find_forbidden_paths(source: &str, forbidden: &[&[&str]]) -> Vec<(usize, String)> {
     let code = production_code(source);
     let tokens = rust_tokens(&code);
@@ -697,18 +739,7 @@ fn find_forbidden_paths(source: &str, forbidden: &[&[&str]]) -> Vec<(usize, Stri
         {
             let mut paths = Vec::new();
             let end = expand_use_tree(&tokens, i + 1, &[], &mut paths);
-            for (line, path) in paths {
-                for rule in forbidden {
-                    if path.len() >= rule.len()
-                        && rule
-                            .iter()
-                            .zip(path.iter())
-                            .all(|(expected, actual)| actual == expected)
-                    {
-                        offenders.push((line, rule.join("::")));
-                    }
-                }
-            }
+            record_forbidden_use_paths(paths, forbidden, &mut offenders);
             i = end.saturating_add(1);
             continue;
         }
@@ -733,28 +764,7 @@ fn find_forbidden_paths(source: &str, forbidden: &[&[&str]]) -> Vec<(usize, Stri
                     (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
                 )
             } else {
-                let mut pos = i + 1;
-                let mut ok = true;
-                for seg in &path[1..] {
-                    let sep = matches!(
-                        (
-                            tokens.get(pos).map(|t| &t.kind),
-                            tokens.get(pos + 1).map(|t| &t.kind)
-                        ),
-                        (Some(TokenKind::Punct(':')), Some(TokenKind::Punct(':')))
-                    );
-                    let ident = matches!(
-                        tokens.get(pos + 2).map(|t| &t.kind),
-                        Some(TokenKind::Ident(name)) if name == seg
-                    );
-                    if sep && ident {
-                        pos += 3;
-                    } else {
-                        ok = false;
-                        break;
-                    }
-                }
-                ok
+                matches_path_tail(&tokens, i + 1, &path[1..])
             };
             if matched {
                 offenders.push((*line, path.join("::")));

@@ -208,21 +208,31 @@ fn no_sibling_folders_depend_on_each_other() {
             parent.as_str()
         };
         for cycle in cycles(graph) {
-            report += &format!(
-                "\n{} folders under {scope}/ depend on each other:\n",
-                cycle.len()
-            );
-            for from in &cycle {
-                for to in graph[from].iter().filter(|v| cycle.contains(*v)) {
-                    report += &format!(
-                        "  {from} -> {to}    ({})\n",
-                        why[&(from.clone(), to.clone())]
-                    );
-                }
-            }
+            append_folder_cycle(&mut report, scope, graph, why, &cycle);
         }
     }
     assert!(report.is_empty(), "{report}");
+}
+
+fn append_folder_cycle(
+    report: &mut String,
+    scope: &str,
+    graph: &BTreeMap<String, BTreeSet<String>>,
+    why: &HashMap<(String, String), String>,
+    cycle: &BTreeSet<String>,
+) {
+    *report += &format!(
+        "\n{} folders under {scope}/ depend on each other:\n",
+        cycle.len()
+    );
+    for from in cycle {
+        for to in graph[from].iter().filter(|v| cycle.contains(*v)) {
+            *report += &format!(
+                "  {from} -> {to}    ({})\n",
+                why[&(from.clone(), to.clone())]
+            );
+        }
+    }
 }
 
 #[test]
@@ -418,16 +428,21 @@ fn test_code(source: &str) -> (BTreeSet<usize>, Vec<String>) {
             });
             modules.extend(declared);
             if last.trim_end().ends_with('{') {
-                let closing = [format!("{indent}}}"), format!("{indent}}};")];
-                while end + 1 < lines.len() && !closing.iter().any(|v| lines[end] == v) {
-                    end += 1;
-                }
+                end = find_block_end(&lines, end, indent);
             }
         }
         skipped.extend(index..=end);
         index = end + 1;
     }
     (skipped, modules)
+}
+
+fn find_block_end(lines: &[&str], mut end: usize, indent: &str) -> usize {
+    let closing = [format!("{indent}}}"), format!("{indent}}};")];
+    while end + 1 < lines.len() && !closing.iter().any(|v| lines[end] == v) {
+        end += 1;
+    }
+    end
 }
 
 /// The lines of the `pub use` statements.
