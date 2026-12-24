@@ -29,7 +29,7 @@ jobs:
       RUSTFLAGS: --deny warnings
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7.0.1
 
     - name: Install Rust Toolchain Components
       uses: dtolnay/rust-toolchain@stable
@@ -45,13 +45,29 @@ jobs:
     - name: Format
       run: cargo fmt --all --check
 
+  audit:
+    name: RustSec
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7.0.1
+
+    - name: Install cargo-audit
+      uses: rustsec/actions/cargo-audit-install@1d0b89e904527e962e0423d2add11ea2208817bc
+      with:
+        version: "0.23.0"
+
+    - name: Audit dependencies
+      # Advisories fail the job; maintenance warnings remain visible.
+      run: cargo audit --file Cargo.lock
+
   coupling:
     name: Coupling
 
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7.0.1
 
     # Pinned: `rust-analyzer scip` may change from one release to the next.
     - name: Install Rust Toolchain Components
@@ -70,7 +86,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
 
@@ -136,7 +152,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7.0.1
 
     - name: Warn on production files over 500 lines (excluding tests)
       run: |
