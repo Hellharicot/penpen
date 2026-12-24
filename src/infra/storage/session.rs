@@ -125,7 +125,9 @@ pub fn list_sessions_in(dir: &Path) -> Vec<String> {
 
 /// A name by the date for a temporary session, in `_/`, that no other has.
 pub(crate) fn dated_name(dir: &Path) -> String {
-    let date = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
+    let date = jiff::ZonedDateTime::now()
+        .strftime("%Y%m%dT%H%M%S")
+        .to_string();
     let mut name = date.clone();
     let mut count = 1;
     while dir.join(format!("{name}.yaml")).exists() {

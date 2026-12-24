@@ -21,7 +21,9 @@ pub const WITHOUT_PRICE: &str = ", no price";
 pub static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn timestamp() -> String {
-    jiff::Zoned::now().strftime("%Y-%m-%dT%H-%M-%S").to_string()
+    jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%dT%H-%M-%S")
+        .to_string()
 }
 
 pub fn csv_escape(field: &str) -> String {

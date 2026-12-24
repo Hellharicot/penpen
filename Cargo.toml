@@ -24,7 +24,7 @@ serde_json = { version = "1.0.93", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
 tokio = { version = "1.34.0", features = ["rt", "time", "macros", "signal", "rt-multi-thread"] }
 crossterm = "0.29"
-jiff = "0.2"
+jiff = "1.1.1"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 parking_lot = "0.12.1"
 fancy-regex = "0.22.0"
