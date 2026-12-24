@@ -5,4 +5,5 @@ pub mod conversation;
 pub mod harness;
 pub mod session;
 pub mod tools;
+pub mod tui_host;
 pub mod ui_port;

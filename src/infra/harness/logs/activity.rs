@@ -303,6 +303,13 @@ pub fn write_summary(dir: &Path) -> Result<Option<(PathBuf, String)>> {
     Ok(Some((path, summary)))
 }
 
+/// Summarizes the logs in `dir` and writes `dir/summary.txt`, logging a warning on failure.
+pub fn write_summary_or_warn(dir: &Path) {
+    if let Err(err) = write_summary(dir) {
+        log::warn!("Could not write chat activity summary: {err:#}");
+    }
+}
+
 /// Summarizes the logs in `dir`, prints the summary to the terminal, and saves `dir/summary.txt`.
 pub fn print_and_save_summary(dir: &Path) {
     match summarize_log(dir) {

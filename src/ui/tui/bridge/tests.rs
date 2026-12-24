@@ -1,7 +1,8 @@
-use super::handle::{LaneProbe, TuiHandle};
+use super::handle::TuiHandle;
 use super::scope::{with_chat_tab, with_command_mode};
 use super::ui::TuiUi;
 use crate::domain::harness::lane::Lane;
+use crate::domain::tui_host::LaneProbe;
 use crate::domain::ui_port::{Kind, Message, Ui};
 use crate::infra::chat::AppContext;
 use crate::ui::tui::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
@@ -237,13 +238,13 @@ fn tui_ui_routes_build_lane_between_exec_and_review_by_pilot() {
     let thread = crate::infra::harness::runtime::lanes::spawn_build(
         &AppContext::default(),
         move |ctx| async move {
-            crate::infra::harness::set_dev_pilot(&ctx, "_lead");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_lead");
             ui_clone.show(Message::Text("from exec".into()));
-            crate::infra::harness::set_dev_pilot(&ctx, "_reviewer");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_reviewer");
             ui_clone.show(Message::Text("from review".into()));
-            crate::infra::harness::set_dev_pilot(&ctx, "_tester");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_tester");
             ui_clone.step("testing E2E");
-            crate::infra::harness::set_dev_pilot(&ctx, "_lead");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_lead");
             ui_clone.cancel_build_prompts();
         },
     )

@@ -305,4 +305,27 @@ impl AppContext {
         }
         self.apply_start_agent()
     }
+
+    /// Replays the current session history when non-empty, optionally announcing its name first.
+    pub fn replay_non_empty_session(&self, announce: bool) {
+        let display_name = {
+            let conv = self.conversation.read();
+            conv.session
+                .as_ref()
+                .filter(|session| !session.is_empty())
+                .map(|session| session.display_name().to_string())
+        };
+        let Some(name) = display_name else {
+            return;
+        };
+        if announce {
+            crate::domain::ui_port::say!(Done, "Session: {name}.");
+        }
+        let conv = self.conversation.read();
+        if let Some(session) = &conv.session
+            && !session.is_empty()
+        {
+            session.replay_history();
+        }
+    }
 }

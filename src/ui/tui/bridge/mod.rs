@@ -6,6 +6,6 @@ mod scope;
 mod tests;
 mod ui;
 
-pub use handle::{LaneProbe, TuiHandle};
+pub use handle::TuiHandle;
 pub use scope::{set_current_chat_tab, with_chat_tab, with_command_mode};
 pub use ui::activate;

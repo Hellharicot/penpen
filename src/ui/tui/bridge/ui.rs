@@ -1,7 +1,8 @@
 use super::super::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
-use super::handle::{LaneProbe, TuiHandle};
+use super::handle::TuiHandle;
 use super::scope::is_command_mode;
 use crate::base::style::Line;
+use crate::domain::tui_host::LaneProbe;
 use crate::domain::ui_port::{Eye, Message, Pick, Ui};
 
 use tokio::sync::mpsc::UnboundedReceiver;

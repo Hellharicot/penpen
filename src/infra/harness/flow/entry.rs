@@ -32,7 +32,7 @@ use anyhow::bail;
 use std::env;
 use std::path::Path;
 
-pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
+pub fn enter_dev_mode(config: &AppContext) -> Result<()> {
     if !*IS_STDIN_TERMINAL {
         bail!("{CODE_NEEDS_TERMINAL}");
     }

@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod board;
+pub mod command_harness;
 pub mod flow;
 pub mod lane;
 pub mod logs;
@@ -12,9 +13,5 @@ pub mod runtime;
 pub mod sandbox;
 #[cfg(test)]
 pub mod test_support;
+pub mod tui_host;
 pub mod workspace;
-
-pub use crate::infra::harness::flow::entry::enter_dev_mode;
-pub use crate::infra::harness::flow::phases::phase_kickoff;
-pub use crate::infra::harness::runtime::pilot::set_dev_pilot;
-pub use crate::infra::harness::workspace::setup::record_repo_state;

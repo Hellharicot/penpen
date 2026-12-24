@@ -2,6 +2,7 @@ use super::super::event::{ChatTabId, CircuitId, PromptRequest, StreamChunk, TuiE
 use super::scope::{current_chat_tab, is_command_mode};
 use crate::base::style::Line;
 use crate::domain::harness::lane::Lane;
+use crate::domain::tui_host::LaneProbe;
 use crate::domain::ui_port::Message;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -9,14 +10,6 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
-
-/// Read-only view of the active CODE-mode lane state, injected from the composition root so
-/// `ui/tui/bridge` never imports `crate::infra::harness`.
-pub trait LaneProbe: Send + Sync {
-    fn current_lane(&self) -> Lane;
-    fn build_in_review(&self) -> bool;
-    fn global_prompts(&self) -> bool;
-}
 
 #[cfg(test)]
 struct NoopLaneProbe;
