@@ -1,0 +1,225 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{create_dir_all, read_to_string};
+use std::path::{Path, PathBuf};
+
+pub const RUN_FILE: &str = "run.yaml";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskStatus {
+    #[default]
+    Pending,
+    /// Its success command passed.
+    Done,
+    /// The user accepted it without its check.
+    Accepted,
+    /// A newer increment replaced it before it started. Kept visible, never forgotten.
+    Superseded,
+}
+
+impl TaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Done => "done",
+            Self::Accepted => "accepted",
+            Self::Superseded => "superseded",
+        }
+    }
+
+    /// Done, accepted or superseded: nothing more runs for it.
+    pub fn is_closed(self) -> bool {
+        self != Self::Pending
+    }
+
+    pub fn is_superseded(self) -> bool {
+        self == Self::Superseded
+    }
+
+    /// Only successful work satisfies another task's dependency.
+    pub fn is_successful(self) -> bool {
+        matches!(self, Self::Done | Self::Accepted)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outline {
+    /// What the task may change or create, from the project root.
+    pub files: Vec<String>,
+    pub body: String,
+    /// The code already does what the task asks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_done: bool,
+    /// The code it describes.
+    #[serde(default)]
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRun {
+    #[serde(default)]
+    pub status: TaskStatus,
+    /// Changes of status and of success command, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
+    /// What the user approved of it: each change, or its commit. Empty for nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub human: String,
+    /// The user opened the diff before approving it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub viewed: bool,
+    /// The user changed its files before approving it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+    /// What the lead wants every later attempt to know.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lead_notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Outline>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeliverableStatus {
+    /// Being drafted or replanned by Plan: invisible to Exec until `release_deliverable`.
+    Drafting,
+    #[default]
+    Planned,
+    /// Planned, but an objective it covers changed since: the planner plans it again.
+    Stale,
+    /// A newer increment replaced it before it started. Kept visible, never forgotten.
+    Superseded,
+    /// Its tasks are being built, or its acceptance command checked.
+    Building,
+    /// Its acceptance passed, or the user accepted it: waiting for its review or completion.
+    Built,
+    /// Finished without a per-deliverable review (acceptance passed or accepted by the user).
+    Done,
+    /// The reviewer judges it.
+    Reviewing,
+    /// The review approved it, or the user accepted it after the last round.
+    Reviewed,
+}
+
+impl DeliverableStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Drafting => "drafting",
+            Self::Planned => "planned",
+            Self::Stale => "stale",
+            Self::Superseded => "superseded",
+            Self::Building => "building",
+            Self::Built => "built",
+            Self::Done => "done",
+            Self::Reviewing => "reviewing",
+            Self::Reviewed => "reviewed",
+        }
+    }
+
+    /// Finished (`done` or `reviewed`): what depends on it can start, and it can be merged.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Done | Self::Reviewed)
+    }
+
+    pub fn is_superseded(self) -> bool {
+        self == Self::Superseded
+    }
+
+    /// Finished or deliberately skipped: nothing more runs for it.
+    pub fn is_closed(self) -> bool {
+        self.is_finished() || self.is_superseded()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliverableRun {
+    #[serde(default)]
+    pub status: DeliverableStatus,
+    /// The user accepted it without its acceptance command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accepted: bool,
+    /// The user accepted it after the last review, which had not approved it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accepted_after_review: bool,
+    /// The commit it started from: its changes are `base..head`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base: String,
+    /// The last commit of its changes, once built.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub head: String,
+    /// Reviews that asked for changes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rejections: usize,
+    /// Merged into the branch of the user, with `merge_after: deliverable`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merged: bool,
+    /// The files that the build changed after it was planned, as it started: its plan may
+    /// not know them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_since_plan: Vec<String>,
+    /// What the last review found, until corrective tasks are asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defects: Vec<String>,
+    /// Changes of status and of acceptance command, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
+}
+
+fn is_zero(v: &usize) -> bool {
+    *v == 0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Run {
+    /// High-water marks: IDs are never reused, even after supersession.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub(super) deliverable_serial: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub(super) task_serial: u64,
+    /// Final reviews that asked for changes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) final_rejections: usize,
+    /// The commit of the work branch up to which all is on the branch of the user.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) integrated: String,
+    /// What the last final review found, until a corrective deliverable is made of it or
+    /// the user declines one. Each is `(objective, finding)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) final_defects: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) deliverables: BTreeMap<String, DeliverableRun>,
+    #[serde(default)]
+    pub(super) tasks: BTreeMap<String, TaskRun>,
+}
+
+pub fn run_path(dir: &Path) -> PathBuf {
+    dir.join(RUN_FILE)
+}
+
+pub(super) fn id_number(prefix: &str, id: &str) -> u64 {
+    id.strip_prefix(prefix)
+        .and_then(|rest| rest.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+pub(super) fn load(dir: &Path) -> Result<Run> {
+    let path = run_path(dir);
+    if !path.exists() {
+        return Ok(Run::default());
+    }
+    let text =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
+}
+
+pub(super) fn save(dir: &Path, run: &Run) -> Result<()> {
+    create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
+    let text = crate::domain::harness::yaml_text::to_spaced_yaml(run, RUN_FILE)?;
+    crate::infra::harness::board::lock::write_whole(&run_path(dir), &text)
+}
