@@ -13,6 +13,12 @@ use std::collections::VecDeque;
 use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+
+fn strip_private_env(command: &mut Command) {
+    for name in private_variables() {
+        command.env_remove(name);
+    }
+}
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -298,9 +304,7 @@ impl Runner<'_> {
                 }
             };
             if !self.is_approved {
-                for name in private_variables() {
-                    command.env_remove(name);
-                }
+                strip_private_env(&mut command);
             }
             command
                 .envs(self.plan.env.iter().map(|(name, value)| (name, value)))

@@ -276,12 +276,12 @@ pub fn auto(call: &Invocation) -> Result<Flow> {
                         let out = format_auto_overview(&call.config);
                         return Ok(show_data_window("Auto-approval modes", &out));
                     }
-                    Some((warn, msg)) => {
-                        if warn {
-                            say!(Warning, "{msg}");
-                        } else {
-                            say!(Done, "{msg}");
-                        }
+                    Some((warn, msg)) if warn => {
+                        say!(Warning, "{msg}");
+                        return Ok(Flow::Continue);
+                    }
+                    Some((_, msg)) => {
+                        say!(Done, "{msg}");
                         return Ok(Flow::Continue);
                     }
                 }

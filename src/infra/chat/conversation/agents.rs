@@ -249,13 +249,7 @@ impl Conversation {
         };
         let mut name = name.unwrap_or(agent.name()).to_string();
         if name == TEMP_AGENT_NAME {
-            let answer = ui::ask_valid("Agent name:", |input| {
-                if input.contains(['/', '\\']) || (cfg!(windows) && input.contains(':')) {
-                    Err("Use letters, digits, `-` or `_`".to_string())
-                } else {
-                    check_agent_name(input)
-                }
-            });
+            let answer = ui::ask_valid("Agent name:", validate_agent_name_input);
             name = answer.ok_or_else(|| anyhow!("The agent was not saved"))?;
         }
         check_agent_name(&name).map_err(Error::msg)?;
@@ -277,4 +271,11 @@ impl Conversation {
     pub fn has_agent(&self, name: &str) -> bool {
         self.agent_store.has_agent(name)
     }
+}
+
+fn validate_agent_name_input(input: &str) -> std::result::Result<(), String> {
+    if input.contains(['/', '\\']) || (cfg!(windows) && input.contains(':')) {
+        return Err("Use letters, digits, `-` or `_`".to_string());
+    }
+    check_agent_name(input)
 }

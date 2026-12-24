@@ -122,14 +122,12 @@ pub fn matching_language_extensions(settings: &HarnessSettings, root: &Path) -> 
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_dir() {
-                let name = entry.file_name();
-                if matches!(
-                    name.to_str(),
+            if kind.is_dir()
+                && !matches!(
+                    entry.file_name().to_str(),
                     Some("target" | "node_modules" | "__pycache__" | "dist" | "build")
-                ) {
-                    continue;
-                }
+                )
+            {
                 stack.push(path);
             } else if kind.is_file() && record(&path) {
                 return matched.into_iter().collect();
@@ -422,11 +420,7 @@ impl<'a> CodeReader<'a> {
                 // The server of another language may still find it.
                 Err(err) if self.limit.check()? => {
                     let config = self.config_for(file);
-                    let is_running =
-                        |v: &LanguageServer| v.is_running() && config == Some(&v.config);
-                    if !self.servers.iter().any(is_running) {
-                        failed.extend(config);
-                    }
+                    failed.extend(config.filter(|_| !is_config_running(self.servers, config)));
                     problem = Some(format!("{err:#}"));
                     continue;
                 }
@@ -505,11 +499,7 @@ impl<'a> CodeReader<'a> {
             let lines = read_lines(&definition.file)?;
             output += &self.describe(definition, &lines);
             if with_code {
-                let symbol = &definition.symbol;
-                let code = lines.iter().enumerate().take(symbol.end + 1);
-                for (i, line) in code.skip(symbol.start) {
-                    let _ = writeln!(output, "{:>5}  {line}", i + 1);
-                }
+                append_symbol_code(&mut output, &lines, &definition.symbol);
             }
         }
         let count = found.definitions.len();
@@ -635,24 +625,47 @@ impl<'a> CodeReader<'a> {
                 }
             }
             for (around, used) in groups {
-                match around {
-                    Some(v) => {
-                        let _ = write!(output, "  in {} ({})", v.path(), line_range(v));
-                    }
-                    None => output += "  at the top level",
-                }
-                if count > MAX_REFERENCES_WITH_CODE {
-                    let used: Vec<String> = used.iter().map(|v| (v + 1).to_string()).collect();
-                    let _ = writeln!(output, ": {}", used.join(", "));
-                    continue;
-                }
-                output += "\n";
-                for line in used {
-                    let _ = writeln!(output, "    {}: {}", line + 1, line_of(&lines, line));
-                }
+                write_reference_group(&mut output, around, &used, &lines, count);
             }
         }
         Ok(output)
+    }
+}
+
+fn is_config_running(servers: &[LanguageServer], config: Option<&LanguageServerConfig>) -> bool {
+    servers
+        .iter()
+        .any(|v| v.is_running() && config == Some(&v.config))
+}
+
+fn append_symbol_code(output: &mut String, lines: &[String], symbol: &Symbol) {
+    let code = lines.iter().enumerate().take(symbol.end + 1);
+    for (i, line) in code.skip(symbol.start) {
+        let _ = writeln!(output, "{:>5}  {line}", i + 1);
+    }
+}
+
+fn write_reference_group(
+    output: &mut String,
+    around: Option<&Symbol>,
+    used: &[usize],
+    lines: &[String],
+    count: usize,
+) {
+    match around {
+        Some(v) => {
+            let _ = write!(output, "  in {} ({})", v.path(), line_range(v));
+        }
+        None => *output += "  at the top level",
+    }
+    if count > MAX_REFERENCES_WITH_CODE {
+        let used: Vec<String> = used.iter().map(|v| (v + 1).to_string()).collect();
+        let _ = writeln!(output, ": {}", used.join(", "));
+        return;
+    }
+    *output += "\n";
+    for line in used {
+        let _ = writeln!(output, "    {}: {}", line + 1, line_of(lines, *line));
     }
 }
 

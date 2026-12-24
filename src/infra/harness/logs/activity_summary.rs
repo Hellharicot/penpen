@@ -787,23 +787,16 @@ impl<R: BufRead> CsvRecords<R> {
         let mut closed = false;
         let mut malformed = false;
         while let Some(b) = self.next_byte()? {
-            if b == b'"' {
-                if self.peek_byte()? == Some(b'"') {
-                    self.next_byte()?;
-                    if field.len() < MAX_FIELD_BYTES {
-                        field.push(b'"');
-                    } else {
-                        malformed = true;
-                    }
-                } else {
-                    closed = true;
-                    break;
-                }
-            } else if field.len() < MAX_FIELD_BYTES {
-                field.push(b);
-            } else {
-                malformed = true;
+            if b == b'"' && self.peek_byte()? == Some(b'"') {
+                self.next_byte()?;
+                push_field_byte(&mut field, b'"', &mut malformed);
+                continue;
             }
+            if b == b'"' {
+                closed = true;
+                break;
+            }
+            push_field_byte(&mut field, b, &mut malformed);
         }
         if !closed {
             malformed = true;
@@ -839,9 +832,7 @@ impl<R: BufRead> CsvRecords<R> {
             match b {
                 b',' => return Ok(false),
                 b'\r' => {
-                    if self.peek_byte()? == Some(b'\n') {
-                        self.next_byte()?;
-                    }
+                    self.consume_optional_lf()?;
                     return Ok(true);
                 }
                 b'\n' => return Ok(true),
@@ -863,9 +854,7 @@ impl<R: BufRead> CsvRecords<R> {
                 }
                 b'\r' => {
                     self.next_byte()?;
-                    if self.peek_byte()? == Some(b'\n') {
-                        self.next_byte()?;
-                    }
+                    self.consume_optional_lf()?;
                     ended_row = true;
                     break;
                 }
@@ -876,11 +865,7 @@ impl<R: BufRead> CsvRecords<R> {
                 }
                 _ => {
                     self.next_byte()?;
-                    if field.len() < MAX_FIELD_BYTES {
-                        field.push(b);
-                    } else {
-                        malformed = true;
-                    }
+                    push_field_byte(&mut field, b, &mut malformed);
                 }
             }
         }
@@ -890,6 +875,13 @@ impl<R: BufRead> CsvRecords<R> {
             malformed,
             ended,
         ))
+    }
+
+    fn consume_optional_lf(&mut self) -> std::io::Result<()> {
+        if self.peek_byte()? == Some(b'\n') {
+            self.next_byte()?;
+        }
+        Ok(())
     }
 
     fn next_record(&mut self) -> std::io::Result<Option<std::result::Result<Vec<String>, ()>>> {
@@ -928,6 +920,14 @@ impl<R: BufRead> CsvRecords<R> {
             return Ok(Some(Ok(Vec::new())));
         }
         Ok(Some(Ok(fields)))
+    }
+}
+
+fn push_field_byte(field: &mut Vec<u8>, byte: u8, malformed: &mut bool) {
+    if field.len() < MAX_FIELD_BYTES {
+        field.push(byte);
+    } else {
+        *malformed = true;
     }
 }
 

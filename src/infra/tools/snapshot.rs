@@ -109,12 +109,10 @@ impl Snapshot {
                 _ => {}
             }
             let folders = path.ancestors().skip(1).take_while(|v| *v != self.repo);
-            for folder in folders {
-                // Fails on those that still have something.
-                if std::fs::remove_dir(folder).is_err() {
-                    break;
-                }
-            }
+            // Fails on those that still have something.
+            let _ = folders
+                .take_while(|folder| std::fs::remove_dir(folder).is_ok())
+                .count();
         }
         let source = format!("--source={}", self.tree);
         let args = [

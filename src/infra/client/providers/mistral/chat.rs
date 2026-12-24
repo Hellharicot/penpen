@@ -785,10 +785,11 @@ mod tests {
     fn calls_are_put_back_together_by_index_or_id() {
         let call = |index: Value, id: Value, name: &str, arguments: Value| {
             let mut call = json!({"function": {"name": name, "arguments": arguments}});
-            for (key, value) in [("index", index), ("id", id)] {
-                if !value.is_null() {
-                    call[key] = value;
-                }
+            for (key, value) in [("index", index), ("id", id)]
+                .into_iter()
+                .filter(|(_, v)| !v.is_null())
+            {
+                call[key] = value;
             }
             delta(json!({"content": "", "tool_calls": [call]}))
         };

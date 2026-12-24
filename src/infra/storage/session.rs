@@ -265,12 +265,10 @@ pub fn exit_session(session: &mut Session, session_dir: &Path, is_repl: bool) ->
                 }
                 match session.name.clone() {
                     Some(name) => name,
-                    None => {
-                        let Some(name) = ui::ask_valid("Session name:", check_session_name) else {
-                            return Ok(());
-                        };
-                        name
-                    }
+                    None => match ui::ask_valid("Session name:", check_session_name) {
+                        Some(name) => name,
+                        None => return Ok(()),
+                    },
                 }
             }
             Some(true) => match session.name.clone() {
@@ -390,20 +388,24 @@ mod tests {
                 (vec!["no"], QuitAction::Discard(Some(false))),
                 (vec![], QuitAction::Cancel(None)),
             ] {
-                let dir = quit_temp_dir("answers");
-                let session = quit_session(Some("planned"), save_session, true, false);
-                let mut plan = None;
-                recorder::record(&answers, || {
-                    plan = Some(plan_quit(&session, &dir, true, QuitKind::Ask).unwrap());
-                });
-                let plan = plan.unwrap();
-                assert_eq!(plan.action, expected, "save_session={save_session:?}");
-                assert!(session.dirty);
-                assert_eq!(session.messages().len(), 1);
-                assert!(!dir.exists(), "planning must not write");
-                fs::remove_dir_all(dir).ok();
+                assert_quit_plan_answer(save_session, &answers, expected);
             }
         }
+    }
+
+    fn assert_quit_plan_answer(save_session: Option<bool>, answers: &[&str], expected: QuitAction) {
+        let dir = quit_temp_dir("answers");
+        let session = quit_session(Some("planned"), save_session, true, false);
+        let mut plan = None;
+        recorder::record(answers, || {
+            plan = Some(plan_quit(&session, &dir, true, QuitKind::Ask).unwrap());
+        });
+        let plan = plan.unwrap();
+        assert_eq!(plan.action, expected, "save_session={save_session:?}");
+        assert!(session.dirty);
+        assert_eq!(session.messages().len(), 1);
+        assert!(!dir.exists(), "planning must not write");
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

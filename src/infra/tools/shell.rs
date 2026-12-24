@@ -222,6 +222,44 @@ pub fn touches_git_branch(line: &str, base_branch: Option<&str>) -> bool {
     false
 }
 
+fn push_double_quoted_raw(
+    c: char,
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    current: &mut String,
+    in_double: &mut bool,
+) {
+    if c == '\\' {
+        current.push(c);
+        if let Some(next) = chars.next() {
+            current.push(next);
+        }
+        return;
+    }
+    if c == '"' {
+        *in_double = false;
+    }
+    current.push(c);
+}
+
+fn push_double_quoted_arg(
+    c: char,
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    current: &mut String,
+    in_double: &mut bool,
+) {
+    if c == '\\' {
+        if let Some(next) = chars.next() {
+            current.push(next);
+        }
+        return;
+    }
+    if c == '"' {
+        *in_double = false;
+    } else {
+        current.push(c);
+    }
+}
+
 fn split_shell_segments(line: &str) -> Vec<String> {
     let mut segments = Vec::new();
     let mut current = String::new();
@@ -237,17 +275,7 @@ fn split_shell_segments(line: &str) -> Vec<String> {
             continue;
         }
         if in_double {
-            if c == '\\' {
-                current.push(c);
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                }
-                continue;
-            }
-            if c == '"' {
-                in_double = false;
-            }
-            current.push(c);
+            push_double_quoted_raw(c, &mut chars, &mut current, &mut in_double);
             continue;
         }
         match c {
@@ -304,15 +332,7 @@ fn tokenize_shell_words(segment: &str) -> Vec<String> {
             continue;
         }
         if in_double {
-            if c == '\\' {
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                }
-            } else if c == '"' {
-                in_double = false;
-            } else {
-                current.push(c);
-            }
+            push_double_quoted_arg(c, &mut chars, &mut current, &mut in_double);
             continue;
         }
         match c {

@@ -18,6 +18,19 @@ use std::fmt::Debug;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+enum SessionLoadPlan {
+    Existing(Box<ExistingSessionPlan>),
+    New(Result<Box<Model>, Box<crate::infra::chat::conversation::BaseModelPlan>>),
+}
+
+struct ExistingSessionPlan {
+    session_store: Arc<dyn crate::domain::session::store::SessionStore>,
+    agent_loader: crate::infra::chat::conversation::AgentLoader,
+    runtime: Arc<dyn crate::domain::client::ClientRuntime>,
+    name: String,
+    session_path: PathBuf,
+}
+
 /// Its name, what it is, and its tools.
 pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
 
@@ -239,23 +252,10 @@ impl AppContext {
     fn ensure_session_unlocked(&self) {
         const MAX_ATTEMPTS: usize = 3;
         for _ in 0..MAX_ATTEMPTS {
-            let plan = {
-                let conv = self.conversation.read();
-                if conv.session.is_some() || conv.working_mode.is_dev() {
-                    return;
-                }
-                conv.base_model_plan()
+            let Some(plan) = self.missing_session_plan() else {
+                return;
             };
-            let (expected_id, model, cacheable) = match plan {
-                Ok(model) => (None, model, false),
-                Err(plan) => match plan
-                    .runtime
-                    .retrieve_model(&self.settings.providers.read(), &plan.id)
-                {
-                    Ok(model) if model.id() == plan.id => (Some(plan.id), model, true),
-                    _ => (Some(plan.id), plan.fallback, false),
-                },
-            };
+            let (expected_id, model, cacheable) = self.resolve_base_model_plan(plan);
             let mut conv = self.conversation.write();
             if conv.session.is_some() || conv.working_mode.is_dev() {
                 return;
@@ -274,6 +274,32 @@ impl AppContext {
         }
     }
 
+    fn missing_session_plan(
+        &self,
+    ) -> Option<Result<Model, Box<crate::infra::chat::conversation::BaseModelPlan>>> {
+        let conv = self.conversation.read();
+        if conv.session.is_some() || conv.working_mode.is_dev() {
+            return None;
+        }
+        Some(conv.base_model_plan())
+    }
+
+    fn resolve_base_model_plan(
+        &self,
+        plan: Result<Model, Box<crate::infra::chat::conversation::BaseModelPlan>>,
+    ) -> (Option<String>, Model, bool) {
+        match plan {
+            Ok(model) => (None, model, false),
+            Err(plan) => match plan
+                .runtime
+                .retrieve_model(&self.settings.providers.read(), &plan.id)
+            {
+                Ok(model) if model.id() == plan.id => (Some(plan.id), model, true),
+                _ => (Some(plan.id), plan.fallback, false),
+            },
+        }
+    }
+
     /// Switches to or creates a session without holding the conversation lock during
     /// `SessionStore::load_session`, `AgentStore::agent_text`, or `ClientRuntime::retrieve_model`.
     pub fn use_session(&self, session_name: Option<&str>) -> Result<()> {
@@ -281,31 +307,15 @@ impl AppContext {
             // First, or a wrong name would leave the current session.
             crate::domain::session::store::check_session_name(name).map_err(anyhow::Error::msg)?;
         }
-        let load_plan = {
-            let mut conv = self.conversation.write();
-            if conv.session.is_some() {
-                conv.exit_session()?;
-            }
-            match session_name {
-                None => Err(conv.base_model_plan()),
-                Some(name) => {
-                    let session_path = conv.session_file(name);
-                    if !session_path.exists() {
-                        Err(conv.base_model_plan())
-                    } else {
-                        Ok((
-                            conv.session_store.clone(),
-                            conv.agent_loader(),
-                            conv.client_runtime.clone(),
-                            name.to_string(),
-                            session_path,
-                        ))
-                    }
-                }
-            }
-        };
-        let session = match load_plan {
-            Ok((session_store, agent_loader, runtime, name, session_path)) => {
+        let session = match self.plan_session_load(session_name)? {
+            SessionLoadPlan::Existing(plan) => {
+                let ExistingSessionPlan {
+                    session_store,
+                    agent_loader,
+                    runtime,
+                    name,
+                    session_path,
+                } = *plan;
                 let mut resolve_model = |model_id: &str| {
                     runtime.retrieve_model(&self.settings.providers.read(), model_id)
                 };
@@ -317,17 +327,9 @@ impl AppContext {
                     &mut load_role,
                 )?
             }
-            Err(base_plan) => {
-                let (expected_id, model, cacheable) = match base_plan {
-                    Ok(model) => (None, model, false),
-                    Err(plan) => match plan
-                        .runtime
-                        .retrieve_model(&self.settings.providers.read(), &plan.id)
-                    {
-                        Ok(model) if model.id() == plan.id => (Some(plan.id), model, true),
-                        _ => (Some(plan.id), plan.fallback, false),
-                    },
-                };
+            SessionLoadPlan::New(base_plan) => {
+                let (expected_id, model, cacheable) =
+                    self.resolve_base_model_plan(base_plan.map(|m| *m));
                 let mut conv = self.conversation.write();
                 if let Some(ref id) = expected_id
                     && conv.base_model_id() == id
@@ -344,28 +346,35 @@ impl AppContext {
         Ok(())
     }
 
+    fn plan_session_load(&self, session_name: Option<&str>) -> Result<SessionLoadPlan> {
+        let mut conv = self.conversation.write();
+        if conv.session.is_some() {
+            conv.exit_session()?;
+        }
+        let Some(name) = session_name else {
+            return Ok(SessionLoadPlan::New(conv.base_model_plan().map(Box::new)));
+        };
+        let session_path = conv.session_file(name);
+        if !session_path.exists() {
+            return Ok(SessionLoadPlan::New(conv.base_model_plan().map(Box::new)));
+        }
+        Ok(SessionLoadPlan::Existing(Box::new(ExistingSessionPlan {
+            session_store: conv.session_store.clone(),
+            agent_loader: conv.agent_loader(),
+            runtime: conv.client_runtime.clone(),
+            name: name.to_string(),
+            session_path,
+        })))
+    }
+
     /// Applies `start.agent` without holding the conversation lock during agent loading
     /// or session base-model resolution.
     pub fn apply_start_agent(&self) -> Result<()> {
         const MAX_ATTEMPTS: usize = 3;
         for _ in 0..MAX_ATTEMPTS {
             self.ensure_session_unlocked();
-            let (loader, name) = {
-                let conv = self.conversation.read();
-                if conv.working_mode.is_dev() {
-                    return Ok(());
-                }
-                let can_apply = conv
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.is_empty() && s.role_name().is_none());
-                if !can_apply {
-                    return Ok(());
-                }
-                let Some(name) = conv.settings.start.read().agent.clone() else {
-                    return Ok(());
-                };
-                (conv.agent_loader(), name)
+            let Some((loader, name)) = self.start_agent_plan() else {
+                return Ok(());
             };
             let loaded = loader
                 .load(&name)
@@ -389,6 +398,22 @@ impl AppContext {
             }
         }
         bail!("Conversation changed while loading `start.agent`; please retry")
+    }
+
+    fn start_agent_plan(&self) -> Option<(crate::infra::chat::conversation::AgentLoader, String)> {
+        let conv = self.conversation.read();
+        if conv.working_mode.is_dev() {
+            return None;
+        }
+        let can_apply = conv
+            .session
+            .as_ref()
+            .is_some_and(|s| s.is_empty() && s.role_name().is_none());
+        if !can_apply {
+            return None;
+        }
+        let name = conv.settings.start.read().agent.clone()?;
+        Some((conv.agent_loader(), name))
     }
 
     /// Enters the configured `start.session` and `start.agent` without holding the

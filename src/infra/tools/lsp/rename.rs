@@ -24,18 +24,26 @@ pub struct Rename {
     pub unchanged: Vec<String>,
 }
 
+fn collect_document_changes<'a>(
+    documents: &'a [Value],
+    edits: &mut BTreeMap<&'a str, Vec<&'a Value>>,
+) -> Result<()> {
+    for document in documents {
+        let Some(uri) = document["textDocument"]["uri"].as_str() else {
+            bail!("This rename also moves files, which is not supported: use `move_file`");
+        };
+        let new = document["edits"].as_array().into_iter().flatten();
+        edits.entry(uri).or_default().extend(new);
+    }
+    Ok(())
+}
+
 impl Rename {
     /// Reads a `WorkspaceEdit`, without writing anything.
     pub fn new(title: String, response: &Value, root: &Path) -> Result<Self> {
         let mut edits: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
         if let Some(documents) = response["documentChanges"].as_array() {
-            for document in documents {
-                let Some(uri) = document["textDocument"]["uri"].as_str() else {
-                    bail!("This rename also moves files, which is not supported: use `move_file`");
-                };
-                let new = document["edits"].as_array().into_iter().flatten();
-                edits.entry(uri).or_default().extend(new);
-            }
+            collect_document_changes(documents, &mut edits)?;
         } else if let Some(files) = response["changes"].as_object() {
             for (uri, new) in files {
                 let new = new.as_array().into_iter().flatten();

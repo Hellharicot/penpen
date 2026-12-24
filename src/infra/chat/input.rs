@@ -136,16 +136,8 @@ impl Input {
         let system_prompt_date = self.config.settings.run.read().system_prompt_date;
         let session_date = {
             let mut conversation = self.config.conversation.write();
-            self.data
-                .session_mut(&mut conversation.session)
-                .and_then(|session| {
-                    if system_prompt_date {
-                        session.adopt_prompt_date();
-                        session.initialize_prompt_date(current_date)
-                    } else {
-                        session.prompt_date()
-                    }
-                })
+            let session = self.data.session_mut(&mut conversation.session);
+            resolve_session_date(session, system_prompt_date, current_date)
         };
 
         let mut messages = self.build_messages()?;
@@ -248,21 +240,10 @@ impl Input {
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        if text.width_cjk() > SUMMARY_MAX_WIDTH {
-            let mut sum_width = 0;
-            let mut chars = vec![];
-            for c in text.chars() {
-                sum_width += c.width_cjk().unwrap_or(1);
-                if sum_width > SUMMARY_MAX_WIDTH - 3 {
-                    chars.extend(['.', '.', '.']);
-                    break;
-                }
-                chars.push(c);
-            }
-            chars.into_iter().collect()
-        } else {
-            text
+        if text.width_cjk() <= SUMMARY_MAX_WIDTH {
+            return text;
         }
+        truncate_summary(&text)
     }
 
     #[cfg(test)]
@@ -295,6 +276,33 @@ fn resolve_role(config: &Conversation, role: Option<Role>) -> (Role, bool, bool)
             config.agent_name().is_some(),
         ),
     }
+}
+
+fn resolve_session_date(
+    session: Option<&mut Session>,
+    system_prompt_date: bool,
+    current_date: &str,
+) -> Option<String> {
+    let session = session?;
+    if !system_prompt_date {
+        return session.prompt_date();
+    }
+    session.adopt_prompt_date();
+    session.initialize_prompt_date(current_date)
+}
+
+fn truncate_summary(text: &str) -> String {
+    let mut sum_width = 0;
+    let mut chars = vec![];
+    for c in text.chars() {
+        sum_width += c.width_cjk().unwrap_or(1);
+        if sum_width > SUMMARY_MAX_WIDTH - 3 {
+            chars.extend(['.', '.', '.']);
+            break;
+        }
+        chars.push(c);
+    }
+    chars.into_iter().collect()
 }
 
 #[cfg(test)]

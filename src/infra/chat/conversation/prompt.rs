@@ -74,21 +74,7 @@ impl Conversation {
         };
         let mut out = vec![];
         for segment in segments {
-            let mut text = String::new();
-            let mut previous: Option<&str> = None;
-            for field in &segment.fields {
-                let Some(part) = value(field).filter(|v| !v.is_empty()) else {
-                    continue;
-                };
-                // The penguin goes with what follows it, as a face.
-                match previous {
-                    None => {}
-                    Some("penpen") => text.push(' '),
-                    Some(_) => text.push_str(&sep),
-                }
-                text.push_str(&part);
-                previous = Some(field);
-            }
+            let text = join_status_segment(&segment.fields, &sep, &value);
             if !text.is_empty() {
                 out.push((text, segment));
             }
@@ -332,4 +318,27 @@ fn blocks(segments: &[(String, StatusSegment)]) -> String {
         line += &paint_with(style, &format!(" {text}"));
     }
     format!("{line}\n{}", linked("╰─❯ "))
+}
+
+fn join_status_segment(
+    fields: &[String],
+    sep: &str,
+    value: &impl Fn(&str) -> Option<String>,
+) -> String {
+    let mut text = String::new();
+    let mut previous: Option<&str> = None;
+    for field in fields {
+        let Some(part) = value(field).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        // The penguin goes with what follows it, as a face.
+        match previous {
+            None => {}
+            Some("penpen") => text.push(' '),
+            Some(_) => text.push_str(sep),
+        }
+        text.push_str(&part);
+        previous = Some(field);
+    }
+    text
 }

@@ -468,22 +468,7 @@ pub(crate) fn parse_update_task_args(
             Some(_) => bail!("Parameter `{name}` for `update_task` must be a string"),
         }
     };
-    let opt_vec = |name: &str| -> Result<Option<Vec<String>>> {
-        match obj.get(name) {
-            None => Ok(None),
-            Some(Value::Array(items)) => {
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    let Some(s) = item.as_str() else {
-                        bail!("Parameter `{name}` for `update_task` must be an array of strings");
-                    };
-                    out.push(s.to_string());
-                }
-                Ok(Some(out))
-            }
-            Some(_) => bail!("Parameter `{name}` for `update_task` must be an array of strings"),
-        }
-    };
+    let opt_vec = |name: &str| -> Result<Option<Vec<String>>> { parse_opt_string_vec(obj, name) };
     let opt_bool = |name: &str| -> Result<Option<bool>> {
         match obj.get(name) {
             None => Ok(None),
@@ -1151,14 +1136,10 @@ fn eval_versioned_in(
             _ => crate::infra::harness::board::specs::SPECS_FILE,
         };
         if folder.join(file).is_file() {
-            if tool == "read_architecture" && is_increment_architecture_draft(dir, &increment) {
-                let content = read_to_string(folder.join(file))
-                    .with_context(|| format!("Unable to read `{}`", folder.join(file).display()))?;
-                if is_template_content(file, &content) {
-                    let mut output = template_document_response(file);
-                    output["increment"] = increment.into();
-                    return Ok(output);
-                }
+            if let Some(output) =
+                maybe_increment_template_response(dir, &folder, &increment, tool, file)?
+            {
+                return Ok(output);
             }
             let mut output = eval_blackboard_tool_in(&folder, tool, arguments)?;
             output["increment"] = increment.into();
@@ -1186,6 +1167,47 @@ fn eval_versioned_in(
         }
     }
     eval_blackboard_tool_in_with_role(dir, tool, arguments, role)
+}
+
+fn parse_opt_string_vec(
+    obj: &serde_json::Map<String, Value>,
+    name: &str,
+) -> Result<Option<Vec<String>>> {
+    match obj.get(name) {
+        None => Ok(None),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(s) = item.as_str() else {
+                    bail!("Parameter `{name}` for `update_task` must be an array of strings");
+                };
+                out.push(s.to_string());
+            }
+            Ok(Some(out))
+        }
+        Some(_) => bail!("Parameter `{name}` for `update_task` must be an array of strings"),
+    }
+}
+
+fn maybe_increment_template_response(
+    dir: &std::path::Path,
+    folder: &std::path::Path,
+    increment: &str,
+    tool: &str,
+    file: &str,
+) -> Result<Option<Value>> {
+    if tool != "read_architecture" || !is_increment_architecture_draft(dir, increment) {
+        return Ok(None);
+    }
+    let path = folder.join(file);
+    let content =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    if !is_template_content(file, &content) {
+        return Ok(None);
+    }
+    let mut output = template_document_response(file);
+    output["increment"] = increment.into();
+    Ok(Some(output))
 }
 
 /// One version per read: the increment whose specs or architecture `role` reads, or

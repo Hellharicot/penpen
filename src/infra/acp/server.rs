@@ -56,6 +56,14 @@ pub async fn serve(native_tools: Arc<dyn NativeTools>, write_summary: SummaryWri
     Ok(())
 }
 
+fn spawn_turn(
+    session: Arc<Session>,
+    blocks: Vec<Value>,
+    signal: crate::base::AbortSignal,
+) -> tokio::task::JoinHandle<Result<Value, Failure>> {
+    tokio::spawn(async move { session.prompt(&blocks, signal).await })
+}
+
 /// In a thread of its own, as a read of stdin cannot be cancelled.
 fn read_lines(input: File) -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (sender, lines) = mpsc::unbounded_channel();
@@ -65,11 +73,8 @@ fn read_lines(input: File) -> mpsc::UnboundedReceiver<Vec<u8>> {
             let mut line = vec![];
             match input.read_until(b'\n', &mut line) {
                 Ok(0) | Err(_) => return,
-                Ok(_) => {
-                    if sender.send(line).is_err() {
-                        return;
-                    }
-                }
+                Ok(_) if sender.send(line).is_err() => return,
+                Ok(_) => {}
             }
         }
     });
@@ -250,10 +255,7 @@ impl Agent {
             self.write_summary.clone(),
         );
         self.turns.spawn(async move {
-            let turn = {
-                let session = session.clone();
-                tokio::spawn(async move { session.prompt(&blocks, signal).await })
-            };
+            let turn = spawn_turn(session.clone(), blocks, signal);
             // A panic still gets an answer.
             let result = turn.await.unwrap_or_else(|_| {
                 Err(Failure::new(INTERNAL_ERROR, "The turn failed unexpectedly"))

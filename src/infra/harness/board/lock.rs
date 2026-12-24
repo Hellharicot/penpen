@@ -65,9 +65,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn record_many(dir: &std::path::Path, task: &str) {
+        use crate::infra::harness::board::run::record;
+        for i in 0..50 {
+            record(dir, task, &format!("event {i}")).unwrap();
+        }
+    }
+
     #[test]
     fn two_lanes_writing_at_once_lose_nothing() {
-        use crate::infra::harness::board::run::{load_runs, record};
+        use crate::infra::harness::board::run::load_runs;
         let dir = std::env::temp_dir().join(format!("penpen-lanes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -75,11 +82,7 @@ mod tests {
             .into_iter()
             .map(|task| {
                 let dir = dir.clone();
-                std::thread::spawn(move || {
-                    for i in 0..50 {
-                        record(&dir, task, &format!("event {i}")).unwrap();
-                    }
-                })
+                std::thread::spawn(move || record_many(&dir, task))
             })
             .collect();
         for lane in lanes {

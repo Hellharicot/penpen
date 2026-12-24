@@ -413,12 +413,16 @@ mod tests {
             (&["LINKUP_API_KEY"][..], Linkup),
             (&["TAVILY_API_KEY"][..], Tavily),
         ] {
-            with_keys(keys, async {
-                let found = search_provider(&SearchSettings::default());
-                assert_eq!(found, Some(expected), "{keys:?}");
-            })
-            .await;
+            assert_default_search_provider(keys, expected).await;
         }
+    }
+
+    async fn assert_default_search_provider(keys: &[&str], expected: SearchProvider) {
+        with_keys(keys, async {
+            let found = search_provider(&SearchSettings::default());
+            assert_eq!(found, Some(expected), "{keys:?}");
+        })
+        .await;
     }
 
     #[tokio::test]

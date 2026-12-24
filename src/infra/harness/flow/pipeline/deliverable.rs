@@ -35,6 +35,96 @@ use super::task::run_tasks;
 use super::turn::run_pilot_turn;
 use std::path::Path;
 
+async fn run_single_deliverable(
+    config: &AppContext,
+    dir: &Path,
+    deliverable: &Deliverable,
+    route: &mut Option<Route>,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    let id = &deliverable.id;
+    loop {
+        let run = run::deliverable_run(dir, id)?;
+        let goes_on = match run.status {
+            // `next_deliverable` never gives one, as the planner plans it again.
+            DeliverableStatus::Drafting | DeliverableStatus::Stale => return Ok(false),
+            DeliverableStatus::Planned => {
+                let base = head_commit();
+                if !run::try_start_deliverable(dir, id, &base)? {
+                    break;
+                }
+                let covers = deliverable.covers.join(" ");
+                note(
+                    config,
+                    "deliverable_start",
+                    &format!("covers {covers}, base {base}"),
+                );
+                // What the build changed after the plan: the outliner checks it.
+                let changed = crate::infra::harness::agents::outline::changed_between(
+                    &deliverable.planned_at,
+                    &base,
+                );
+                if !changed.is_empty() {
+                    run::set_changed_since_plan(dir, id, &changed)?;
+                    note(config, "changed_since_plan", &changed.join(" "));
+                    say!(
+                        Warning,
+                        "{id}: {} file(s) changed since its plan, which _outliner checks",
+                        changed.len()
+                    );
+                }
+                true
+            }
+            DeliverableStatus::Building => {
+                correct_defects(config, dir, id, &run, abort_signal).await?
+                    && build_deliverable(config, dir, id, route, abort_signal).await?
+            }
+            DeliverableStatus::Built => {
+                if should_review_deliverable(config, dir)? {
+                    start_review(config, dir, id).await?
+                } else {
+                    finish_deliverable_without_review(config, dir, id)?
+                }
+            }
+            DeliverableStatus::Reviewing => {
+                review_deliverable(config, dir, id, abort_signal).await?
+            }
+            DeliverableStatus::Reviewed | DeliverableStatus::Done
+                if !run.merged && config.settings.harness.read().merges_each() =>
+            {
+                if !merge_reviewed(config, dir, deliverable).await? {
+                    return Ok(false);
+                }
+                break;
+            }
+            DeliverableStatus::Reviewed
+            | DeliverableStatus::Done
+            | DeliverableStatus::Superseded => break,
+        };
+        if !goes_on {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn finish_deliverable_without_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
+    run::finish_without_review(dir, id)?;
+    note(config, "review_skipped", id);
+    if !config.settings.harness.read().review_deliverables {
+        say!(
+            Dim,
+            "{id} is built — `code.review_deliverables: false`: done, no deliverable review."
+        );
+    } else {
+        say!(
+            Dim,
+            "{id} is built — single deliverable: skipping per-deliverable review in favour of the global review."
+        );
+    }
+    Ok(true)
+}
+
 /// Returns whether all the deliverables are finished. `route` is what the lead chose for
 /// the task, or the acceptance, in progress: it goes there first.
 pub async fn run_deliverables(
@@ -48,80 +138,8 @@ pub async fn run_deliverables(
         let id = &deliverable.id;
         about(id);
         say!(Next, "deliverable {id}: {}", deliverable.title);
-        loop {
-            let run = run::deliverable_run(&dir, id)?;
-            let goes_on = match run.status {
-                // `next_deliverable` never gives one, as the planner plans it again.
-                DeliverableStatus::Drafting | DeliverableStatus::Stale => return Ok(false),
-                DeliverableStatus::Planned => {
-                    let base = head_commit();
-                    if !run::try_start_deliverable(&dir, id, &base)? {
-                        break;
-                    }
-                    let covers = deliverable.covers.join(" ");
-                    note(
-                        config,
-                        "deliverable_start",
-                        &format!("covers {covers}, base {base}"),
-                    );
-                    // What the build changed after the plan: the outliner checks it.
-                    let changed = crate::infra::harness::agents::outline::changed_between(
-                        &deliverable.planned_at,
-                        &base,
-                    );
-                    if !changed.is_empty() {
-                        run::set_changed_since_plan(&dir, id, &changed)?;
-                        note(config, "changed_since_plan", &changed.join(" "));
-                        say!(
-                            Warning,
-                            "{id}: {} file(s) changed since its plan, which _outliner checks",
-                            changed.len()
-                        );
-                    }
-                    true
-                }
-                DeliverableStatus::Building => {
-                    correct_defects(config, &dir, id, &run, &abort_signal).await?
-                        && build_deliverable(config, &dir, id, &mut route, &abort_signal).await?
-                }
-                DeliverableStatus::Built => {
-                    if should_review_deliverable(config, &dir)? {
-                        start_review(config, &dir, id).await?
-                    } else {
-                        run::finish_without_review(&dir, id)?;
-                        note(config, "review_skipped", id);
-                        if !config.settings.harness.read().review_deliverables {
-                            say!(
-                                Dim,
-                                "{id} is built — `code.review_deliverables: false`: done, no deliverable review."
-                            );
-                        } else {
-                            say!(
-                                Dim,
-                                "{id} is built — single deliverable: skipping per-deliverable review in favour of the global review."
-                            );
-                        }
-                        true
-                    }
-                }
-                DeliverableStatus::Reviewing => {
-                    review_deliverable(config, &dir, id, &abort_signal).await?
-                }
-                DeliverableStatus::Reviewed | DeliverableStatus::Done
-                    if !run.merged && config.settings.harness.read().merges_each() =>
-                {
-                    if !merge_reviewed(config, &dir, &deliverable).await? {
-                        return Ok(false);
-                    }
-                    break;
-                }
-                DeliverableStatus::Reviewed
-                | DeliverableStatus::Done
-                | DeliverableStatus::Superseded => break,
-            };
-            if !goes_on {
-                return Ok(false);
-            }
+        if !run_single_deliverable(config, &dir, &deliverable, &mut route, &abort_signal).await? {
+            return Ok(false);
         }
     }
     about("");

@@ -105,20 +105,12 @@ impl Client {
         let mut child = command
             .spawn()
             .with_context(|| format!("Unable to start the language server `{program}`"))?;
-        let mut stdin = child.stdin.take().context("No stdin")?;
+        let stdin = child.stdin.take().context("No stdin")?;
         let stdout = child.stdout.take().context("No stdout")?;
         let errors = child.stderr.take().context("No stderr")?;
 
         let (outgoing, messages) = mpsc::channel::<Value>();
-        thread::spawn(move || {
-            for message in messages {
-                let body = message.to_string();
-                let sent = write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len());
-                if sent.and_then(|_| stdin.flush()).is_err() {
-                    break;
-                }
-            }
-        });
+        thread::spawn(move || write_lsp_messages(stdin, messages));
 
         let inbox = Arc::new(Inbox {
             state: Mutex::new(State {
@@ -134,16 +126,7 @@ impl Client {
             changed: Condvar::new(),
         });
         let (shared, replies) = (inbox.clone(), outgoing.clone());
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            while let Ok(message) = read_message(&mut reader) {
-                if let Some(reply) = receive(&shared, message) {
-                    let _ = replies.send(reply);
-                }
-            }
-            shared.lock().closed = true;
-            shared.changed.notify_all();
-        });
+        thread::spawn(move || read_lsp_messages(stdout, shared, replies));
 
         let stderr = Arc::new(Mutex::new(vec![]));
         let shared = stderr.clone();
@@ -261,15 +244,7 @@ impl Client {
             };
             if !is_busy && state.last_change.elapsed() >= state.settle {
                 state.settle = SETTLE;
-                // It would answer that nothing uses anything.
-                if let Some(problem) = &state.problem {
-                    bail!(
-                        "`{}` could not load the project, so it cannot tell what uses what: use \
-                         `run_read`. It says: {problem}",
-                        self.program
-                    );
-                }
-                return Ok(());
+                return self.check_ready_problem(state.problem.as_deref());
             }
             if !limit.check()? {
                 bail!(
@@ -309,19 +284,8 @@ impl Drop for Client {
         )
     )]
     fn drop(&mut self) {
-        if self.is_running() {
-            let limit = Limit {
-                deadline: Instant::now() + STOP_GRACE,
-                cancelled: &AtomicBool::new(false),
-            };
-            let _ = self.request_once("shutdown", &Value::Null, &limit);
-            self.notify("exit", Value::Null);
-            while Instant::now() < limit.deadline {
-                if !matches!(self.child.try_wait(), Ok(None)) {
-                    return;
-                }
-                thread::sleep(POLL_INTERVAL);
-            }
+        if self.is_running() && self.shutdown_gracefully() {
+            return;
         }
         #[cfg(unix)]
         if matches!(self.child.try_wait(), Ok(None)) {
@@ -332,6 +296,61 @@ impl Drop for Client {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+impl Client {
+    fn check_ready_problem(&self, problem: Option<&str>) -> Result<()> {
+        // It would answer that nothing uses anything.
+        if let Some(problem) = problem {
+            bail!(
+                "`{}` could not load the project, so it cannot tell what uses what: use \
+                 `run_read`. It says: {problem}",
+                self.program
+            );
+        }
+        Ok(())
+    }
+
+    fn shutdown_gracefully(&mut self) -> bool {
+        let limit = Limit {
+            deadline: Instant::now() + STOP_GRACE,
+            cancelled: &AtomicBool::new(false),
+        };
+        let _ = self.request_once("shutdown", &Value::Null, &limit);
+        self.notify("exit", Value::Null);
+        while Instant::now() < limit.deadline {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return true;
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        false
+    }
+}
+
+fn write_lsp_messages(mut stdin: std::process::ChildStdin, messages: mpsc::Receiver<Value>) {
+    for message in messages {
+        let body = message.to_string();
+        let sent = write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len());
+        if sent.and_then(|_| stdin.flush()).is_err() {
+            break;
+        }
+    }
+}
+
+fn read_lsp_messages(
+    stdout: std::process::ChildStdout,
+    shared: Arc<Inbox>,
+    replies: mpsc::Sender<Value>,
+) {
+    let mut reader = BufReader::new(stdout);
+    while let Ok(message) = read_message(&mut reader) {
+        if let Some(reply) = receive(&shared, message) {
+            let _ = replies.send(reply);
+        }
+    }
+    shared.lock().closed = true;
+    shared.changed.notify_all();
 }
 
 fn message(method: &str, params: Value) -> Value {

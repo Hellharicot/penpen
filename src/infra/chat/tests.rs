@@ -1588,10 +1588,9 @@ fn app_context_apply_start_agent_releases_lock_and_retries() {
             if call == 0 {
                 let mut updated = conv.current_model();
                 updated.data_mut().reasoning = Some(serde_json::json!("high"));
-                if let Some(session) = conv.session.as_mut() {
-                    session.set_model(updated);
-                } else {
-                    conv.model = updated;
+                match conv.session.as_mut() {
+                    Some(session) => session.set_model(updated),
+                    None => conv.model = updated,
                 }
             }
             Some("Start prompt.".into())

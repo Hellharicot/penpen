@@ -360,24 +360,7 @@ impl CommandPolicy {
         for pipeline in raw {
             let mut steps = vec![];
             for command in pipeline.commands {
-                let mut argv = vec![];
-                for word in &command.words {
-                    argv.extend(word.expand(&cwd)?);
-                }
-                let is_oracle = self.check_program(&argv, &cwd)?;
-                if argv[0].contains('/') {
-                    argv[0] = cwd.join(&argv[0]).to_string_lossy().into_owned();
-                }
-                let is_reading_git =
-                    !is_oracle && argv[0] == "git" && check_git(&argv[1..]).is_ok();
-                steps.push(Step {
-                    hides_dotfiles: self.hides_dotfiles && !is_oracle,
-                    is_reading_git,
-                    argv,
-                    stdout: command.stdout,
-                    stderr: command.stderr,
-                    is_oracle,
-                });
+                steps.push(self.build_step(command, &cwd)?);
             }
             let pipeline = Pipeline {
                 joint: pipeline.joint,
@@ -393,6 +376,26 @@ impl CommandPolicy {
             cwd,
             env: vec![],
             pipelines,
+        })
+    }
+
+    fn build_step(&self, command: RawCommand, cwd: &Path) -> Result<Step, Reason> {
+        let mut argv = vec![];
+        for word in &command.words {
+            argv.extend(word.expand(cwd)?);
+        }
+        let is_oracle = self.check_program(&argv, cwd)?;
+        if argv[0].contains('/') {
+            argv[0] = cwd.join(&argv[0]).to_string_lossy().into_owned();
+        }
+        let is_reading_git = !is_oracle && argv[0] == "git" && check_git(&argv[1..]).is_ok();
+        Ok(Step {
+            hides_dotfiles: self.hides_dotfiles && !is_oracle,
+            is_reading_git,
+            argv,
+            stdout: command.stdout,
+            stderr: command.stderr,
+            is_oracle,
         })
     }
 
@@ -478,38 +481,46 @@ impl CommandPolicy {
             }
         }
         if !IGNORES_PATHS.contains(&program) {
-            if program == "find" {
-                let mut skip_pattern = false;
-                for arg in args {
-                    if skip_pattern {
-                        skip_pattern = false;
-                        continue;
-                    }
-                    if matches!(
-                        arg.as_str(),
-                        "-path"
-                            | "-ipath"
-                            | "-wholename"
-                            | "-name"
-                            | "-iname"
-                            | "-regex"
-                            | "-iregex"
-                    ) {
-                        skip_pattern = true;
-                        continue;
-                    }
-                    self.check_path(arg, cwd)?;
-                }
-            } else {
-                for arg in args {
-                    self.check_path(arg, cwd)?;
-                    if program == "git" && dotfiles::is_private_git_arg(arg) {
-                        return Err(format!(
-                            "`{arg}` belongs to PenPen: use the tools that read its documents"
-                        ));
-                    }
-                }
+            self.check_program_paths(program, args, cwd)?;
+        }
+        Ok(())
+    }
+
+    fn check_program_paths(
+        &self,
+        program: &str,
+        args: &[String],
+        cwd: &Path,
+    ) -> Result<(), Reason> {
+        if program == "find" {
+            return self.check_find_args(args, cwd);
+        }
+        for arg in args {
+            self.check_path(arg, cwd)?;
+            if program == "git" && dotfiles::is_private_git_arg(arg) {
+                return Err(format!(
+                    "`{arg}` belongs to PenPen: use the tools that read its documents"
+                ));
             }
+        }
+        Ok(())
+    }
+
+    fn check_find_args(&self, args: &[String], cwd: &Path) -> Result<(), Reason> {
+        let mut skip_pattern = false;
+        for arg in args {
+            if skip_pattern {
+                skip_pattern = false;
+                continue;
+            }
+            if matches!(
+                arg.as_str(),
+                "-path" | "-ipath" | "-wholename" | "-name" | "-iname" | "-regex" | "-iregex"
+            ) {
+                skip_pattern = true;
+                continue;
+            }
+            self.check_path(arg, cwd)?;
         }
         Ok(())
     }
@@ -541,20 +552,21 @@ impl CommandPolicy {
     /// Text that names no existing file is fine: it may be a pattern, such as `/api`.
     fn check_path(&self, arg: &str, cwd: &Path) -> Result<(), Reason> {
         for candidate in candidates(arg) {
-            if let Ok(path) = cwd.join(candidate).canonicalize() {
-                if !path.starts_with(&self.root) {
-                    return Err(format!("`{candidate}` is outside the project"));
-                }
-                if self.is_private(&path) {
-                    return Err(format!(
-                        "`{candidate}` belongs to PenPen: use the tools that read its documents (note: `find` skips `.penpen/` automatically)"
-                    ));
-                }
-                if dotfiles::is_penpen_env(&path) {
-                    return Err(format!(
-                        "`{candidate}` is PenPen's own `.env` and cannot be read even with `read_dotfiles: true`"
-                    ));
-                }
+            let Ok(path) = cwd.join(candidate).canonicalize() else {
+                continue;
+            };
+            if !path.starts_with(&self.root) {
+                return Err(format!("`{candidate}` is outside the project"));
+            }
+            if self.is_private(&path) {
+                return Err(format!(
+                    "`{candidate}` belongs to PenPen: use the tools that read its documents (note: `find` skips `.penpen/` automatically)"
+                ));
+            }
+            if dotfiles::is_penpen_env(&path) {
+                return Err(format!(
+                    "`{candidate}` is PenPen's own `.env` and cannot be read even with `read_dotfiles: true`"
+                ));
             }
         }
         Ok(())
@@ -653,29 +665,31 @@ fn check_grep(args: &[String]) -> Result<(), Reason> {
             }
             continue;
         }
-        if let Some(short) = arg.strip_prefix('-') {
-            let mut consumes_rest = false;
-            for (idx, ch) in short.char_indices() {
-                if GREP.short_with_value.contains(ch) {
-                    consumes_rest = true;
-                    takes_value = idx + ch.len_utf8() == short.len();
-                    break;
-                }
-                if ch == 'R' {
-                    return Err(format!(
-                        "`{arg}` is not an allowed option of `grep`: use `-r` instead of `-R` (symlinks are not followed)."
-                    ));
-                }
-            }
-            if consumes_rest {
-                continue;
-            }
+        if let Some(short) = arg.strip_prefix('-')
+            && let Some(next_takes_value) = check_grep_short_flags(arg, short)?
+        {
+            takes_value = next_takes_value;
+            continue;
         }
         if !GREP.accepts(arg) {
             return Err(format!("`{arg}` is not an allowed option of `grep`"));
         }
     }
     Ok(())
+}
+
+fn check_grep_short_flags(arg: &str, short: &str) -> Result<Option<bool>, Reason> {
+    for (idx, ch) in short.char_indices() {
+        if GREP.short_with_value.contains(ch) {
+            return Ok(Some(idx + ch.len_utf8() == short.len()));
+        }
+        if ch == 'R' {
+            return Err(format!(
+                "`{arg}` is not an allowed option of `grep`: use `-r` instead of `-R` (symlinks are not followed)."
+            ));
+        }
+    }
+    Ok(None)
 }
 
 fn check_git_tag(args: &[String]) -> Result<(), Reason> {
@@ -845,31 +859,7 @@ impl Word {
         for (i, part) in self.0.split(|(c, _)| *c == '/').enumerate() {
             let mut next = vec![];
             for base in &found {
-                let prefix = if i == 0 {
-                    String::new()
-                } else {
-                    format!("{base}/")
-                };
-                if !is_pattern(part) {
-                    let path = prefix + &part.iter().map(|(c, _)| c).collect::<String>();
-                    if path.is_empty() || cwd.join(&path).exists() {
-                        next.push(path);
-                    }
-                    continue;
-                }
-                let Ok(entries) = std::fs::read_dir(cwd.join(&prefix)) else {
-                    continue;
-                };
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    let is_hidden = name.starts_with('.') && part[0].0 != '.';
-                    if !is_hidden && matches_pattern(part, &name) {
-                        next.push(format!("{prefix}{name}"));
-                    }
-                }
-                if next.len() > MAX_GLOB_MATCHES {
-                    return Err(format!("`{}` matches too many files", self.text()));
-                }
+                self.expand_part(cwd, i, part, base, &mut next)?;
             }
             found = next;
         }
@@ -888,6 +878,42 @@ impl Word {
                 }
             })
             .collect())
+    }
+
+    fn expand_part(
+        &self,
+        cwd: &Path,
+        index: usize,
+        part: &[(char, bool)],
+        base: &str,
+        next: &mut Vec<String>,
+    ) -> Result<(), Reason> {
+        let prefix = if index == 0 {
+            String::new()
+        } else {
+            format!("{base}/")
+        };
+        if !part.iter().any(|v| is_wildcard(*v)) {
+            let path = prefix + &part.iter().map(|(c, _)| c).collect::<String>();
+            if path.is_empty() || cwd.join(&path).exists() {
+                next.push(path);
+            }
+            return Ok(());
+        }
+        let Ok(entries) = std::fs::read_dir(cwd.join(&prefix)) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_hidden = name.starts_with('.') && part[0].0 != '.';
+            if !is_hidden && matches_pattern(part, &name) {
+                next.push(format!("{prefix}{name}"));
+            }
+        }
+        if next.len() > MAX_GLOB_MATCHES {
+            return Err(format!("`{}` matches too many files", self.text()));
+        }
+        Ok(())
     }
 }
 

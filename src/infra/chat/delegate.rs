@@ -297,43 +297,49 @@ mod tests {
     #[tokio::test]
     async fn only_the_listed_agents_can_be_called() {
         with_agents(async |context| {
-            for name in ["boss", "gone", "_dev"] {
-                let arguments = json!({"agent": name, "task": "x"});
-                let error = delegate(&context, &arguments, None).await.unwrap_err();
-                assert!(error.to_string().contains("Can be: worker"), "{error}");
-            }
+            assert_disallowed_delegates(&context).await;
             let error = delegate(&context, &json!({"agent": "worker"}), None).await;
             assert!(error.unwrap_err().to_string().contains("`task`"));
         })
         .await;
     }
 
+    async fn assert_disallowed_delegates(context: &AppContext) {
+        for name in ["boss", "gone", "_dev"] {
+            let arguments = json!({"agent": name, "task": "x"});
+            let error = delegate(context, &arguments, None).await.unwrap_err();
+            assert!(error.to_string().contains("Can be: worker"), "{error}");
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoopRenderer;
+
+    #[async_trait::async_trait]
+    impl crate::infra::chat::ReplyRenderer for NoopRenderer {
+        fn print_markdown(
+            &self,
+            _settings: &crate::domain::config::settings::DisplaySettings,
+            _text: &str,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn render_stream(
+            &self,
+            _rx: tokio::sync::mpsc::UnboundedReceiver<crate::domain::client::SseEvent>,
+            _display: &crate::domain::config::settings::Shared<
+                crate::domain::config::settings::DisplaySettings,
+            >,
+            _abort_signal: crate::base::AbortSignal,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
     #[tokio::test]
     async fn an_agent_that_was_called_starts_afresh_and_calls_no_one() {
         with_agents(async |context| {
-            #[derive(Debug)]
-            struct NoopRenderer;
-            #[async_trait::async_trait]
-            impl crate::infra::chat::ReplyRenderer for NoopRenderer {
-                fn print_markdown(
-                    &self,
-                    _settings: &crate::domain::config::settings::DisplaySettings,
-                    _text: &str,
-                ) -> anyhow::Result<()> {
-                    Ok(())
-                }
-
-                async fn render_stream(
-                    &self,
-                    _rx: tokio::sync::mpsc::UnboundedReceiver<crate::domain::client::SseEvent>,
-                    _display: &crate::domain::config::settings::Shared<
-                        crate::domain::config::settings::DisplaySettings,
-                    >,
-                    _abort_signal: crate::base::AbortSignal,
-                ) -> anyhow::Result<()> {
-                    Ok(())
-                }
-            }
             let context = context.with_renderer(std::sync::Arc::new(NoopRenderer));
             let loaded = "web".to_string();
             context.tool_registry.write().active_toolkits.insert(loaded);
@@ -347,18 +353,21 @@ mod tests {
             let loader = callee.conversation.read().agent_loader();
             let agent = loader.load("worker").unwrap();
             callee.conversation.write().use_agent_obj(agent).unwrap();
-            let (agent_store, is_delegate, delegates) = {
-                let conv = callee.conversation.read();
-                (
-                    conv.agent_store.clone(),
-                    conv.is_delegate,
-                    conv.agent_delegates(),
-                )
-            };
-            assert!(delegate_declaration(agent_store.as_ref(), is_delegate, delegates).is_none());
+            assert!(current_delegate_declaration(&callee).is_none());
             let arguments = json!({"agent": "boss", "task": "x"});
             assert!(delegate(&callee, &arguments, None).await.is_err());
         })
         .await;
+    }
+
+    fn current_delegate_declaration(
+        context: &AppContext,
+    ) -> Option<crate::domain::client::FunctionDeclaration> {
+        let conv = context.conversation.read();
+        delegate_declaration(
+            conv.agent_store.as_ref(),
+            conv.is_delegate,
+            conv.agent_delegates(),
+        )
     }
 }

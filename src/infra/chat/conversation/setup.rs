@@ -120,16 +120,7 @@ impl Conversation {
             self.chat_model.clone()
         };
         if model_id.is_empty() {
-            // First run with no user config: pin the default chat model, and only fall back
-            // to the first available model as a last resort.
-            model_id = ModelDefaults::default().chat;
-            if model_id.is_empty() {
-                let models = self.list_models();
-                if models.is_empty() {
-                    bail!("No available model");
-                }
-                model_id = models[0].id()
-            }
+            model_id = self.default_or_first_model_id()?;
         };
         self.set_model(&model_id)?;
         if self.working_mode.is_dev() {
@@ -138,5 +129,19 @@ impl Conversation {
             self.chat_model = model_id.clone();
         }
         Ok(())
+    }
+
+    fn default_or_first_model_id(&self) -> Result<String> {
+        // First run with no user config: pin the default chat model, and only fall back
+        // to the first available model as a last resort.
+        let model_id = ModelDefaults::default().chat;
+        if !model_id.is_empty() {
+            return Ok(model_id);
+        }
+        let models = self.list_models();
+        if models.is_empty() {
+            bail!("No available model");
+        }
+        Ok(models[0].id())
     }
 }

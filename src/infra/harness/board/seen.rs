@@ -124,9 +124,10 @@ impl<'a> Seen<'a> {
         for file in files {
             let file = file.to_string_lossy();
             if file == DELIVERABLE_COPY {
-                if let Some(change) = self.take_deliverable_change()? {
-                    notes.push(format!("`backlog.yaml`: {change}"));
-                }
+                notes.extend(
+                    self.take_deliverable_change()?
+                        .map(|change| format!("`backlog.yaml`: {change}")),
+                );
                 continue;
             }
             if file == "backlog.yaml" && self.phase == "exec" {

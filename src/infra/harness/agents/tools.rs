@@ -1315,12 +1315,16 @@ mod tests {
         dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
         for approval in [AskBefore::Edit, AskBefore::Commit, AskBefore::Merge] {
             config.settings.harness.write().ask_before = approval;
-            for tool in ["run_write", "run_oracle"] {
-                let line = "echo x | tee /tmp/penpen-teeT > /dev/null && echo done &";
-                let calls = vec![call(tool, json!({"command": line}))];
-                let results = eval_tool_calls(&config, calls, None).await.unwrap();
-                assert_eq!(results[0].output["error"], super::REFUSED, "{tool}");
-            }
+            assert_other_commands_refused(&config).await;
+        }
+    }
+
+    async fn assert_other_commands_refused(config: &AppContext) {
+        for tool in ["run_write", "run_oracle"] {
+            let line = "echo x | tee /tmp/penpen-teeT > /dev/null && echo done &";
+            let calls = vec![call(tool, json!({"command": line}))];
+            let results = eval_tool_calls(config, calls, None).await.unwrap();
+            assert_eq!(results[0].output["error"], super::REFUSED, "{tool}");
         }
     }
 
@@ -1770,11 +1774,11 @@ mod tests {
                 let results = runtime.block_on(eval_tool_calls(&config, calls, None));
                 let output = results.unwrap().remove(0).output.to_string();
                 assert!(!output.contains("SECRET plan"), "{line}: {output}");
-                if line.contains("SECRET")
-                    && (line.starts_with("grep") || which::which("rg").is_ok())
-                {
-                    assert!(output.contains("SECRET seen"), "{line}: {output}");
-                }
+                let has_tool = line.starts_with("grep") || which::which("rg").is_ok();
+                assert!(
+                    !(line.contains("SECRET") && has_tool) || output.contains("SECRET seen"),
+                    "{line}: {output}"
+                );
             }
         });
     }

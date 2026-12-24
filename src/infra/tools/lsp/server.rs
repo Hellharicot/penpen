@@ -310,31 +310,41 @@ impl LanguageServer {
         let mut outside = 0;
         for item in items {
             let response = self.client.request(method, json!({"item": item}), limit)?;
-            for call in response.as_array().into_iter().flatten() {
-                let other = &call[other_end];
-                let line = |range: &Value| range["start"]["line"].as_u64().map(|v| v as usize);
-                let file = other["uri"].as_str().and_then(to_path);
-                let Some((file, name_line)) = file.zip(line(&other["selectionRange"])) else {
-                    continue;
-                };
-                if !file.starts_with(&self.root) {
-                    outside += 1;
-                    continue;
-                }
-                let ranges = call["fromRanges"].as_array().into_iter().flatten();
-                let mut lines: Vec<usize> = ranges.filter_map(line).collect();
-                lines.sort();
-                lines.dedup();
-                calls.push(Call {
-                    file,
-                    name: other["name"].as_str().unwrap_or_default().to_string(),
-                    name_line,
-                    lines,
-                });
-            }
+            self.collect_call_items(&response, other_end, &mut calls, &mut outside);
         }
         calls.sort_by(|a, b| (&a.file, a.name_line).cmp(&(&b.file, b.name_line)));
         Ok((calls, outside))
+    }
+
+    fn collect_call_items(
+        &self,
+        response: &Value,
+        other_end: &str,
+        calls: &mut Vec<Call>,
+        outside: &mut usize,
+    ) {
+        for call in response.as_array().into_iter().flatten() {
+            let other = &call[other_end];
+            let line = |range: &Value| range["start"]["line"].as_u64().map(|v| v as usize);
+            let file = other["uri"].as_str().and_then(to_path);
+            let Some((file, name_line)) = file.zip(line(&other["selectionRange"])) else {
+                continue;
+            };
+            if !file.starts_with(&self.root) {
+                *outside += 1;
+                continue;
+            }
+            let ranges = call["fromRanges"].as_array().into_iter().flatten();
+            let mut lines: Vec<usize> = ranges.filter_map(line).collect();
+            lines.sort();
+            lines.dedup();
+            calls.push(Call {
+                file,
+                name: other["name"].as_str().unwrap_or_default().to_string(),
+                name_line,
+                lines,
+            });
+        }
     }
 
     /// The places that use the symbol, sorted, and how many are outside the project.

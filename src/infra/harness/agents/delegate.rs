@@ -430,8 +430,6 @@ const LLM_RETRY_BACKOFF_MS: [u64; 2] = [500, 1000];
 
 /// Network errors, timeouts and HTTP 5xx.
 fn is_transient_llm_error(err: &anyhow::Error) -> bool {
-    static STATUS_RE: std::sync::LazyLock<fancy_regex::Regex> =
-        std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"status: (\d{3})").unwrap());
     let mut saw_5xx = false;
     for cause in err.chain() {
         if let Some(req_err) = cause.downcast_ref::<reqwest::Error>()
@@ -440,19 +438,36 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
             return true; // network / timeout
         }
         let msg = cause.to_string();
-        for cap in STATUS_RE.captures_iter(&msg) {
-            if let Some(m) = cap.ok().and_then(|c| c.get(1))
-                && let Ok(code) = m.as_str().parse::<u16>()
-            {
-                if (500..600).contains(&code) {
-                    saw_5xx = true;
-                } else if (400..500).contains(&code) {
-                    return false; // 4xx: never retry
-                }
-            }
+        match classify_http_status(&msg) {
+            Some(false) => return false, // 4xx: never retry
+            Some(true) => saw_5xx = true,
+            None => {}
         }
     }
     saw_5xx
+}
+
+/// Returns `Some(true)` if a 5xx status was found, `Some(false)` on 4xx, or `None`.
+fn classify_http_status(msg: &str) -> Option<bool> {
+    static STATUS_RE: std::sync::LazyLock<fancy_regex::Regex> =
+        std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"status: (\d{3})").unwrap());
+    let mut saw_5xx = false;
+    for cap in STATUS_RE.captures_iter(msg) {
+        let Some(code) = cap
+            .ok()
+            .and_then(|c| c.get(1))
+            .and_then(|m| m.as_str().parse::<u16>().ok())
+        else {
+            continue;
+        };
+        if (400..500).contains(&code) {
+            return Some(false);
+        }
+        if (500..600).contains(&code) {
+            saw_5xx = true;
+        }
+    }
+    saw_5xx.then_some(true)
 }
 
 async fn subagent_stream_once(
@@ -1407,6 +1422,32 @@ mod tests {
         );
     }
 
+    struct Always400 {
+        model: Model,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Client for Always400 {
+        fn model(&self) -> &Model {
+            &self.model
+        }
+        async fn chat_completions(
+            &self,
+            _data: ChatCompletionsData,
+        ) -> Result<crate::domain::client::ChatCompletionsOutput> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            bail!("Bad Request (status: 400)");
+        }
+        async fn chat_completions_streaming(
+            &self,
+            _handler: &mut dyn StreamSink,
+            _data: ChatCompletionsData,
+        ) -> Result<()> {
+            bail!("streaming not supported by the mock")
+        }
+    }
+
     #[tokio::test]
     async fn llm_call_does_not_retry_on_4xx() {
         let config = AppContext::default().with_native_tools(std::sync::Arc::new(
@@ -1414,30 +1455,6 @@ mod tests {
         ));
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        struct Always400 {
-            model: Model,
-            calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        }
-        #[async_trait::async_trait]
-        impl Client for Always400 {
-            fn model(&self) -> &Model {
-                &self.model
-            }
-            async fn chat_completions(
-                &self,
-                _data: ChatCompletionsData,
-            ) -> Result<crate::domain::client::ChatCompletionsOutput> {
-                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                bail!("Bad Request (status: 400)");
-            }
-            async fn chat_completions_streaming(
-                &self,
-                _handler: &mut dyn StreamSink,
-                _data: ChatCompletionsData,
-            ) -> Result<()> {
-                bail!("streaming not supported by the mock")
-            }
-        }
         let client = Always400 {
             model: Model::new("mock", "mock-model"),
             calls: calls.clone(),

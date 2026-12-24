@@ -27,24 +27,26 @@ impl Shell {
     }
 }
 
+fn detect_default_shell() -> Option<String> {
+    if !cfg!(windows) {
+        return env::var("SHELL").ok();
+    }
+    let ps_module_path = env::var("PSModulePath").ok()?.to_lowercase();
+    if !ps_module_path.starts_with(r"c:\users") {
+        return None;
+    }
+    let exe = if ps_module_path.contains(r"\powershell\7\") {
+        "pwsh.exe"
+    } else {
+        "powershell.exe"
+    };
+    Some(exe.to_string())
+}
+
 pub fn detect_shell() -> Shell {
-    let cmd = env::var(get_env_name("shell")).ok().or_else(|| {
-        if cfg!(windows) {
-            if let Ok(ps_module_path) = env::var("PSModulePath") {
-                let ps_module_path = ps_module_path.to_lowercase();
-                if ps_module_path.starts_with(r"c:\users") {
-                    if ps_module_path.contains(r"\powershell\7\") {
-                        return Some("pwsh.exe".to_string());
-                    } else {
-                        return Some("powershell.exe".to_string());
-                    }
-                }
-            }
-            None
-        } else {
-            env::var("SHELL").ok()
-        }
-    });
+    let cmd = env::var(get_env_name("shell"))
+        .ok()
+        .or_else(detect_default_shell);
     let name = cmd
         .as_ref()
         .and_then(|v| Path::new(v).file_stem().and_then(|v| v.to_str()))

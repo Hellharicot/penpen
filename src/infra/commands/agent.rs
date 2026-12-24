@@ -229,18 +229,12 @@ mod tests {
                 let call = self
                     .calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if name == "custom"
+                let should_mutate = name == "custom"
                     && call == 1
                     && !self
                         .mutated_once
-                        .swap(true, std::sync::atomic::Ordering::Relaxed)
-                {
-                    let mut conv = self
-                        .conversation
-                        .try_write()
-                        .expect("conversation lock must not be held during agent_text");
-                    conv.model.data_mut().reasoning = Some(serde_json::json!("high"));
-                }
+                        .swap(true, std::sync::atomic::Ordering::Relaxed);
+                should_mutate.then(|| self.mutate_reasoning());
                 (name == "custom").then(|| "Custom prompt.".into())
             }
 
@@ -250,6 +244,16 @@ mod tests {
 
             fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf> {
                 Ok(self.agent_file(name))
+            }
+        }
+
+        impl MutatingAgentStore {
+            fn mutate_reasoning(&self) {
+                let mut conv = self
+                    .conversation
+                    .try_write()
+                    .expect("conversation lock must not be held during agent_text");
+                conv.model.data_mut().reasoning = Some(serde_json::json!("high"));
             }
         }
 

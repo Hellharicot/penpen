@@ -231,23 +231,7 @@ fn integrate_inner(
     if keep_working {
         checkout_workbench(&parent)?;
         if history == History::Deliverables {
-            // So that the next deliverable is taken from here.
-            let message = format!("Merge branch '{parent}' into {workbench}");
-            if let Err(err) = run(&["merge", "--no-edit", "-m", &message, &parent]) {
-                let files = run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
-                let _ = git(&["merge", "--abort"]);
-                if !files.trim().is_empty() {
-                    let files = files
-                        .lines()
-                        .map(|v| format!("  {v}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    bail!(
-                        "`{workbench}` and `{parent}` change the same lines. In conflict:\n{files}"
-                    );
-                }
-                return Err(err);
-            }
+            merge_parent_into_workbench(&parent, &workbench)?;
         }
         let head = run(&["rev-parse", "HEAD"])?;
         crate::infra::harness::board::run::set_integrated(dir, head.trim())?;
@@ -274,6 +258,25 @@ fn deliverables_to_bring(dir: &Path) -> Result<Vec<String>> {
 fn run_count(commit: &str) -> u64 {
     let count = run(&["rev-list", "--count", commit]).unwrap_or_default();
     count.trim().parse().unwrap_or(0)
+}
+
+fn merge_parent_into_workbench(parent: &str, workbench: &str) -> Result<()> {
+    // So that the next deliverable is taken from here.
+    let message = format!("Merge branch '{parent}' into {workbench}");
+    let Err(err) = run(&["merge", "--no-edit", "-m", &message, parent]) else {
+        return Ok(());
+    };
+    let files = run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let _ = git(&["merge", "--abort"]);
+    if !files.trim().is_empty() {
+        let files = files
+            .lines()
+            .map(|v| format!("  {v}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        bail!("`{workbench}` and `{parent}` change the same lines. In conflict:\n{files}");
+    }
+    Err(err)
 }
 
 /// `D-2: totals with discounts`, for a body.

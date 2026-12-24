@@ -149,23 +149,28 @@ pub(crate) fn blackboard_file_entries(dir: &Path) -> Vec<(String, String)> {
         inc_dirs.sort();
         for inc in inc_dirs {
             let inc_path = increments.join(&inc);
-            if let Ok(files) = std::fs::read_dir(&inc_path) {
-                let mut fnames: Vec<String> = files
-                    .flatten()
-                    .filter(|e| e.path().is_file())
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .collect();
-                fnames.sort();
-                for fname in fnames {
-                    entries.push((
-                        format!("increments/{inc}/{fname}"),
-                        format!("Increment {inc} snapshot"),
-                    ));
-                }
-            }
+            collect_increment_files(&inc, &inc_path, &mut entries);
         }
     }
     entries
+}
+
+fn collect_increment_files(inc: &str, inc_path: &Path, entries: &mut Vec<(String, String)>) {
+    let Ok(files) = std::fs::read_dir(inc_path) else {
+        return;
+    };
+    let mut fnames: Vec<String> = files
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    fnames.sort();
+    for fname in fnames {
+        entries.push((
+            format!("increments/{inc}/{fname}"),
+            format!("Increment {inc} snapshot"),
+        ));
+    }
 }
 
 /// Resolves a `:open <target>` argument to a safe file path inside the blackboard `dir`.

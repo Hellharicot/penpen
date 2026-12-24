@@ -243,24 +243,8 @@ pub async fn start_pilot_session(
             "_reviewer" => "review",
             _ => "",
         };
-        if !phase_name.is_empty() {
-            let current =
-                crate::infra::harness::board::state::current_pilot_checksums(&dir, phase_name);
-            let state = crate::infra::harness::board::state::load_state(&dir)?;
-            if let Some(last) = state.last_pilot_checksums.as_ref() {
-                let same = current.iter().all(|(k, v)| last.get(k) == Some(v))
-                    && last.keys().all(|k| current.contains_key(k));
-                if same && !current.is_empty() {
-                    say!(
-                        Next,
-                        "phase resumed, files unchanged — staying on pilot {pilot}."
-                    );
-                    return Ok(());
-                }
-            }
-            let mut state = state;
-            state.last_pilot_checksums = Some(current);
-            let _ = crate::infra::harness::board::state::save_state(&dir, &state);
+        if !phase_name.is_empty() && resume_files_unchanged(&dir, phase_name, pilot)? {
+            return Ok(());
         }
     }
     run_pilot_message(config, abort_signal, pilot, kickoff, true).await
@@ -319,19 +303,7 @@ async fn run_pilot_message(
     if pilot == "_lead" {
         let dir = project_harness_dir()?;
         if let Some(id) = run::reviewing_deliverable(&dir)? {
-            let subject = review_subject(&dir, &id)?;
-            let reviewed = run_reviewer_turn(config, &dir, &subject, message, &abort_signal);
-            let reviewed = reviewed.await;
-            crate::infra::harness::workspace::setup::record_repo_state();
-            return match reviewed {
-                Ok(true) => start_build(config, None),
-                Ok(false) => Ok(()),
-                Err(_) if is_aborted(&abort_signal) => {
-                    say!(Paused, "_reviewer interrupted — type a message to go on.");
-                    Ok(())
-                }
-                Err(err) => Err(err),
-            };
+            return handle_reviewer_reply(config, &dir, &id, message, &abort_signal).await;
         }
     }
     let subject = match pilot {
@@ -405,26 +377,7 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
         crate::infra::harness::workspace::setup::record_repo_state();
         match result {
             Ok(true) => {
-                // Recheck atomically under `handoff_lock` so a concurrent Plan start cannot
-                // slip past `run_deliverables` into `finish_feature`.
-                let wait_for_plan = {
-                    let _handoff = handoff_lock();
-                    if let Ok(dir) = project_harness_dir() {
-                        if next_deliverable(&dir).ok().flatten().is_some() {
-                            None
-                        } else if crate::infra::harness::runtime::plan::is_running()
-                            || has_pending_plan_deliverables(&dir).unwrap_or(false)
-                        {
-                            *pending_build_wake_lock() = Some(config.clone());
-                            Some(true)
-                        } else {
-                            Some(false)
-                        }
-                    } else {
-                        Some(false)
-                    }
-                };
-                match wait_for_plan {
+                match check_build_wait_for_plan(config) {
                     None => continue,
                     Some(true) => return,
                     Some(false) => {}
@@ -465,29 +418,10 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                 set_exec_finished(false);
                 return step(&format!("failed: {err:#} — `:resume` tries again"));
             }
-            Ok(false) => {
-                let Some(id) = take_stopped_on() else {
-                    let _handoff = handoff_lock();
-                    let dir = project_harness_dir().ok();
-                    let ready_now = dir
-                        .as_deref()
-                        .and_then(|d| next_deliverable(d).ok().flatten())
-                        .is_some();
-                    if ready_now {
-                        continue;
-                    }
-                    let waiting_for_plan = crate::infra::harness::runtime::plan::is_running()
-                        || dir
-                            .as_deref()
-                            .and_then(|d| has_pending_plan_deliverables(d).ok())
-                            .unwrap_or(false);
-                    if waiting_for_plan {
-                        *pending_build_wake_lock() = Some(config.clone());
-                        return;
-                    }
-                    return step("waits — `:resume` goes on");
-                };
-                match ask_lead_how(config, &abort_signal, &id).await {
+            Ok(false) => match take_stopped_on() {
+                None if recheck_build_after_pause(config) => continue,
+                None => return,
+                Some(id) => match ask_lead_how(config, &abort_signal, &id).await {
                     Ok(Some(chosen)) => route = Some(chosen),
                     // The lead chose no one: it goes on as it was.
                     Ok(None) => {}
@@ -495,10 +429,93 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                         clear_pending_build_wake();
                         return step(&format!("stopped on {id} — `:resume` goes on"));
                     }
-                }
-            }
+                },
+            },
         }
     }
+}
+
+fn resume_files_unchanged(dir: &Path, phase_name: &str, pilot: &str) -> Result<bool> {
+    let current = crate::infra::harness::board::state::current_pilot_checksums(dir, phase_name);
+    let mut state = crate::infra::harness::board::state::load_state(dir)?;
+    if let Some(last) = state.last_pilot_checksums.as_ref() {
+        let same = current.iter().all(|(k, v)| last.get(k) == Some(v))
+            && last.keys().all(|k| current.contains_key(k));
+        if same && !current.is_empty() {
+            say!(
+                Next,
+                "phase resumed, files unchanged — staying on pilot {pilot}."
+            );
+            return Ok(true);
+        }
+    }
+    state.last_pilot_checksums = Some(current);
+    let _ = crate::infra::harness::board::state::save_state(dir, &state);
+    Ok(false)
+}
+
+async fn handle_reviewer_reply(
+    config: &AppContext,
+    dir: &Path,
+    id: &str,
+    message: &str,
+    abort_signal: &AbortSignal,
+) -> Result<()> {
+    let subject = review_subject(dir, id)?;
+    let reviewed = run_reviewer_turn(config, dir, &subject, message, abort_signal).await;
+    crate::infra::harness::workspace::setup::record_repo_state();
+    match reviewed {
+        Ok(true) => start_build(config, None),
+        Ok(false) => Ok(()),
+        Err(_) if is_aborted(abort_signal) => {
+            say!(Paused, "_reviewer interrupted — type a message to go on.");
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Rechecks atomically under `handoff_lock` so a concurrent Plan start cannot
+/// slip past `run_deliverables` into `finish_feature`.
+fn check_build_wait_for_plan(config: &AppContext) -> Option<bool> {
+    let _handoff = handoff_lock();
+    let Ok(dir) = project_harness_dir() else {
+        return Some(false);
+    };
+    if next_deliverable(&dir).ok().flatten().is_some() {
+        return None;
+    }
+    if crate::infra::harness::runtime::plan::is_running()
+        || has_pending_plan_deliverables(&dir).unwrap_or(false)
+    {
+        *pending_build_wake_lock() = Some(config.clone());
+        return Some(true);
+    }
+    Some(false)
+}
+
+/// Returns `true` if a ready deliverable appeared and the build loop should continue.
+fn recheck_build_after_pause(config: &AppContext) -> bool {
+    let _handoff = handoff_lock();
+    let dir = project_harness_dir().ok();
+    let ready_now = dir
+        .as_deref()
+        .and_then(|d| next_deliverable(d).ok().flatten())
+        .is_some();
+    if ready_now {
+        return true;
+    }
+    let waiting_for_plan = crate::infra::harness::runtime::plan::is_running()
+        || dir
+            .as_deref()
+            .and_then(|d| has_pending_plan_deliverables(d).ok())
+            .unwrap_or(false);
+    if waiting_for_plan {
+        *pending_build_wake_lock() = Some(config.clone());
+        return false;
+    }
+    crate::infra::harness::runtime::build::step("waits — `:resume` goes on");
+    false
 }
 
 /// Starts the Plan lane (`_auditor` -> `_planner`) in the background on a locked

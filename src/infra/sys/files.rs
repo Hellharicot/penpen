@@ -44,49 +44,55 @@ pub fn extract_at_mention_paths(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'@' {
-            let prev_ok = i == 0
-                || text[..i]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',' | ';'));
-            if prev_ok && i + 1 < bytes.len() {
-                let rest = &text[i + 1..];
-                let (raw, consumed) = if let Some(after_q) = rest.strip_prefix('"') {
-                    match after_q.find('"') {
-                        Some(end) => (&after_q[..end], 1 + end + 1),
-                        None => (after_q, rest.len()),
-                    }
-                } else if let Some(after_q) = rest.strip_prefix('\'') {
-                    match after_q.find('\'') {
-                        Some(end) => (&after_q[..end], 1 + end + 1),
-                        None => (after_q, rest.len()),
-                    }
-                } else {
-                    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
-                    (&rest[..end], end)
-                };
-                if !raw.is_empty() {
-                    let candidate = if Path::new(raw).exists() {
-                        Some(raw)
-                    } else {
-                        let trimmed = raw.trim_end_matches(|c: char| {
-                            matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
-                        });
-                        (!trimmed.is_empty() && Path::new(trimmed).exists()).then_some(trimmed)
-                    };
-                    if let Some(found) = candidate {
-                        let s = found.to_string();
-                        if !out.contains(&s) {
-                            out.push(s);
-                        }
-                    }
-                }
-                i += 1 + consumed;
-                continue;
+        if bytes[i] == b'@' && is_at_mention_boundary(text, i) && i + 1 < bytes.len() {
+            let (raw, consumed) = scan_at_mention_token(&text[i + 1..]);
+            if let Some(found) = resolve_existing_mention_path(raw)
+                && !out.contains(&found)
+            {
+                out.push(found);
             }
+            i += 1 + consumed;
+            continue;
         }
         i += text[i..].chars().next().map_or(1, char::len_utf8);
     }
     out
+}
+
+fn is_at_mention_boundary(text: &str, i: usize) -> bool {
+    i == 0
+        || text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',' | ';'))
+}
+
+fn scan_at_mention_token(rest: &str) -> (&str, usize) {
+    if let Some(after_q) = rest.strip_prefix('"') {
+        return match after_q.find('"') {
+            Some(end) => (&after_q[..end], 1 + end + 1),
+            None => (after_q, rest.len()),
+        };
+    }
+    if let Some(after_q) = rest.strip_prefix('\'') {
+        return match after_q.find('\'') {
+            Some(end) => (&after_q[..end], 1 + end + 1),
+            None => (after_q, rest.len()),
+        };
+    }
+    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
+    (&rest[..end], end)
+}
+
+fn resolve_existing_mention_path(raw: &str) -> Option<String> {
+    if raw.is_empty() {
+        return None;
+    }
+    if Path::new(raw).exists() {
+        return Some(raw.to_string());
+    }
+    let trimmed = raw.trim_end_matches(|c: char| {
+        matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
+    });
+    (!trimmed.is_empty() && Path::new(trimmed).exists()).then(|| trimmed.to_string())
 }
