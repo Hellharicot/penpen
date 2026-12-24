@@ -5,10 +5,14 @@ updates:
     schedule:
       interval: "weekly"
     groups:
-      cargo-minor-and-patch:
+      cargo-patch:
         update-types:
-          - "minor"
           - "patch"
+        exclude-patterns:
+          - "syntect"
+          - "bincode"
+          - "serde_yaml_ng"
+          - "unsafe-libyaml"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
