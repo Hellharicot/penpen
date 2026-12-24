@@ -517,10 +517,7 @@ impl ActiveModal {
             (KeyCode::Char(c), KeyModifiers::NONE) if ('1'..='9').contains(&c) => {
                 let idx = (c as usize) - ('1' as usize);
                 if idx < options_len {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(idx));
-                    }
-                    return ModalOutcome::Finished;
+                    return finish_choice(reply, idx);
                 }
             }
             (KeyCode::Enter, _) => {
@@ -739,10 +736,7 @@ impl ActiveModal {
                         selected.saturating_sub(page_h.saturating_sub(1)) + rel_row
                     });
                 if idx < options.len() {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(idx));
-                    }
-                    return ModalOutcome::Finished;
+                    return finish_choice(reply, idx);
                 }
             }
             ModalState::ChooseMany {
@@ -759,12 +753,7 @@ impl ActiveModal {
                         let page_h = area.height as usize;
                         selected.saturating_sub(page_h.saturating_sub(1)) + rel_row
                     });
-                if idx < options.len() {
-                    *selected = idx;
-                    if !chosen.remove(&idx) {
-                        chosen.insert(idx);
-                    }
-                }
+                toggle_option(idx, options.len(), selected, chosen);
             }
             ModalState::Confirm { reply, .. } => {
                 let mid = area.x + area.width / 2;
@@ -784,10 +773,7 @@ impl ActiveModal {
                 let offset = selected.saturating_sub(page_h.saturating_sub(1));
                 let idx = offset + rel_row;
                 if let Some(&orig) = filtered.get(idx) {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(orig));
-                    }
-                    return ModalOutcome::Finished;
+                    return finish_choice(reply, orig);
                 }
             }
             ModalState::Text { .. } | ModalState::Diff { .. } | ModalState::Viewer { .. } => {}
@@ -824,11 +810,7 @@ impl ActiveModal {
         for (i, opt) in options.iter().enumerate() {
             let is_sel = i == selected;
             let prefix = match chosen {
-                Some(set) => {
-                    let box_s = if set.contains(&i) { "[x]" } else { "[ ]" };
-                    let marker = if is_sel { "▸" } else { " " };
-                    format!("{marker} {box_s} ")
-                }
+                Some(set) => choose_many_prefix(set.contains(&i), is_sel),
                 None => choose_prefix(i, is_sel),
             };
             let style = if is_sel {
@@ -1421,11 +1403,7 @@ fn strip_ansi(s: &str) -> String {
     while let Some(c) = chars.next() {
         if c == '\x1b' && chars.peek() == Some(&'[') {
             chars.next();
-            for ch in chars.by_ref() {
-                if ('@'..='~').contains(&ch) {
-                    break;
-                }
-            }
+            skip_csi(&mut chars);
         } else {
             out.push(c);
         }
@@ -1433,35 +1411,80 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
+fn skip_csi(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    for ch in chars.by_ref() {
+        if ('@'..='~').contains(&ch) {
+            break;
+        }
+    }
+}
+
+fn finish_choice(reply: &mut Option<SyncSender<Option<usize>>>, idx: usize) -> ModalOutcome {
+    if let Some(tx) = reply.take() {
+        let _ = tx.send(Some(idx));
+    }
+    ModalOutcome::Finished
+}
+
+fn toggle_option(
+    idx: usize,
+    options_len: usize,
+    selected: &mut usize,
+    chosen: &mut std::collections::BTreeSet<usize>,
+) {
+    if idx >= options_len {
+        return;
+    }
+    *selected = idx;
+    if !chosen.remove(&idx) {
+        chosen.insert(idx);
+    }
+}
+
+fn choose_many_prefix(is_chosen: bool, is_sel: bool) -> String {
+    let box_s = if is_chosen { "[x]" } else { "[ ]" };
+    let marker = if is_sel { "▸" } else { " " };
+    format!("{marker} {box_s} ")
+}
+
 fn wrap_viewer_lines(raw_lines: &[String], max_width: usize) -> (Vec<String>, Vec<CopyLine>) {
     let max_w = max_width.max(8);
     let mut styled_out = Vec::with_capacity(raw_lines.len());
     let mut copy_out = Vec::with_capacity(raw_lines.len());
     for raw in raw_lines {
-        let plain = strip_ansi(raw);
-        if plain.width() <= max_w {
-            styled_out.push(raw.clone());
-            copy_out.push(CopyLine::plain(plain));
-        } else {
-            let leading: String = plain.chars().take_while(|c| *c == ' ').collect();
-            let cont_indent = if leading.len() < max_w / 2 {
-                leading
-            } else {
-                String::new()
-            };
-            let indent_w = cont_indent.width();
-            let rest = &plain[cont_indent.len()..];
-            let body_w = max_w.saturating_sub(indent_w).max(8);
-            for (idx, (chunk, join)) in wrap_words_joined(rest, body_w).into_iter().enumerate() {
-                let line = format!("{cont_indent}{chunk}");
-                let line_w = line.width();
-                let content_start = if idx == 0 { 0 } else { indent_w };
-                styled_out.push(line.clone());
-                copy_out.push(CopyLine::with_bounds(line, content_start, line_w, join));
-            }
-        }
+        push_wrapped_viewer_line(raw, max_w, &mut styled_out, &mut copy_out);
     }
     (styled_out, copy_out)
+}
+
+fn push_wrapped_viewer_line(
+    raw: &str,
+    max_w: usize,
+    styled_out: &mut Vec<String>,
+    copy_out: &mut Vec<CopyLine>,
+) {
+    let plain = strip_ansi(raw);
+    if plain.width() <= max_w {
+        styled_out.push(raw.to_string());
+        copy_out.push(CopyLine::plain(plain));
+        return;
+    }
+    let leading: String = plain.chars().take_while(|c| *c == ' ').collect();
+    let cont_indent = if leading.len() < max_w / 2 {
+        leading
+    } else {
+        String::new()
+    };
+    let indent_w = cont_indent.width();
+    let rest = &plain[cont_indent.len()..];
+    let body_w = max_w.saturating_sub(indent_w).max(8);
+    for (idx, (chunk, join)) in wrap_words_joined(rest, body_w).into_iter().enumerate() {
+        let line = format!("{cont_indent}{chunk}");
+        let line_w = line.width();
+        let content_start = if idx == 0 { 0 } else { indent_w };
+        styled_out.push(line.clone());
+        copy_out.push(CopyLine::with_bounds(line, content_start, line_w, join));
+    }
 }
 
 fn pop_word(buf: &mut String) {

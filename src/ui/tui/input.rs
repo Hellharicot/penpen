@@ -261,54 +261,64 @@ impl InputBox {
         active_at_token(line, byte_pos).is_some()
     }
 
+    fn handle_completion_key(&mut self, key: KeyEvent, was_at_popup: bool) -> Option<InputAction> {
+        self.completion.as_ref()?;
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => {
+                self.completion = None;
+                Some(InputAction::None)
+            }
+            (KeyCode::Down, _) => {
+                self.move_completion_selection(1);
+                Some(InputAction::None)
+            }
+            (KeyCode::Tab, KeyModifiers::NONE) => {
+                if was_at_popup && self.accept_at_completion(true) {
+                    return Some(InputAction::LiveComplete);
+                }
+                if !was_at_popup {
+                    self.move_completion_selection(1);
+                }
+                Some(InputAction::None)
+            }
+            (KeyCode::Up, _) | (KeyCode::BackTab, _) => {
+                self.move_completion_selection(-1);
+                Some(InputAction::None)
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if was_at_popup && self.accept_at_completion(false) {
+                    return Some(InputAction::LiveComplete);
+                }
+                if !was_at_popup {
+                    self.apply_selected_completion();
+                }
+                Some(InputAction::None)
+            }
+            _ => {
+                self.completion = None;
+                None
+            }
+        }
+    }
+
+    fn move_completion_selection(&mut self, delta: isize) {
+        let Some(popup) = &mut self.completion else {
+            return;
+        };
+        let len = popup.items.len();
+        popup.selected = if delta >= 0 {
+            (popup.selected + delta as usize) % len
+        } else if popup.selected == 0 {
+            len - 1
+        } else {
+            popup.selected - 1
+        };
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent, flags: StateFlags) -> InputAction {
         let was_at_popup = self.completion.is_some() && self.has_active_at_mention();
-        if self.completion.is_some() {
-            match (key.code, key.modifiers) {
-                (KeyCode::Esc, _) => {
-                    self.completion = None;
-                    return InputAction::None;
-                }
-                (KeyCode::Down, _) => {
-                    if let Some(popup) = &mut self.completion {
-                        popup.selected = (popup.selected + 1) % popup.items.len();
-                    }
-                    return InputAction::None;
-                }
-                (KeyCode::Tab, KeyModifiers::NONE) => {
-                    if was_at_popup {
-                        if self.accept_at_completion(true) {
-                            return InputAction::LiveComplete;
-                        }
-                    } else if let Some(popup) = &mut self.completion {
-                        popup.selected = (popup.selected + 1) % popup.items.len();
-                    }
-                    return InputAction::None;
-                }
-                (KeyCode::Up, _) | (KeyCode::BackTab, _) => {
-                    if let Some(popup) = &mut self.completion {
-                        popup.selected = if popup.selected == 0 {
-                            popup.items.len() - 1
-                        } else {
-                            popup.selected - 1
-                        };
-                    }
-                    return InputAction::None;
-                }
-                (KeyCode::Enter, KeyModifiers::NONE) => {
-                    if was_at_popup {
-                        if self.accept_at_completion(false) {
-                            return InputAction::LiveComplete;
-                        }
-                    } else {
-                        self.apply_selected_completion();
-                    }
-                    return InputAction::None;
-                }
-                _ => {
-                    self.completion = None;
-                }
-            }
+        if let Some(action) = self.handle_completion_key(key, was_at_popup) {
+            return action;
         }
 
         if self.is_vi_command() {
@@ -1197,6 +1207,40 @@ fn char_display_width(c: char) -> usize {
     if c == '\t' { 4 } else { c.width().unwrap_or(0) }
 }
 
+fn next_wrap_segment(chars: &[(char, usize)], start: usize, max_w: usize) -> (usize, usize) {
+    let mut i = start;
+    let mut w = 0usize;
+    let mut seen_non_ws = false;
+    let mut last_break: Option<(usize, usize)> = None;
+
+    while i < chars.len() {
+        let (ch, cw) = chars[i];
+        if w + cw > max_w {
+            if i == start {
+                // Single wide character wider than max_w: emit it to guarantee progress.
+                return (start + 1, cw);
+            }
+            if !ch.is_whitespace()
+                && let Some((brk_idx, brk_w)) = last_break
+                && brk_idx > start
+            {
+                return (brk_idx, brk_w);
+            }
+            return (i, w);
+        }
+        w += cw;
+        if ch.is_whitespace() {
+            if seen_non_ws {
+                last_break = Some((i + 1, w));
+            }
+        } else {
+            seen_non_ws = true;
+        }
+        i += 1;
+    }
+    (chars.len(), w)
+}
+
 fn wrap_logical_line(logical_row: usize, line: &str, max_width: usize) -> Vec<VisualLine> {
     let max_w = max_width.max(1);
     let chars: Vec<(char, usize)> = line.chars().map(|c| (c, char_display_width(c))).collect();
@@ -1213,46 +1257,7 @@ fn wrap_logical_line(logical_row: usize, line: &str, max_width: usize) -> Vec<Vi
     let mut out = Vec::new();
     let mut start = 0usize;
     while start < chars.len() {
-        let mut i = start;
-        let mut w = 0usize;
-        let mut seen_non_ws = false;
-        let mut last_break: Option<(usize, usize)> = None;
-        let mut end = chars.len();
-        let mut line_w = 0usize;
-
-        while i < chars.len() {
-            let (ch, cw) = chars[i];
-            if w + cw > max_w {
-                if i == start {
-                    // Single wide character wider than max_w: emit it to guarantee progress.
-                    end = start + 1;
-                    line_w = cw;
-                } else if !ch.is_whitespace()
-                    && let Some((brk_idx, brk_w)) = last_break
-                    && brk_idx > start
-                {
-                    end = brk_idx;
-                    line_w = brk_w;
-                } else {
-                    end = i;
-                    line_w = w;
-                }
-                break;
-            }
-            w += cw;
-            if ch.is_whitespace() {
-                if seen_non_ws {
-                    last_break = Some((i + 1, w));
-                }
-            } else {
-                seen_non_ws = true;
-            }
-            i += 1;
-            if i == chars.len() {
-                end = chars.len();
-                line_w = w;
-            }
-        }
+        let (end, line_w) = next_wrap_segment(&chars, start, max_w);
 
         let mut text = String::new();
         for &(ch, _) in &chars[start..end] {

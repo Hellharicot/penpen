@@ -553,20 +553,9 @@ fn table(rows: &[String], width: Option<usize>) -> Vec<Line> {
             .collect();
         let height = wrapped.iter().map(Vec::len).max().unwrap_or(1);
         for row_line in 0..height {
-            let mut spans = vec![];
-            for (column, cell_width) in widths.iter().enumerate() {
-                if column > 0 {
-                    spans.push(Span::new(" │ ", Style::role(Role::Dim)));
-                }
-                let part = wrapped[column].get(row_line).cloned().unwrap_or_default();
-                let padding = cell_width.saturating_sub(span_width(&part.spans));
-                spans.extend(part.spans.into_iter().map(|mut span| {
-                    span.style.bold |= is_header;
-                    span
-                }));
-                spans.push(Span::plain(" ".repeat(padding)));
-            }
-            lines.push(Line::new(spans));
+            lines.push(build_table_row_line(
+                &widths, &wrapped, row_line, is_header, span_width,
+            ));
         }
         if is_header {
             let rule: Vec<String> = widths.iter().map(|v| "─".repeat(*v)).collect();
@@ -574,6 +563,29 @@ fn table(rows: &[String], width: Option<usize>) -> Vec<Line> {
         }
     }
     lines
+}
+
+fn build_table_row_line(
+    widths: &[usize],
+    wrapped: &[Vec<Line>],
+    row_line: usize,
+    is_header: bool,
+    span_width: impl Fn(&[Span]) -> usize,
+) -> Line {
+    let mut spans = vec![];
+    for (column, cell_width) in widths.iter().enumerate() {
+        if column > 0 {
+            spans.push(Span::new(" │ ", Style::role(Role::Dim)));
+        }
+        let part = wrapped[column].get(row_line).cloned().unwrap_or_default();
+        let padding = cell_width.saturating_sub(span_width(&part.spans));
+        spans.extend(part.spans.into_iter().map(|mut span| {
+            span.style.bold |= is_header;
+            span
+        }));
+        spans.push(Span::plain(" ".repeat(padding)));
+    }
+    Line::new(spans)
 }
 
 /// Narrows the widest columns until they fit in `room`, none under a few characters.
@@ -664,75 +676,94 @@ fn wrap_line_with_joins(line: &Line, hang: &Line, width: usize) -> Vec<(Line, Wr
     let mut current_width = 0;
     let mut is_first = true;
     let mut current_join = WrapJoin::Newline;
-    let new_line = |lines: &mut Vec<(Line, WrapJoin)>,
-                    current: &mut Vec<Span>,
-                    current_width: &mut usize,
-                    current_join: &mut WrapJoin,
-                    consumed_space: bool|
-     -> bool {
-        let mut had_space = consumed_space;
-        // The space before the break stays behind.
-        if current.len() > 1 && current.last().is_some_and(|v| v.text.trim().is_empty()) {
-            current.pop();
-            had_space = true;
-        }
-        lines.push((Line::new(std::mem::take(current)), *current_join));
-        current.extend(hang.spans.iter().cloned());
-        *current_width = hang_width;
-        had_space
-    };
     for span in &line.spans {
-        for word in split_words(&span.text) {
-            let is_space = word.trim().is_empty();
-            let word_width = word.width();
-            if current_width + word_width > width && current_width > hang_width {
-                let had_space = new_line(
-                    &mut lines,
-                    &mut current,
-                    &mut current_width,
-                    &mut current_join,
-                    is_space,
-                );
-                current_join = if had_space {
-                    WrapJoin::Space
-                } else {
-                    WrapJoin::Direct
-                };
-                is_first = false;
-                if is_space {
-                    continue;
-                }
-            }
-            if is_space && !is_first && current_width == hang_width {
-                current_join = WrapJoin::Space;
-                continue;
-            }
-            let mut rest = word;
-            while current_width + rest.width() > width {
-                let room = width - current_width;
-                let cut: String = take_width(rest, room.max(1));
-                current.push(Span::new(cut.clone(), span.style));
-                rest = &rest[cut.len()..];
-                new_line(
-                    &mut lines,
-                    &mut current,
-                    &mut current_width,
-                    &mut current_join,
-                    false,
-                );
-                current_join = WrapJoin::Direct;
-                is_first = false;
-            }
-            if !rest.is_empty() {
-                current.push(Span::new(rest, span.style));
-                current_width += rest.width();
-            }
-        }
+        let mut state = WrapState {
+            lines: &mut lines,
+            current: &mut current,
+            current_width: &mut current_width,
+            is_first: &mut is_first,
+            current_join: &mut current_join,
+            hang: &hang.spans,
+            hang_width,
+            width,
+        };
+        wrap_span_words(&mut state, span);
     }
     if current_width > hang_width || lines.is_empty() {
         lines.push((Line::new(current), current_join));
     }
     lines
+}
+
+struct WrapState<'a> {
+    lines: &'a mut Vec<(Line, WrapJoin)>,
+    current: &'a mut Vec<Span>,
+    current_width: &'a mut usize,
+    is_first: &'a mut bool,
+    current_join: &'a mut WrapJoin,
+    hang: &'a [Span],
+    hang_width: usize,
+    width: usize,
+}
+
+impl WrapState<'_> {
+    fn new_line(&mut self, consumed_space: bool) -> bool {
+        let mut had_space = consumed_space;
+        // The space before the break stays behind.
+        if self.current.len() > 1
+            && self
+                .current
+                .last()
+                .is_some_and(|v| v.text.trim().is_empty())
+        {
+            self.current.pop();
+            had_space = true;
+        }
+        self.lines
+            .push((Line::new(std::mem::take(self.current)), *self.current_join));
+        self.current.extend(self.hang.iter().cloned());
+        *self.current_width = self.hang_width;
+        had_space
+    }
+}
+
+fn wrap_span_words(state: &mut WrapState<'_>, span: &Span) {
+    for word in split_words(&span.text) {
+        let is_space = word.trim().is_empty();
+        let word_width = word.width();
+        if *state.current_width + word_width > state.width
+            && *state.current_width > state.hang_width
+        {
+            let had_space = state.new_line(is_space);
+            *state.current_join = if had_space {
+                WrapJoin::Space
+            } else {
+                WrapJoin::Direct
+            };
+            *state.is_first = false;
+            if is_space {
+                continue;
+            }
+        }
+        if is_space && !*state.is_first && *state.current_width == state.hang_width {
+            *state.current_join = WrapJoin::Space;
+            continue;
+        }
+        let mut rest = word;
+        while *state.current_width + rest.width() > state.width {
+            let room = state.width - *state.current_width;
+            let cut: String = take_width(rest, room.max(1));
+            state.current.push(Span::new(cut.clone(), span.style));
+            rest = &rest[cut.len()..];
+            state.new_line(false);
+            *state.current_join = WrapJoin::Direct;
+            *state.is_first = false;
+        }
+        if !rest.is_empty() {
+            state.current.push(Span::new(rest, span.style));
+            *state.current_width += rest.width();
+        }
+    }
 }
 
 /// Words, and the spaces between them, in order.

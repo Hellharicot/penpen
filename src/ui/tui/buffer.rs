@@ -419,25 +419,22 @@ impl CircuitBuffer {
 
     /// Returns live streaming phase label and start time when a reply is actively streaming.
     pub fn live_stream_status(&self) -> Option<(&'static str, Instant)> {
-        match self.entries.last()? {
-            Entry::Reply {
-                streaming: true,
-                answer,
-                started_at,
-                thinking_started,
-                ..
-            } => {
-                if answer.is_empty() {
-                    if let Some(ts) = thinking_started {
-                        Some(("Thinking", *ts))
-                    } else {
-                        Some(("Generating", *started_at))
-                    }
-                } else {
-                    Some(("Responding", *started_at))
-                }
-            }
-            _ => None,
+        let Entry::Reply {
+            streaming: true,
+            answer,
+            started_at,
+            thinking_started,
+            ..
+        } = self.entries.last()?
+        else {
+            return None;
+        };
+        if !answer.is_empty() {
+            return Some(("Responding", *started_at));
+        }
+        match thinking_started {
+            Some(ts) => Some(("Thinking", *ts)),
+            None => Some(("Generating", *started_at)),
         }
     }
 
@@ -522,34 +519,17 @@ impl CircuitBuffer {
             ..
         }) = self.entries.last_mut()
         {
-            match chunk {
-                StreamChunk::Thinking(text) => {
-                    thinking_started.get_or_insert_with(Instant::now);
-                    thinking.push_str(&text);
-                    *cache = None;
-                }
-                StreamChunk::Text(text) => {
-                    if thinking_duration.is_none()
-                        && let Some(ts) = *thinking_started
-                    {
-                        *thinking_duration = Some(ts.elapsed());
-                    }
-                    answer.push_str(&text);
-                    *cache = None;
-                }
-                StreamChunk::Done => {
-                    *streaming = false;
-                    if thinking_duration.is_none()
-                        && let Some(ts) = *thinking_started
-                    {
-                        *thinking_duration = Some(ts.elapsed());
-                    }
-                    if finished_duration.is_none() {
-                        *finished_duration = Some(started_at.elapsed());
-                    }
-                    *cache = None;
-                }
-            }
+            apply_stream_chunk(
+                chunk,
+                streaming,
+                thinking,
+                answer,
+                *started_at,
+                thinking_started,
+                thinking_duration,
+                finished_duration,
+            );
+            *cache = None;
             updated = true;
         }
         if updated {
@@ -786,14 +766,19 @@ impl CircuitBuffer {
             dirty_from = Some(dirty_from.map_or(self.entries.len(), |p| p.min(self.entries.len())));
         }
         if dirty_from != Some(0) {
-            for &(idx, ref prev_label) in &self.render_cache.live_timers {
-                if dirty_from.is_some_and(|d| idx >= d) {
-                    continue;
-                }
-                let cur_label = live_entry_timer_label(self.entries.get(idx));
-                if cur_label.as_deref() != Some(prev_label.as_str()) {
-                    dirty_from = Some(dirty_from.map_or(idx, |p| p.min(idx)));
-                }
+            dirty_from = self.earliest_stale_live_timer(dirty_from);
+        }
+        dirty_from
+    }
+
+    fn earliest_stale_live_timer(&self, mut dirty_from: Option<usize>) -> Option<usize> {
+        for &(idx, ref prev_label) in &self.render_cache.live_timers {
+            if dirty_from.is_some_and(|d| idx >= d) {
+                continue;
+            }
+            let cur_label = live_entry_timer_label(self.entries.get(idx));
+            if cur_label.as_deref() != Some(prev_label.as_str()) {
+                dirty_from = Some(dirty_from.map_or(idx, |p| p.min(idx)));
             }
         }
         dirty_from
@@ -1362,6 +1347,106 @@ fn split_code_blocks(text: &str) -> Vec<AnswerSegment<'_>> {
     segments
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Direct mutable references to Entry::Reply fields keep stream_chunk allocation-free"
+)]
+fn apply_stream_chunk(
+    chunk: StreamChunk,
+    streaming: &mut bool,
+    thinking: &mut String,
+    answer: &mut String,
+    started_at: Instant,
+    thinking_started: &mut Option<Instant>,
+    thinking_duration: &mut Option<Duration>,
+    finished_duration: &mut Option<Duration>,
+) {
+    match chunk {
+        StreamChunk::Thinking(text) => {
+            thinking_started.get_or_insert_with(Instant::now);
+            thinking.push_str(&text);
+        }
+        StreamChunk::Text(text) => {
+            finish_thinking_timer(thinking_duration, *thinking_started);
+            answer.push_str(&text);
+        }
+        StreamChunk::Done => {
+            *streaming = false;
+            finish_thinking_timer(thinking_duration, *thinking_started);
+            if finished_duration.is_none() {
+                *finished_duration = Some(started_at.elapsed());
+            }
+        }
+    }
+}
+
+fn finish_thinking_timer(
+    thinking_duration: &mut Option<Duration>,
+    thinking_started: Option<Instant>,
+) {
+    if thinking_duration.is_none()
+        && let Some(ts) = thinking_started
+    {
+        *thinking_duration = Some(ts.elapsed());
+    }
+}
+
+fn render_markdown_segment(
+    md_lines: &[&str],
+    max_w: usize,
+    palette: &Palette,
+    color: bool,
+    out: &mut Vec<RenderedLine>,
+) {
+    let text = md_lines.join("\n");
+    let opts = RenderOptions::new(palette.clone(), Some(max_w.to_string()), false, color);
+    let Ok(mut md) = MarkdownRender::init(opts) else {
+        for raw in md_lines {
+            out.extend(wrap_line_rendered(
+                RatLine::from(raw.to_string()),
+                max_w,
+                0,
+                WrapJoin::Newline,
+            ));
+        }
+        return;
+    };
+    for item in md.render_styled_wrapped(&text) {
+        let rat = to_ratatui_lines(&[item.line], palette, color)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        if item.chrome_only {
+            for r in wrap_line(rat, max_w) {
+                out.push(RenderedLine::chrome(r));
+            }
+        } else {
+            out.extend(wrap_line_rendered(
+                rat,
+                max_w,
+                item.content_start,
+                item.wrap_join,
+            ));
+        }
+    }
+}
+
+fn paint_code_box_spans(
+    spans: Vec<RatSpan<'static>>,
+    bg: Option<ratatui::style::Color>,
+) -> Vec<RatSpan<'static>> {
+    let Some(bg) = bg else {
+        return spans;
+    };
+    spans
+        .into_iter()
+        .map(|mut span| {
+            span.style = span.style.bg(bg);
+            span
+        })
+        .collect()
+}
+
 fn render_markdown_with_code_boxes(
     answer: &str,
     max_w: usize,
@@ -1372,42 +1457,7 @@ fn render_markdown_with_code_boxes(
     for segment in split_code_blocks(answer) {
         match segment {
             AnswerSegment::Markdown(md_lines) => {
-                let text = md_lines.join("\n");
-                let opts =
-                    RenderOptions::new(palette.clone(), Some(max_w.to_string()), false, color);
-                match MarkdownRender::init(opts) {
-                    Ok(mut md) => {
-                        let styled = md.render_styled_wrapped(&text);
-                        for item in styled {
-                            let rat = to_ratatui_lines(&[item.line], palette, color)
-                                .into_iter()
-                                .next()
-                                .unwrap_or_default();
-                            if item.chrome_only {
-                                for r in wrap_line(rat, max_w) {
-                                    out.push(RenderedLine::chrome(r));
-                                }
-                            } else {
-                                out.extend(wrap_line_rendered(
-                                    rat,
-                                    max_w,
-                                    item.content_start,
-                                    item.wrap_join,
-                                ));
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        for raw in md_lines {
-                            out.extend(wrap_line_rendered(
-                                RatLine::from(raw.to_string()),
-                                max_w,
-                                0,
-                                WrapJoin::Newline,
-                            ));
-                        }
-                    }
-                }
+                render_markdown_segment(&md_lines, max_w, palette, color, out);
             }
             AnswerSegment::CodeBlock {
                 lang,
@@ -1446,12 +1496,7 @@ fn push_code_box_body(
             let pad = inner_w.saturating_sub(w);
             let mut spans = Vec::with_capacity(wrapped.spans.len() + 3);
             spans.push(RatSpan::styled("│ ", border_style));
-            for mut span in wrapped.spans {
-                if let Some(bg) = fill_style.bg {
-                    span.style = span.style.bg(bg);
-                }
-                spans.push(span);
-            }
+            spans.extend(paint_code_box_spans(wrapped.spans, fill_style.bg));
             if pad > 0 {
                 spans.push(RatSpan::styled(" ".repeat(pad), fill_style));
             }
@@ -1945,6 +1990,47 @@ fn render_user_block(
 /// Word-wraps plain text to lines of at most `max_width` display cells, preserving
 /// leading indentation, falling back to character breaks for overlong words, and
 /// recording how each wrapped line rejoins its predecessor on copy.
+fn break_wrapped_word(
+    ch: char,
+    lines: &mut Vec<(String, WrapJoin)>,
+    current: &mut String,
+    current_w: &mut usize,
+    last_space_byte: &mut Option<usize>,
+    current_join: &mut WrapJoin,
+) -> bool {
+    if let Some(split_at) = last_space_byte.take() {
+        let tail = current[split_at..].trim_start().to_string();
+        let head = current[..split_at].trim_end().to_string();
+        lines.push((head, *current_join));
+        *current_join = WrapJoin::Space;
+        *current = tail;
+        *current_w = display_width(current);
+        return ch.is_whitespace() && current.is_empty();
+    }
+    lines.push((std::mem::take(current), *current_join));
+    *current_w = 0;
+    if ch.is_whitespace() {
+        *current_join = WrapJoin::Space;
+        return true;
+    }
+    *current_join = WrapJoin::Direct;
+    false
+}
+
+fn flush_wrapped_span_break(
+    wrapped: &mut Vec<RatLine<'static>>,
+    current: &mut Vec<RatSpan<'static>>,
+    chunk: &mut String,
+    style: RatStyle,
+    col: &mut usize,
+) {
+    if !chunk.is_empty() {
+        current.push(RatSpan::styled(std::mem::take(chunk), style));
+    }
+    wrapped.push(RatLine::from(std::mem::take(current)));
+    *col = 0;
+}
+
 fn wrap_plain_text_joined(text: &str, max_width: usize) -> Vec<(String, WrapJoin)> {
     let max_width = max_width.max(1);
     if text.is_empty() || display_width(text) <= max_width {
@@ -1958,26 +2044,18 @@ fn wrap_plain_text_joined(text: &str, max_width: usize) -> Vec<(String, WrapJoin
 
     for ch in text.chars() {
         let w = ch.width().unwrap_or(0);
-        if current_w + w > max_width && current_w > 0 {
-            if let Some(split_at) = last_space_byte.take() {
-                let tail = current[split_at..].trim_start().to_string();
-                let head = current[..split_at].trim_end().to_string();
-                lines.push((head, current_join));
-                current_join = WrapJoin::Space;
-                current = tail;
-                current_w = display_width(&current);
-                if ch.is_whitespace() && current.is_empty() {
-                    continue;
-                }
-            } else {
-                lines.push((std::mem::take(&mut current), current_join));
-                current_w = 0;
-                if ch.is_whitespace() {
-                    current_join = WrapJoin::Space;
-                    continue;
-                }
-                current_join = WrapJoin::Direct;
-            }
+        if current_w + w > max_width
+            && current_w > 0
+            && break_wrapped_word(
+                ch,
+                &mut lines,
+                &mut current,
+                &mut current_w,
+                &mut last_space_byte,
+                &mut current_join,
+            )
+        {
+            continue;
         }
         if ch.is_whitespace() && !current.trim().is_empty() {
             last_space_byte = Some(current.len());
@@ -2045,11 +2123,7 @@ pub(crate) fn wrap_line(line: RatLine<'static>, max_width: usize) -> Vec<RatLine
         for ch in span.content.chars() {
             let w = ch.width().unwrap_or(0);
             if col + w > max_width && col > 0 {
-                if !chunk.is_empty() {
-                    current.push(RatSpan::styled(std::mem::take(&mut chunk), style));
-                }
-                wrapped.push(RatLine::from(std::mem::take(&mut current)));
-                col = 0;
+                flush_wrapped_span_break(&mut wrapped, &mut current, &mut chunk, style, &mut col);
             }
             chunk.push(ch);
             col += w;

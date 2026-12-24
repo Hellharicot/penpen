@@ -67,6 +67,12 @@ impl ReplyRenderer for TerminalRenderer {
     }
 }
 
+fn write_activity_summary(dir: &std::path::Path) {
+    if let Err(err) = crate::infra::harness::logs::activity::write_summary(dir) {
+        log::warn!("Could not write chat activity summary: {err:#}");
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     ui_port::set_ui(Box::new(Terminal));
@@ -83,11 +89,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(Command::Acp) = cli.command {
         setup_logger()?;
-        let write_summary = Arc::new(|dir: &std::path::Path| {
-            if let Err(err) = crate::infra::harness::logs::activity::write_summary(dir) {
-                log::warn!("Could not write chat activity summary: {err:#}");
-            }
-        });
+        let write_summary = Arc::new(write_activity_summary);
         let served =
             crate::infra::acp::serve(Arc::new(HarnessTools::default()), write_summary).await;
         // They would outlive PenPen.

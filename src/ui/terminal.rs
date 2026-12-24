@@ -46,6 +46,15 @@ pub fn poll_abort_signal(abort_signal: &AbortSignal) -> Result<bool> {
 /// The terminal, as PenPen has always used it: lines printed, and inquire to ask.
 pub struct Terminal;
 
+fn print_tool_detail(detail: &str) {
+    if detail.is_empty() {
+        return;
+    }
+    for line in detail.split('\n') {
+        println!("{}", paint(Role::Dim, &format!("  │ {line}")));
+    }
+}
+
 impl Ui for Terminal {
     fn show(&self, message: Message) {
         match message {
@@ -70,11 +79,7 @@ impl Ui for Terminal {
             Message::Hello(lines) => mascot::draw_hello(&lines),
             Message::ToolCall { name, detail } | Message::HistoryToolCall { name, detail, .. } => {
                 println!("{}", paint(Role::Dim, &format!("{TOOLS} {name}")));
-                if !detail.is_empty() {
-                    for line in detail.split('\n') {
-                        println!("{}", paint(Role::Dim, &format!("  │ {line}")));
-                    }
-                }
+                print_tool_detail(&detail);
             }
             Message::HistoryUser { text, compressed } => {
                 let line = format!(">> {text}");

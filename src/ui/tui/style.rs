@@ -90,40 +90,83 @@ pub fn to_ratatui_lines(lines: &[Line], palette: &Palette, color: bool) -> Vec<R
 /// escape codes into the TUI buffer.
 pub fn ansi_to_lines(text: &str) -> Vec<RatLine<'static>> {
     let mut current_style = RatStyle::default();
-    let mut lines = Vec::new();
-    for raw_line in text.split('\n') {
-        let raw_line = raw_line.trim_end_matches('\r');
-        let mut spans: Vec<RatSpan<'static>> = Vec::new();
-        let mut chunk = String::new();
-        let mut chars = raw_line.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' && chars.peek() == Some(&'[') {
-                chars.next();
-                let mut params = String::new();
-                let mut final_byte = None;
-                for ch in chars.by_ref() {
-                    if ch.is_ascii_alphabetic() || ch == '~' {
-                        final_byte = Some(ch);
-                        break;
-                    }
-                    params.push(ch);
-                }
-                if final_byte == Some('m') {
-                    if !chunk.is_empty() {
-                        spans.push(RatSpan::styled(std::mem::take(&mut chunk), current_style));
-                    }
-                    apply_sgr(&mut current_style, &params);
-                }
-            } else {
-                chunk.push(c);
-            }
+    text.split('\n')
+        .map(|raw_line| parse_ansi_line(raw_line.trim_end_matches('\r'), &mut current_style))
+        .collect()
+}
+
+fn parse_ansi_line(raw_line: &str, current_style: &mut RatStyle) -> RatLine<'static> {
+    let mut spans: Vec<RatSpan<'static>> = Vec::new();
+    let mut chunk = String::new();
+    let mut chars = raw_line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            flush_sgr_sequence(&mut chars, &mut chunk, &mut spans, current_style);
+        } else {
+            chunk.push(c);
         }
-        if !chunk.is_empty() {
-            spans.push(RatSpan::styled(chunk, current_style));
-        }
-        lines.push(RatLine::from(spans));
     }
-    lines
+    if !chunk.is_empty() {
+        spans.push(RatSpan::styled(chunk, *current_style));
+    }
+    RatLine::from(spans)
+}
+
+fn flush_sgr_sequence(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    chunk: &mut String,
+    spans: &mut Vec<RatSpan<'static>>,
+    current_style: &mut RatStyle,
+) {
+    let Some(params) = consume_sgr_params(chars) else {
+        return;
+    };
+    if !chunk.is_empty() {
+        spans.push(RatSpan::styled(std::mem::take(chunk), *current_style));
+    }
+    apply_sgr(current_style, &params);
+}
+
+fn consume_sgr_params(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    let mut params = String::new();
+    for ch in chars.by_ref() {
+        if ch.is_ascii_alphabetic() || ch == '~' {
+            return (ch == 'm').then_some(params);
+        }
+        params.push(ch);
+    }
+    None
+}
+
+fn apply_extended_color(style: &mut RatStyle, codes: &[u16], i: &mut usize, is_fg: bool) {
+    let Some(&mode) = codes.get(*i + 1) else {
+        return;
+    };
+    let color = match mode {
+        5 => {
+            let Some(&n) = codes.get(*i + 2) else {
+                return;
+            };
+            *i += 2;
+            to_ratatui_color(Color::Ansi(n as u8))
+        }
+        2 => {
+            let (Some(&r), Some(&g), Some(&b)) =
+                (codes.get(*i + 2), codes.get(*i + 3), codes.get(*i + 4))
+            else {
+                return;
+            };
+            *i += 4;
+            RatColor::Rgb(r as u8, g as u8, b as u8)
+        }
+        _ => return,
+    };
+    *style = if is_fg {
+        style.fg(color)
+    } else {
+        style.bg(color)
+    };
 }
 
 fn apply_sgr(style: &mut RatStyle, params: &str) {
@@ -160,30 +203,7 @@ fn apply_sgr(style: &mut RatStyle, params: &str) {
             }
             38 | 48 => {
                 let is_fg = codes[i] == 38;
-                if let Some(&mode) = codes.get(i + 1) {
-                    if mode == 5
-                        && let Some(&n) = codes.get(i + 2)
-                    {
-                        let color = to_ratatui_color(Color::Ansi(n as u8));
-                        *style = if is_fg {
-                            style.fg(color)
-                        } else {
-                            style.bg(color)
-                        };
-                        i += 2;
-                    } else if mode == 2
-                        && let (Some(&r), Some(&g), Some(&b)) =
-                            (codes.get(i + 2), codes.get(i + 3), codes.get(i + 4))
-                    {
-                        let color = RatColor::Rgb(r as u8, g as u8, b as u8);
-                        *style = if is_fg {
-                            style.fg(color)
-                        } else {
-                            style.bg(color)
-                        };
-                        i += 4;
-                    }
-                }
+                apply_extended_color(style, &codes, &mut i, is_fg);
             }
             _ => {}
         }

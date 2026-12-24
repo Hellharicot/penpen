@@ -42,16 +42,8 @@ pub async fn render_stream(
         rx
     } else {
         let (tx, rx2) = tokio::sync::mpsc::unbounded_channel();
-        let mut rx = rx;
         tokio::spawn(async move {
-            let mut split = SplitThinking::default();
-            while let Some(event) = rx.recv().await {
-                for event in split.split(event) {
-                    if !matches!(event, SseEvent::Thinking(_)) && tx.send(event).is_err() {
-                        return;
-                    }
-                }
-            }
+            drop_thinking_events(rx, tx).await;
         });
         rx2
     };
@@ -63,6 +55,40 @@ pub async fn render_stream(
         raw_stream(rx, &abort_signal).await
     };
     ret.map_err(|err| err.context("Failed to reader stream"))
+}
+
+async fn drop_thinking_events(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<SseEvent>,
+    tx: tokio::sync::mpsc::UnboundedSender<SseEvent>,
+) {
+    let mut split = SplitThinking::default();
+    while let Some(event) = rx.recv().await {
+        for event in split.split(event) {
+            if !matches!(event, SseEvent::Thinking(_)) && tx.send(event).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+fn print_rendered_lines(writer: &mut impl Write, lines: Vec<String>) -> Result<()> {
+    for rendered in lines {
+        queue!(writer, style::Print(raw_lines(&rendered)))?;
+    }
+    Ok(())
+}
+
+fn finish_markdown_buffer(
+    writer: &mut impl Write,
+    render: &mut MarkdownRender,
+    buffer: &str,
+) -> Result<()> {
+    if !buffer.is_empty() {
+        print_rendered_lines(writer, render.render_line(buffer))?;
+    }
+    print_rendered_lines(writer, render.flush())?;
+    writer.flush()?;
+    Ok(())
 }
 
 /// Streams every SSE event to the active TUI via `utils::ui`, preserving thinking vs text
@@ -226,20 +252,13 @@ async fn markdown_stream_inner(
             erase(writer, shown_rows)?;
             while let Some(end) = buffer.find('\n') {
                 let line: String = buffer.drain(..=end).collect();
-                for rendered in render.render_line(line.trim_end_matches(['\n', '\r'])) {
-                    queue!(writer, style::Print(raw_lines(&rendered)))?;
-                }
+                print_rendered_lines(
+                    writer,
+                    render.render_line(line.trim_end_matches(['\n', '\r'])),
+                )?;
             }
             if is_done {
-                if !buffer.is_empty() {
-                    for rendered in render.render_line(&buffer) {
-                        queue!(writer, style::Print(raw_lines(&rendered)))?;
-                    }
-                }
-                for rendered in render.flush() {
-                    queue!(writer, style::Print(raw_lines(&rendered)))?;
-                }
-                writer.flush()?;
+                finish_markdown_buffer(writer, render, &buffer)?;
                 shown_rows = 0;
                 break 'outer;
             }

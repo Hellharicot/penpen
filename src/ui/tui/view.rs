@@ -1599,12 +1599,13 @@ fn push_wrapped_field(
         }
         for chunk in chunks {
             if is_first {
-                let mut spans = vec![RatSpan::raw(indent.to_string())];
-                if !label.is_empty() {
-                    spans.push(RatSpan::styled(label.to_string(), label_style));
-                }
-                spans.push(RatSpan::styled(chunk, value_style));
-                out.push(RatLine::from(spans));
+                out.push(first_field_line(
+                    indent,
+                    label,
+                    label_style,
+                    chunk,
+                    value_style,
+                ));
                 is_first = false;
             } else {
                 out.push(RatLine::from(vec![
@@ -1616,10 +1617,23 @@ fn push_wrapped_field(
     }
 }
 
+fn first_field_line(
+    indent: &str,
+    label: &str,
+    label_style: RatStyle,
+    chunk: String,
+    value_style: RatStyle,
+) -> RatLine<'static> {
+    let mut spans = vec![RatSpan::raw(indent.to_string())];
+    if !label.is_empty() {
+        spans.push(RatSpan::styled(label.to_string(), label_style));
+    }
+    spans.push(RatSpan::styled(chunk, value_style));
+    RatLine::from(spans)
+}
+
 /// Word-wraps `text` into display-cell chunks without ever dropping characters.
 fn wrap_text_cells(text: &str, first_w: usize, cont_w: usize) -> Vec<String> {
-    use unicode_width::UnicodeWidthChar;
-
     let first_w = first_w.max(1);
     let cont_w = cont_w.max(1);
     let trimmed = text.trim();
@@ -1633,52 +1647,54 @@ fn wrap_text_cells(text: &str, first_w: usize, cont_w: usize) -> Vec<String> {
 
     for word in trimmed.split_whitespace() {
         let w_cells = word.width();
-        if cur.is_empty() {
-            if w_cells <= limit {
-                cur.push_str(word);
-                cur_w = w_cells;
-            } else {
-                // Hard-break an oversized token across lines so nothing is ever truncated.
-                for ch in word.chars() {
-                    let cw = ch.width().unwrap_or(0);
-                    if cur_w + cw > limit && !cur.is_empty() {
-                        rows.push(std::mem::take(&mut cur));
-                        cur_w = 0;
-                        limit = cont_w;
-                    }
-                    cur.push(ch);
-                    cur_w += cw;
-                }
-            }
-        } else if cur_w + 1 + w_cells <= limit {
+        if !cur.is_empty() && cur_w + 1 + w_cells <= limit {
             cur.push(' ');
             cur.push_str(word);
             cur_w += 1 + w_cells;
-        } else {
+            continue;
+        }
+        if !cur.is_empty() {
             rows.push(std::mem::take(&mut cur));
             cur_w = 0;
             limit = cont_w;
-            if w_cells <= limit {
-                cur.push_str(word);
-                cur_w = w_cells;
-            } else {
-                for ch in word.chars() {
-                    let cw = ch.width().unwrap_or(0);
-                    if cur_w + cw > limit && !cur.is_empty() {
-                        rows.push(std::mem::take(&mut cur));
-                        cur_w = 0;
-                        limit = cont_w;
-                    }
-                    cur.push(ch);
-                    cur_w += cw;
-                }
-            }
         }
+        push_word_or_hard_break(
+            word, w_cells, &mut rows, &mut cur, &mut cur_w, &mut limit, cont_w,
+        );
     }
     if !cur.is_empty() {
         rows.push(cur);
     }
     rows
+}
+
+fn push_word_or_hard_break(
+    word: &str,
+    w_cells: usize,
+    rows: &mut Vec<String>,
+    cur: &mut String,
+    cur_w: &mut usize,
+    limit: &mut usize,
+    cont_w: usize,
+) {
+    use unicode_width::UnicodeWidthChar;
+
+    if w_cells <= *limit {
+        cur.push_str(word);
+        *cur_w = w_cells;
+        return;
+    }
+    // Hard-break an oversized token across lines so nothing is ever truncated.
+    for ch in word.chars() {
+        let cw = ch.width().unwrap_or(0);
+        if *cur_w + cw > *limit && !cur.is_empty() {
+            rows.push(std::mem::take(cur));
+            *cur_w = 0;
+            *limit = cont_w;
+        }
+        cur.push(ch);
+        *cur_w += cw;
+    }
 }
 
 fn truncate_cells(text: &str, max_w: usize) -> String {

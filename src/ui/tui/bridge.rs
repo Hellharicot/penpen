@@ -293,36 +293,40 @@ impl TuiUi {
     pub fn new(handle: TuiHandle) -> Self {
         Self { handle }
     }
+
+    fn show_command_mode(&self, message: &Message) -> bool {
+        match message {
+            Message::Note(kind, text) => {
+                if matches!(
+                    kind,
+                    crate::domain::ui_port::Kind::Warning | crate::domain::ui_port::Kind::Failed
+                ) && crate::ui::mascot::mood() != crate::ui::mascot::Eye::KnockedOut
+                {
+                    crate::ui::mascot::set_mood(crate::ui::mascot::Eye::PokerFace);
+                }
+                self.push_trimmed_notice(text);
+                true
+            }
+            Message::Mood { text, .. } | Message::Text(text) => {
+                self.push_trimmed_notice(text);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn push_trimmed_notice(&self, text: &str) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            self.handle.notice(trimmed.to_string());
+        }
+    }
 }
 
 impl Ui for TuiUi {
     fn show(&self, message: Message) {
-        if is_command_mode() {
-            match &message {
-                Message::Note(kind, text) => {
-                    if matches!(
-                        kind,
-                        crate::domain::ui_port::Kind::Warning
-                            | crate::domain::ui_port::Kind::Failed
-                    ) && crate::ui::mascot::mood() != crate::ui::mascot::Eye::KnockedOut
-                    {
-                        crate::ui::mascot::set_mood(crate::ui::mascot::Eye::PokerFace);
-                    }
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        self.handle.notice(trimmed.to_string());
-                    }
-                    return;
-                }
-                Message::Mood { text, .. } | Message::Text(text) => {
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        self.handle.notice(trimmed.to_string());
-                    }
-                    return;
-                }
-                _ => {}
-            }
+        if is_command_mode() && self.show_command_mode(&message) {
+            return;
         }
         self.handle.show(self.handle.current_circuit(), message);
     }
@@ -694,17 +698,22 @@ mod tests {
         assert_eq!(waiter.join().unwrap(), None);
     }
 
+    fn handle_next_suspend(rx: &mut tokio::sync::mpsc::UnboundedReceiver<TuiEvent>) -> bool {
+        if let Some(TuiEvent::Suspend { ready, resume }) = rx.blocking_recv() {
+            ready.send(()).unwrap();
+            resume.recv().unwrap();
+            return true;
+        }
+        false
+    }
+
     #[test]
     fn suspend_for_hands_off_and_resumes_even_on_panic() {
         let (handle, mut rx) = TuiHandle::channel();
         let responder = std::thread::spawn(move || {
             let mut resumed = 0;
             for _ in 0..2 {
-                if let Some(TuiEvent::Suspend { ready, resume }) = rx.blocking_recv() {
-                    ready.send(()).unwrap();
-                    resume.recv().unwrap();
-                    resumed += 1;
-                }
+                resumed += usize::from(handle_next_suspend(&mut rx));
             }
             resumed
         });

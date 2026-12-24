@@ -264,7 +264,7 @@ impl ChatTabWorker {
         handle: TuiHandle,
         action_tx: UnboundedSender<UserAction>,
     ) -> Result<Self> {
-        let (tx, mut rx) = unbounded_channel::<TabWork>();
+        let (tx, rx) = unbounded_channel::<TabWork>();
         let worker_cfg = config.clone();
         let worker_abort = abort_signal.clone();
         let busy = Arc::new(AtomicBool::new(false));
@@ -281,52 +281,15 @@ impl ChatTabWorker {
                     handle.error(CircuitId::Chat(id), "Unable to start chat tab worker");
                     return;
                 };
-                runtime.block_on(async move {
-                    while let Some(work) = rx.recv().await {
-                        match work {
-                            TabWork::OpenFiles => {
-                                worker_abort.reset();
-                                if let Err(err) =
-                                    worker_cfg.manage_attachments(worker_abort.clone()).await
-                                {
-                                    render_error(err);
-                                }
-                            }
-                            TabWork::Submit(line) => {
-                                worker_abort.reset();
-                                mascot::set_mood(mascot::Eye::Open);
-                                worker_busy.store(true, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Chat(id), true);
-                                let result = worker_cfg
-                                    .run_repl_command_flow(worker_abort.clone(), &line)
-                                    .await;
-                                let flow = match result {
-                                    Ok(flow) => Some(flow),
-                                    Err(err) => {
-                                        if worker_abort.aborted_ctrlc()
-                                            && err.to_string().to_lowercase().starts_with("aborted")
-                                        {
-                                            say!(Dim, "Interrupted.");
-                                        } else {
-                                            render_error(err);
-                                            show!();
-                                        }
-                                        None
-                                    }
-                                };
-                                worker_busy.store(false, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Chat(id), false);
-                                if let Some(flow) = flow
-                                    && let Some(action) = quit_action_for_flow(flow)
-                                {
-                                    // The coordinator owns shutdown; a quit-requesting worker
-                                    // remains alive until the committed transaction stops it.
-                                    let _ = action_tx.send(action);
-                                }
-                            }
-                        }
-                    }
-                });
+                runtime.block_on(run_tab_worker_loop(
+                    rx,
+                    id,
+                    worker_cfg,
+                    worker_abort,
+                    worker_busy,
+                    handle,
+                    action_tx,
+                ));
             })?;
         Ok(Self {
             id,
@@ -463,7 +426,7 @@ impl CodeWorker {
         action_tx: UnboundedSender<UserAction>,
         harness: Arc<dyn TuiHarness>,
     ) -> Result<Self> {
-        let (tx, mut rx) = unbounded_channel::<CodeWork>();
+        let (tx, rx) = unbounded_channel::<CodeWork>();
         let worker_abort = abort_signal.clone();
         let busy = Arc::new(AtomicBool::new(false));
         let worker_busy = busy.clone();
@@ -477,62 +440,16 @@ impl CodeWorker {
                     handle.error(CircuitId::Design, "Unable to start CODE mode worker");
                     return;
                 };
-                runtime.block_on(async move {
-                    while let Some(work) = rx.recv().await {
-                        match work {
-                            CodeWork::OpenFiles => {
-                                worker_abort.reset();
-                                if let Err(err) =
-                                    config.manage_attachments(worker_abort.clone()).await
-                                {
-                                    render_error(err);
-                                }
-                            }
-                            CodeWork::EnterDev { from_chat_tab } => {
-                                worker_abort.reset();
-                                mascot::set_mood(mascot::Eye::Open);
-                                worker_busy.store(true, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Design, true);
-                                run_code_enter_dev(
-                                    &config,
-                                    &worker_abort,
-                                    &registry,
-                                    &handle,
-                                    &harness,
-                                    from_chat_tab,
-                                )
-                                .await;
-                                worker_busy.store(false, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Design, false);
-                            }
-                            CodeWork::FirstMessage(text) => {
-                                worker_abort.reset();
-                                mascot::set_mood(mascot::Eye::Open);
-                                worker_busy.store(true, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Design, true);
-                                if let Err(err) =
-                                    config.send_message(worker_abort.clone(), &text).await
-                                {
-                                    render_error(err);
-                                }
-                                show!();
-                                worker_busy.store(false, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Design, false);
-                            }
-                            CodeWork::Submit(line) => {
-                                run_code_submit(
-                                    &config,
-                                    &worker_abort,
-                                    &worker_busy,
-                                    &handle,
-                                    &action_tx,
-                                    &line,
-                                )
-                                .await;
-                            }
-                        }
-                    }
-                });
+                runtime.block_on(run_code_worker_loop(
+                    rx,
+                    config,
+                    worker_abort,
+                    worker_busy,
+                    registry,
+                    handle,
+                    action_tx,
+                    harness,
+                ));
             })?;
         Ok(Self {
             abort_signal,
@@ -698,26 +615,247 @@ struct RunnerCoordinator {
     tab1_needs_start: bool,
 }
 
+async fn run_tab_worker_loop(
+    mut rx: UnboundedReceiver<TabWork>,
+    id: ChatTabId,
+    worker_cfg: Arc<dyn TuiContext>,
+    worker_abort: AbortSignal,
+    worker_busy: Arc<AtomicBool>,
+    handle: TuiHandle,
+    action_tx: UnboundedSender<UserAction>,
+) {
+    while let Some(work) = rx.recv().await {
+        run_tab_work(
+            work,
+            id,
+            &worker_cfg,
+            &worker_abort,
+            &worker_busy,
+            &handle,
+            &action_tx,
+        )
+        .await;
+    }
+}
+
+async fn run_tab_work(
+    work: TabWork,
+    id: ChatTabId,
+    worker_cfg: &Arc<dyn TuiContext>,
+    worker_abort: &AbortSignal,
+    worker_busy: &Arc<AtomicBool>,
+    handle: &TuiHandle,
+    action_tx: &UnboundedSender<UserAction>,
+) {
+    match work {
+        TabWork::OpenFiles => {
+            worker_abort.reset();
+            if let Err(err) = worker_cfg.manage_attachments(worker_abort.clone()).await {
+                render_error(err);
+            }
+        }
+        TabWork::Submit(line) => {
+            worker_abort.reset();
+            mascot::set_mood(mascot::Eye::Open);
+            worker_busy.store(true, Ordering::SeqCst);
+            handle.set_busy(CircuitId::Chat(id), true);
+            let result = worker_cfg
+                .run_repl_command_flow(worker_abort.clone(), &line)
+                .await;
+            let flow = match result {
+                Ok(flow) => Some(flow),
+                Err(err) => {
+                    if worker_abort.aborted_ctrlc()
+                        && err.to_string().to_lowercase().starts_with("aborted")
+                    {
+                        say!(Dim, "Interrupted.");
+                    } else {
+                        render_error(err);
+                        show!();
+                    }
+                    None
+                }
+            };
+            worker_busy.store(false, Ordering::SeqCst);
+            handle.set_busy(CircuitId::Chat(id), false);
+            if let Some(flow) = flow {
+                send_quit_action(action_tx, flow);
+            }
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Passes the CODE worker handles explicitly without allocating a wrapper struct per task"
+)]
+async fn run_code_worker_loop(
+    mut rx: UnboundedReceiver<CodeWork>,
+    config: Arc<dyn TuiContext>,
+    worker_abort: AbortSignal,
+    worker_busy: Arc<AtomicBool>,
+    registry: Arc<RwLock<TabRegistry>>,
+    handle: TuiHandle,
+    action_tx: UnboundedSender<UserAction>,
+    harness: Arc<dyn TuiHarness>,
+) {
+    while let Some(work) = rx.recv().await {
+        run_code_work(
+            work,
+            &config,
+            &worker_abort,
+            &worker_busy,
+            &registry,
+            &handle,
+            &action_tx,
+            &harness,
+        )
+        .await;
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Passes the CODE worker handles explicitly without allocating a wrapper struct per task"
+)]
+async fn run_code_work(
+    work: CodeWork,
+    config: &Arc<dyn TuiContext>,
+    worker_abort: &AbortSignal,
+    worker_busy: &Arc<AtomicBool>,
+    registry: &Arc<RwLock<TabRegistry>>,
+    handle: &TuiHandle,
+    action_tx: &UnboundedSender<UserAction>,
+    harness: &Arc<dyn TuiHarness>,
+) {
+    match work {
+        CodeWork::OpenFiles => {
+            worker_abort.reset();
+            if let Err(err) = config.manage_attachments(worker_abort.clone()).await {
+                render_error(err);
+            }
+        }
+        CodeWork::EnterDev { from_chat_tab } => {
+            worker_abort.reset();
+            mascot::set_mood(mascot::Eye::Open);
+            worker_busy.store(true, Ordering::SeqCst);
+            handle.set_busy(CircuitId::Design, true);
+            run_code_enter_dev(
+                config,
+                worker_abort,
+                registry,
+                handle,
+                harness,
+                from_chat_tab,
+            )
+            .await;
+            worker_busy.store(false, Ordering::SeqCst);
+            handle.set_busy(CircuitId::Design, false);
+        }
+        CodeWork::FirstMessage(text) => {
+            worker_abort.reset();
+            mascot::set_mood(mascot::Eye::Open);
+            worker_busy.store(true, Ordering::SeqCst);
+            handle.set_busy(CircuitId::Design, true);
+            if let Err(err) = config.send_message(worker_abort.clone(), &text).await {
+                render_error(err);
+            }
+            show!();
+            worker_busy.store(false, Ordering::SeqCst);
+            handle.set_busy(CircuitId::Design, false);
+        }
+        CodeWork::Submit(line) => {
+            run_code_submit(config, worker_abort, worker_busy, handle, action_tx, &line).await;
+        }
+    }
+}
+
+fn remove_chat_tab_from_registry(reg: &mut TabRegistry, id: ChatTabId) {
+    let Some(rpos) = reg.chat_tabs.iter().position(|(tid, _, _)| *tid == id) else {
+        return;
+    };
+    reg.chat_tabs.remove(rpos);
+    if reg.active_chat_tab == id {
+        let next_idx = rpos.saturating_sub(1).min(reg.chat_tabs.len() - 1);
+        reg.active_chat_tab = reg.chat_tabs[next_idx].0;
+    }
+}
+
+fn send_quit_action(action_tx: &UnboundedSender<UserAction>, flow: TuiFlow) {
+    if let Some(action) = quit_action_for_flow(flow) {
+        // The coordinator owns shutdown; a quit-requesting worker
+        // remains alive until the committed transaction stops it.
+        let _ = action_tx.send(action);
+    }
+}
+
+fn start_first_chat_tab(registry: &Arc<RwLock<TabRegistry>>) {
+    let Some(tab1_cfg) = registry.read().config_for(FIRST_CHAT_TAB) else {
+        return;
+    };
+    let _ = tab1_cfg.apply_start();
+    bridge::with_chat_tab(FIRST_CHAT_TAB, || {
+        tab1_cfg.replay_non_empty_session(false);
+    });
+}
+
+fn refresh_status_if_unlocked(
+    registry: &Arc<RwLock<TabRegistry>>,
+    harness: &dyn TuiHarness,
+    app: &mut TuiApp,
+) {
+    let Some(reg) = registry.try_read() else {
+        return;
+    };
+    if let Some(snapshot) = try_read_status_snapshot(&reg, harness) {
+        app.set_status(snapshot);
+    } else {
+        let active = reg.active_config();
+        refresh_settings_into_status(&*active, harness, &mut app.status);
+        app.status.is_dev = reg.is_dev;
+        app.status.chat_tab_titles = reg.chat_tab_titles();
+    }
+    let active = reg.active_config();
+    if let Some(tui) = active.settings().tui.try_read() {
+        app.input
+            .set_style(EditStyle::from_config(&tui.keybindings));
+    }
+}
+
 impl RunnerCoordinator {
+    fn handle_submit(&self, target: CircuitId, line: String) {
+        let CircuitId::Chat(cur_id) = target else {
+            self.code_worker.send(CodeWork::Submit(line));
+            return;
+        };
+        if let Some(worker) = self.workers.iter().find(|w| w.id == cur_id) {
+            worker.send(TabWork::Submit(line));
+        } else {
+            self.handle.set_busy(target, false);
+        }
+    }
+
     fn handle_open_files(&self, target: CircuitId) {
         match target {
-            CircuitId::Chat(id) => {
-                if let Some(worker) = self.workers.iter().find(|w| w.id == id) {
-                    if worker.is_busy() {
-                        self.handle.notice(
-                            "Wait for the current reply to finish (or Ctrl+C) before managing files",
-                        );
-                    } else {
-                        worker.send(TabWork::OpenFiles);
-                    }
-                }
-            }
+            CircuitId::Chat(id) => self.open_chat_tab_files(id),
             _ if self.code_worker.is_busy() => {
                 self.handle.notice(
                     "Wait for the current turn to finish (or Ctrl+C) before managing files",
                 );
             }
             _ => self.code_worker.send(CodeWork::OpenFiles),
+        }
+    }
+
+    fn open_chat_tab_files(&self, id: ChatTabId) {
+        let Some(worker) = self.workers.iter().find(|w| w.id == id) else {
+            return;
+        };
+        if worker.is_busy() {
+            self.handle
+                .notice("Wait for the current reply to finish (or Ctrl+C) before managing files");
+        } else {
+            worker.send(TabWork::OpenFiles);
         }
     }
 
@@ -810,13 +948,7 @@ impl RunnerCoordinator {
         }
         {
             let mut reg = self.registry.write();
-            if let Some(rpos) = reg.chat_tabs.iter().position(|(tid, _, _)| *tid == id) {
-                reg.chat_tabs.remove(rpos);
-                if reg.active_chat_tab == id {
-                    let next_idx = rpos.saturating_sub(1).min(reg.chat_tabs.len() - 1);
-                    reg.active_chat_tab = reg.chat_tabs[next_idx].0;
-                }
-            }
+            remove_chat_tab_from_registry(&mut reg, id);
         }
         self.handle.remove_chat_tab(id);
     }
@@ -842,9 +974,7 @@ impl RunnerCoordinator {
             };
             match res {
                 Ok(flow) => {
-                    if let Some(action) = quit_action_for_flow(flow) {
-                        let _ = cmd_action_tx.send(action);
-                    }
+                    send_quit_action(&cmd_action_tx, flow);
                 }
                 Err(err) => {
                     let first = err
@@ -880,12 +1010,7 @@ impl RunnerCoordinator {
         };
         if self.tab1_needs_start {
             self.tab1_needs_start = false;
-            if let Some(tab1_cfg) = self.registry.read().config_for(FIRST_CHAT_TAB) {
-                let _ = tab1_cfg.apply_start();
-                bridge::with_chat_tab(FIRST_CHAT_TAB, || {
-                    tab1_cfg.replay_non_empty_session(false);
-                });
-            }
+            start_first_chat_tab(&self.registry);
         }
         self.handle.select_chat_tab(active_id);
         self.handle.notice(format!(
@@ -1042,17 +1167,7 @@ impl RunnerCoordinator {
                 UserAction::NewChatTab(opt_arg) => self.handle_new_chat_tab(opt_arg),
                 UserAction::CloseChatTab(id) => self.handle_close_chat_tab(id).await,
                 UserAction::Command { target, line } => self.handle_command(target, line),
-                UserAction::Submit { target, line } => {
-                    if let CircuitId::Chat(cur_id) = target {
-                        if let Some(worker) = self.workers.iter().find(|w| w.id == cur_id) {
-                            worker.send(TabWork::Submit(line));
-                        } else {
-                            self.handle.set_busy(target, false);
-                        }
-                    } else {
-                        self.code_worker.send(CodeWork::Submit(line));
-                    }
-                }
+                UserAction::Submit { target, line } => self.handle_submit(target, line),
             }
         }
         None
@@ -1316,6 +1431,25 @@ struct UiLoopCtx<'a> {
 }
 
 impl UiLoopCtx<'_> {
+    fn handle_complete(&mut self, active_cfg: &dyn TuiContext) {
+        let Some((line, byte_pos)) = self.app.input.completion_query() else {
+            return;
+        };
+        let candidates = active_cfg.complete_line(line, byte_pos).unwrap_or_else(|| {
+            self.app
+                .input
+                .fallback_completions(self.app.status.flags, &*self.services.complete_inline_path)
+        });
+        self.app.input.set_completions(candidates);
+        if self.app.input.completion.is_none()
+            && self.app.input.has_active_at_mention()
+            && let Some((line, byte_pos)) = self.app.input.completion_query()
+        {
+            let next = (self.services.complete_at_mention)(line, byte_pos).unwrap_or_default();
+            self.app.input.set_completions_live(next);
+        }
+    }
+
     fn handle_app_command(&mut self, active_cfg: &dyn TuiContext, cmd: AppCommand) -> bool {
         match cmd {
             AppCommand::None => {}
@@ -1327,26 +1461,7 @@ impl UiLoopCtx<'_> {
                 let target = self.app.submit_target();
                 let _ = self.action_tx.send(UserAction::Command { target, line });
             }
-            AppCommand::Complete => {
-                if let Some((line, byte_pos)) = self.app.input.completion_query() {
-                    let candidates =
-                        active_cfg.complete_line(line, byte_pos).unwrap_or_else(|| {
-                            self.app.input.fallback_completions(
-                                self.app.status.flags,
-                                &*self.services.complete_inline_path,
-                            )
-                        });
-                    self.app.input.set_completions(candidates);
-                    if self.app.input.completion.is_none()
-                        && self.app.input.has_active_at_mention()
-                        && let Some((line, byte_pos)) = self.app.input.completion_query()
-                    {
-                        let next =
-                            (self.services.complete_at_mention)(line, byte_pos).unwrap_or_default();
-                        self.app.input.set_completions_live(next);
-                    }
-                }
-            }
+            AppCommand::Complete => self.handle_complete(active_cfg),
             AppCommand::LiveComplete => {
                 if let Some((line, byte_pos)) = self.app.input.completion_query() {
                     let candidates =
@@ -1449,21 +1564,7 @@ fn run_ui_thread(
             let _ = action_tx.send(UserAction::Submit { target, line });
         }
         if need_status_refresh || last_status.elapsed() >= STATUS_REFRESH {
-            if let Some(reg) = registry.try_read() {
-                if let Some(snapshot) = try_read_status_snapshot(&reg, &*services.harness) {
-                    app.set_status(snapshot);
-                } else {
-                    let active = reg.active_config();
-                    refresh_settings_into_status(&*active, &*services.harness, &mut app.status);
-                    app.status.is_dev = reg.is_dev;
-                    app.status.chat_tab_titles = reg.chat_tab_titles();
-                }
-                let active = reg.active_config();
-                if let Some(tui) = active.settings().tui.try_read() {
-                    app.input
-                        .set_style(EditStyle::from_config(&tui.keybindings));
-                }
-            }
+            refresh_status_if_unlocked(&registry, &*services.harness, &mut app);
             last_status = Instant::now();
         }
         app.tick_drag_scroll(Instant::now());

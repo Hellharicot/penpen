@@ -253,24 +253,27 @@ impl BlinkSchedule {
                 self.next_change = now + Duration::from_millis(close_ms);
             } else {
                 self.closed = false;
-                let open_ms = if self.can_double_blink && self.rng.chance(28) {
-                    self.can_double_blink = false;
-                    self.rng.range_u64(130, 230)
-                } else {
-                    self.can_double_blink = true;
-                    let pace = self.rng.next_u64() % 100;
-                    if pace < 28 {
-                        self.rng.range_u64(650, 1750)
-                    } else if pace < 68 {
-                        self.rng.range_u64(2000, 4100)
-                    } else {
-                        self.rng.range_u64(4400, 7400)
-                    }
-                };
+                let open_ms = self.next_open_ms();
                 self.next_change = now + Duration::from_millis(open_ms);
             }
         }
         if self.closed { Eye::Closed } else { Eye::Open }
+    }
+
+    fn next_open_ms(&mut self) -> u64 {
+        if self.can_double_blink && self.rng.chance(28) {
+            self.can_double_blink = false;
+            return self.rng.range_u64(130, 230);
+        }
+        self.can_double_blink = true;
+        let pace = self.rng.next_u64() % 100;
+        if pace < 28 {
+            self.rng.range_u64(650, 1750)
+        } else if pace < 68 {
+            self.rng.range_u64(2000, 4100)
+        } else {
+            self.rng.range_u64(4400, 7400)
+        }
     }
 }
 
@@ -1543,46 +1546,52 @@ fn wrap_speech_words(text: &str, max_width: usize) -> Vec<String> {
 
     for word in text.split_whitespace() {
         let wlen = word.chars().count();
-        if cur_len == 0 {
-            if wlen <= max_width {
-                current.push_str(word);
-                cur_len = wlen;
-            } else {
-                for ch in word.chars() {
-                    if cur_len >= max_width {
-                        lines.push(std::mem::take(&mut current));
-                        cur_len = 0;
-                    }
-                    current.push(ch);
-                    cur_len += 1;
-                }
-            }
-        } else if cur_len + 1 + wlen <= max_width {
+        if cur_len > 0 && cur_len + 1 + wlen <= max_width {
             current.push(' ');
             current.push_str(word);
             cur_len += 1 + wlen;
-        } else {
-            lines.push(std::mem::take(&mut current));
-            if wlen <= max_width {
-                current.push_str(word);
-                cur_len = wlen;
-            } else {
-                cur_len = 0;
-                for ch in word.chars() {
-                    if cur_len >= max_width {
-                        lines.push(std::mem::take(&mut current));
-                        cur_len = 0;
-                    }
-                    current.push(ch);
-                    cur_len += 1;
-                }
-            }
+            continue;
         }
+        if cur_len > 0 {
+            lines.push(std::mem::take(&mut current));
+            cur_len = 0;
+        }
+        push_speech_word(
+            word,
+            wlen,
+            max_width,
+            &mut lines,
+            &mut current,
+            &mut cur_len,
+        );
     }
     if !current.is_empty() || lines.is_empty() {
         lines.push(current);
     }
     lines
+}
+
+fn push_speech_word(
+    word: &str,
+    wlen: usize,
+    max_width: usize,
+    lines: &mut Vec<String>,
+    current: &mut String,
+    cur_len: &mut usize,
+) {
+    if wlen <= max_width {
+        current.push_str(word);
+        *cur_len = wlen;
+        return;
+    }
+    for ch in word.chars() {
+        if *cur_len >= max_width {
+            lines.push(std::mem::take(current));
+            *cur_len = 0;
+        }
+        current.push(ch);
+        *cur_len += 1;
+    }
 }
 
 /// Renders a comic-book framed speech bubble (`┌─┐` / `│ text │` / `└─┘` + `\/` tail)
@@ -2324,42 +2333,82 @@ mod tests {
 
     #[test]
     fn walking_scene_paces_both_directions_with_bubble_inside_canvas() {
+        fn check_step(
+            canvas_w: usize,
+            step: u64,
+            saw_right: &mut bool,
+            saw_left: &mut bool,
+            saw_bubbles: &mut [bool; 3],
+        ) {
+            let elapsed = Duration::from_millis(step * 340);
+            let rows = super::walking_scene(canvas_w, elapsed, Eye::Open);
+            let rendered: Vec<String> = rows
+                .iter()
+                .map(|row| row.iter().map(|(s, _)| s.as_str()).collect::<String>())
+                .collect();
+            for line in &rendered {
+                assert!(
+                    line.chars().count() <= canvas_w,
+                    "row {line:?} exceeded canvas {canvas_w}"
+                );
+            }
+            *saw_right |= rendered[1].contains("( o >");
+            *saw_left |= rendered[1].contains("< o )");
+            saw_bubbles[0] |= rendered[0].contains("(.)");
+            saw_bubbles[1] |= rendered[0].contains("(..)");
+            saw_bubbles[2] |= rendered[0].contains("(...)");
+        }
+
         let mut saw_right = false;
         let mut saw_left = false;
         let mut saw_bubbles = [false; 3];
         for canvas_w in [12usize, 18usize] {
             for step in 0..16 {
-                let elapsed = Duration::from_millis(step * 340);
-                let rows = super::walking_scene(canvas_w, elapsed, Eye::Open);
-                let rendered: Vec<String> = rows
-                    .iter()
-                    .map(|row| row.iter().map(|(s, _)| s.as_str()).collect::<String>())
-                    .collect();
-                for line in &rendered {
-                    assert!(
-                        line.chars().count() <= canvas_w,
-                        "row {line:?} exceeded canvas {canvas_w}"
-                    );
-                }
-                if rendered[1].contains("( o >") {
-                    saw_right = true;
-                }
-                if rendered[1].contains("< o )") {
-                    saw_left = true;
-                }
-                if rendered[0].contains("(.)") {
-                    saw_bubbles[0] = true;
-                }
-                if rendered[0].contains("(..)") {
-                    saw_bubbles[1] = true;
-                }
-                if rendered[0].contains("(...)") {
-                    saw_bubbles[2] = true;
-                }
+                check_step(
+                    canvas_w,
+                    step,
+                    &mut saw_right,
+                    &mut saw_left,
+                    &mut saw_bubbles,
+                );
             }
         }
         assert!(saw_right && saw_left);
         assert!(saw_bubbles.iter().all(|&b| b));
+    }
+
+    fn assert_walk_frame_fits(frame: super::WalkFrame) {
+        for canvas_w in [12usize, 18usize] {
+            for row in super::walking_frame_scene(canvas_w, frame) {
+                let line: String = row.into_iter().map(|(s, _)| s).collect();
+                assert!(
+                    line.chars().count() <= canvas_w,
+                    "walk row {line:?} exceeded canvas {canvas_w}"
+                );
+            }
+        }
+    }
+
+    fn record_walk_transition(
+        frame: super::WalkFrame,
+        seq: &mut Vec<&'static str>,
+        tag: &dyn Fn(super::WalkAction) -> &'static str,
+    ) {
+        if seq.is_empty() || frame.action_elapsed == Duration::ZERO {
+            seq.push(tag(frame.action));
+        }
+    }
+
+    fn record_idle_transition(
+        seq: &mut Vec<&'static str>,
+        durations: &mut Vec<u128>,
+        prev_elapsed: u128,
+        label: &'static str,
+    ) {
+        if !seq.is_empty() {
+            durations.push(prev_elapsed);
+        }
+        seq.push(label);
     }
 
     #[test]
@@ -2383,27 +2432,19 @@ mod tests {
             WalkAction::ShakeHead { .. } => "shake",
         };
 
+        let assert_fits = |frame: super::WalkFrame| {
+            assert_walk_frame_fits(frame);
+        };
+
         let trace = |seed: u64| -> Vec<&'static str> {
             let start = Instant::now();
             let mut sched = WalkSchedule::from_seed(seed, start);
             let mut seq = Vec::new();
             for step in 0..160 {
                 let elapsed = Duration::from_millis(step * 180);
-                let now = start + elapsed;
-                let frame = sched.frame_at(now, elapsed, Eye::Open);
-                if seq.is_empty() || frame.action_elapsed == Duration::ZERO {
-                    seq.push(tag(frame.action));
-                }
-                for canvas_w in [12usize, 18usize] {
-                    let rows = super::walking_frame_scene(canvas_w, frame);
-                    for row in rows {
-                        let line: String = row.into_iter().map(|(s, _)| s).collect();
-                        assert!(
-                            line.chars().count() <= canvas_w,
-                            "walk row {line:?} exceeded canvas {canvas_w}"
-                        );
-                    }
-                }
+                let frame = sched.frame_at(start + elapsed, elapsed, Eye::Open);
+                record_walk_transition(frame, &mut seq, &tag);
+                assert_fits(frame);
             }
             seq
         };
@@ -2478,12 +2519,9 @@ mod tests {
             assert!(maybe_pick_speech_seed(trigger, 0, 0).is_none());
             assert!(maybe_pick_speech_seed(trigger, 100, 99).is_some());
             // 5 speaks for seeds with seed % 100 < 5 and stays silent otherwise.
-            let mut hits = 0usize;
-            for seed in 0..100u64 {
-                if maybe_pick_speech_seed(trigger, 5, seed).is_some() {
-                    hits += 1;
-                }
-            }
+            let hits = (0..100u64)
+                .filter(|&seed| maybe_pick_speech_seed(trigger, 5, seed).is_some())
+                .count();
             assert_eq!(hits, 5, "expected exact 5% hit rate for {trigger:?}");
         }
 
@@ -2802,15 +2840,18 @@ mod tests {
                 pos_offset: 2,
             },
         ];
+        let assert_fits = |canvas_w: usize, frame: IdleFrame| {
+            let rows = super::idle_scene(canvas_w, frame);
+            for line in collect(rows) {
+                assert!(
+                    line.chars().count() <= canvas_w,
+                    "idle row {line:?} exceeded canvas {canvas_w} for {frame:?}"
+                );
+            }
+        };
         for canvas_w in [12usize, 18usize] {
             for frame in samples {
-                let rows = super::idle_scene(canvas_w, frame);
-                for line in collect(rows) {
-                    assert!(
-                        line.chars().count() <= canvas_w,
-                        "idle row {line:?} exceeded canvas {canvas_w} for {frame:?}"
-                    );
-                }
+                assert_fits(canvas_w, frame);
             }
         }
     }
@@ -2832,6 +2873,24 @@ mod tests {
             IdleAction::Sleep => "sleep",
         };
 
+        fn check_idle_frame(
+            frame: super::IdleFrame,
+            seq: &mut Vec<&'static str>,
+            durations: &mut Vec<u128>,
+            prev_elapsed: &mut u128,
+            all_taps_annoyed: &mut bool,
+            tag: &dyn Fn(IdleAction) -> &'static str,
+        ) {
+            if matches!(frame.action, IdleAction::TapFeet { eye, .. } if eye != Eye::Annoyed) {
+                *all_taps_annoyed = false;
+            }
+            let cur_ms = frame.action_elapsed.as_millis();
+            if seq.is_empty() || cur_ms == 0 {
+                record_idle_transition(seq, durations, *prev_elapsed, tag(frame.action));
+            }
+            *prev_elapsed = cur_ms;
+        }
+
         let trace_seed = |seed: u64| -> (Vec<&'static str>, Vec<u128>, bool) {
             let start = Instant::now();
             let mut sched = IdleSchedule::from_seed(seed);
@@ -2841,21 +2900,15 @@ mod tests {
             let mut all_taps_annoyed = true;
             for step in 0..360 {
                 let idle_elapsed = super::IDLE_FIRST_DELAY + Duration::from_millis(step * 200);
-                let now = start + idle_elapsed;
-                let frame = sched.frame_at(now, idle_elapsed, Eye::Open);
-                if let IdleAction::TapFeet { eye, .. } = frame.action
-                    && eye != Eye::Annoyed
-                {
-                    all_taps_annoyed = false;
-                }
-                let cur_ms = frame.action_elapsed.as_millis();
-                if seq.is_empty() || cur_ms == 0 {
-                    if !seq.is_empty() {
-                        durations.push(prev_elapsed);
-                    }
-                    seq.push(tag(frame.action));
-                }
-                prev_elapsed = cur_ms;
+                let frame = sched.frame_at(start + idle_elapsed, idle_elapsed, Eye::Open);
+                check_idle_frame(
+                    frame,
+                    &mut seq,
+                    &mut durations,
+                    &mut prev_elapsed,
+                    &mut all_taps_annoyed,
+                    &tag,
+                );
             }
             (seq, durations, all_taps_annoyed)
         };
@@ -2923,6 +2976,28 @@ mod tests {
                 .expect("expected head in row 1")
         };
 
+        fn check_idle_step(
+            seed: u64,
+            step: u64,
+            frame: super::IdleFrame,
+            prev_col: &mut Option<usize>,
+            saw_pace: &mut bool,
+            moved: &mut bool,
+            head_col: &dyn Fn(&[super::SceneRow; 4]) -> usize,
+        ) {
+            *saw_pace |= matches!(frame.action, IdleAction::Pace { .. });
+            let col = head_col(&super::idle_scene(20, frame));
+            if let Some(pcol) = *prev_col {
+                *moved |= col != pcol;
+                assert!(
+                    col.abs_diff(pcol) <= 1,
+                    "idle head teleported from col {pcol} to {col} on seed {seed} step {step} ({:?})",
+                    frame.action
+                );
+            }
+            *prev_col = Some(col);
+        }
+
         // IdleSchedule: PenPen never teleports when starting, stopping, or finishing Pace.
         for seed in [3u64, 17, 42, 99] {
             let start = Instant::now();
@@ -2932,23 +3007,16 @@ mod tests {
             let mut moved = false;
             for step in 0..400 {
                 let idle_elapsed = super::IDLE_FIRST_DELAY + Duration::from_millis(step * 150);
-                let now = start + idle_elapsed;
-                let frame = sched.frame_at(now, idle_elapsed, Eye::Open);
-                if matches!(frame.action, IdleAction::Pace { .. }) {
-                    saw_pace = true;
-                }
-                let col = head_col(&super::idle_scene(20, frame));
-                if let Some(pcol) = prev_col {
-                    if col != pcol {
-                        moved = true;
-                    }
-                    assert!(
-                        col.abs_diff(pcol) <= 1,
-                        "idle head teleported from col {pcol} to {col} on seed {seed} step {step} ({:?})",
-                        frame.action
-                    );
-                }
-                prev_col = Some(col);
+                let frame = sched.frame_at(start + idle_elapsed, idle_elapsed, Eye::Open);
+                check_idle_step(
+                    seed,
+                    step,
+                    frame,
+                    &mut prev_col,
+                    &mut saw_pace,
+                    &mut moved,
+                    &head_col,
+                );
             }
             assert!(saw_pace && moved, "expected idle pacing on seed {seed}");
         }
