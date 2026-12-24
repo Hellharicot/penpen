@@ -329,16 +329,51 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct StubActivityLog;
+
+    impl crate::domain::conversation::activity::ActivityLog for StubActivityLog {
+        fn record(&self, _event: crate::domain::conversation::activity::ActivityEvent<'_>) {}
+    }
+
+    #[derive(Debug)]
+    struct StubAttachmentLoader;
+
+    #[async_trait::async_trait]
+    impl crate::domain::conversation::attachments::AttachmentLoader for StubAttachmentLoader {
+        async fn load(
+            &self,
+            _loaders: &std::collections::HashMap<String, String>,
+            _last_reply: Option<String>,
+            _sources: Vec<String>,
+        ) -> anyhow::Result<crate::domain::conversation::attachments::Attachments> {
+            anyhow::bail!("stub loader")
+        }
+    }
+
     #[tokio::test]
     async fn an_agent_that_was_called_starts_afresh_and_calls_no_one() {
         with_agents(async |context| {
-            let context = context.with_renderer(std::sync::Arc::new(NoopRenderer));
+            let activity_log: Arc<dyn crate::domain::conversation::activity::ActivityLog> =
+                Arc::new(StubActivityLog);
+            let attachment_loader: Arc<
+                dyn crate::domain::conversation::attachments::AttachmentLoader,
+            > = Arc::new(StubAttachmentLoader);
+            let context = context
+                .with_renderer(std::sync::Arc::new(NoopRenderer))
+                .with_activity_log(activity_log.clone())
+                .with_attachment_loader(attachment_loader.clone());
             let loaded = "web".to_string();
             context.tool_registry.write().active_toolkits.insert(loaded);
             let callee = fresh_context(&context);
-            assert!(std::sync::Arc::ptr_eq(
-                &context.conversation.read().client_runtime,
-                &callee.conversation.read().client_runtime,
+            assert_ports_shared(&context, &callee);
+            assert!(Arc::ptr_eq(
+                callee.activity_log.as_ref().unwrap(),
+                &activity_log
+            ));
+            assert!(Arc::ptr_eq(
+                callee.attachment_loader.as_ref().unwrap(),
+                &attachment_loader
             ));
             assert!(callee.renderer.is_some());
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
@@ -350,6 +385,18 @@ mod tests {
             assert!(delegate(&callee, &arguments, None).await.is_err());
         })
         .await;
+    }
+
+    fn assert_ports_shared(caller: &AppContext, callee: &AppContext) {
+        let src = caller.conversation.read();
+        let dst = callee.conversation.read();
+        assert!(Arc::ptr_eq(&src.client_runtime, &dst.client_runtime));
+        assert!(Arc::ptr_eq(&src.agent_store, &dst.agent_store));
+        assert!(Arc::ptr_eq(&src.session_store, &dst.session_store));
+        assert!(Arc::ptr_eq(&src.config_store, &dst.config_store));
+        assert!(Arc::ptr_eq(&src.tool_store, &dst.tool_store));
+        assert!(Arc::ptr_eq(&src.tool_runtime, &dst.tool_runtime));
+        assert!(Arc::ptr_eq(&src.system_env, &dst.system_env));
     }
 
     fn current_delegate_declaration(

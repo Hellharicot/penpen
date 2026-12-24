@@ -1899,3 +1899,230 @@ fn app_context_use_session_and_apply_start_release_lock_for_existing_session() {
         assert_eq!(conv.current_model().id(), "custom:saved");
     });
 }
+
+#[test]
+fn config_store_omits_log_path_when_none() {
+    use crate::domain::config::settings::{ModelDefaults, Settings};
+    use crate::domain::config::store::{AutoDefaultScope, ConfigStore, StoragePaths};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct NoLogConfigStore;
+
+    impl ConfigStore for NoLogConfigStore {
+        fn load_settings(&self) -> anyhow::Result<(Settings, ModelDefaults)> {
+            Ok((Settings::default(), ModelDefaults::default()))
+        }
+
+        fn apply_ui_state(&self, _settings: &Settings) {}
+
+        fn set_default_auto_mode(
+            &self,
+            _scope: AutoDefaultScope,
+            _mode: Option<crate::domain::config::settings::AutoMode>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn paths(&self) -> StoragePaths {
+            StoragePaths {
+                config_file: PathBuf::from("/stub/config.yaml"),
+                clients_file: PathBuf::from("/stub/clients.yaml"),
+                available_models_file: PathBuf::from("/stub/available_models.yaml"),
+                env_file: PathBuf::from("/stub/.env"),
+                tools_dir: PathBuf::from("/stub/tools"),
+                agents_dir: PathBuf::from("/stub/agents"),
+                log_path: None,
+            }
+        }
+    }
+
+    let conv = Conversation::default().with_config_store(Arc::new(NoLogConfigStore));
+    let info = conv.sysinfo().unwrap();
+    assert!(
+        info.contains("/stub/config.yaml"),
+        "missing config_file:\n{info}"
+    );
+    assert!(
+        !info.contains("log_path"),
+        "unexpected log_path in:\n{info}"
+    );
+}
+
+#[test]
+fn conversation_init_calls_apply_ui_state_and_honors_info_flag() {
+    use crate::domain::client::{Client, ClientRuntime};
+    use crate::domain::config::WorkingMode;
+    use crate::domain::config::settings::{ModelDefaults, ProviderSettings, Settings, Shared};
+    use crate::domain::config::store::{AutoDefaultScope, ConfigStore, StoragePaths};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, Default)]
+    struct OrderLog {
+        events: Mutex<Vec<&'static str>>,
+    }
+
+    #[derive(Debug)]
+    struct RecordingConfigStore {
+        log: Arc<OrderLog>,
+    }
+
+    impl ConfigStore for RecordingConfigStore {
+        fn load_settings(&self) -> anyhow::Result<(Settings, ModelDefaults)> {
+            Ok((Settings::default(), ModelDefaults::default()))
+        }
+
+        fn apply_ui_state(&self, _settings: &Settings) {
+            self.log.events.lock().unwrap().push("apply_ui_state");
+        }
+
+        fn set_default_auto_mode(
+            &self,
+            _scope: AutoDefaultScope,
+            _mode: Option<crate::domain::config::settings::AutoMode>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn paths(&self) -> StoragePaths {
+            StoragePaths {
+                config_file: PathBuf::from("/stub/config.yaml"),
+                clients_file: PathBuf::from("/stub/clients.yaml"),
+                available_models_file: PathBuf::from("/stub/available_models.yaml"),
+                env_file: PathBuf::from("/stub/.env"),
+                tools_dir: PathBuf::from("/stub/tools"),
+                agents_dir: PathBuf::from("/stub/agents"),
+                log_path: None,
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct FailingModelRuntime {
+        log: Arc<OrderLog>,
+    }
+
+    impl ClientRuntime for FailingModelRuntime {
+        fn list_models(&self, _config: &ProviderSettings) -> Vec<Model> {
+            vec![]
+        }
+
+        fn retrieve_model(&self, _config: &ProviderSettings, _id: &str) -> anyhow::Result<Model> {
+            anyhow::bail!("model unavailable")
+        }
+
+        fn check_clients(&self, _config: &ProviderSettings) -> anyhow::Result<()> {
+            self.log.events.lock().unwrap().push("check_clients");
+            Ok(())
+        }
+
+        fn init_client(
+            &self,
+            _settings: &Shared<ProviderSettings>,
+            _model: Model,
+        ) -> anyhow::Result<Box<dyn Client>> {
+            anyhow::bail!("stub init_client")
+        }
+
+        fn is_debug(&self) -> bool {
+            false
+        }
+    }
+
+    let make_ports = |log: Arc<OrderLog>| {
+        let base = Conversation::default();
+        super::ConversationPorts {
+            client_runtime: Arc::new(FailingModelRuntime { log: log.clone() }),
+            agent_store: base.agent_store,
+            session_store: base.session_store,
+            config_store: Arc::new(RecordingConfigStore { log }),
+            tool_store: base.tool_store,
+            tool_runtime: base.tool_runtime,
+            system_env: base.system_env,
+        }
+    };
+
+    let info_log = Arc::new(OrderLog::default());
+    let init_info = Conversation::init(WorkingMode::Repl, true, make_ports(info_log.clone()))
+        .expect("info_flag should tolerate setup_model failure");
+    assert!(init_info.info_flag);
+    assert!(init_info.session.is_some());
+    assert_eq!(
+        *info_log.events.lock().unwrap(),
+        vec!["apply_ui_state", "check_clients"]
+    );
+
+    let normal_log = Arc::new(OrderLog::default());
+    let err = Conversation::init(WorkingMode::Repl, false, make_ports(normal_log.clone()))
+        .expect_err("non-info init should fail when setup_model fails");
+    assert!(err.to_string().contains("model unavailable"), "{err}");
+    assert_eq!(
+        *normal_log.events.lock().unwrap(),
+        vec!["apply_ui_state", "check_clients"]
+    );
+}
+
+#[test]
+fn conversation_clone_and_fork_propagate_all_ports() {
+    use crate::domain::conversation::activity::{ActivityEvent, ActivityLog};
+    use crate::domain::conversation::attachments::AttachmentLoader;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct StubActivityLog;
+
+    impl ActivityLog for StubActivityLog {
+        fn record(&self, _event: ActivityEvent<'_>) {}
+    }
+
+    #[derive(Debug)]
+    struct StubAttachmentLoader;
+
+    #[async_trait::async_trait]
+    impl AttachmentLoader for StubAttachmentLoader {
+        async fn load(
+            &self,
+            _loaders: &std::collections::HashMap<String, String>,
+            _last_reply: Option<String>,
+            _sources: Vec<String>,
+        ) -> anyhow::Result<crate::domain::conversation::attachments::Attachments> {
+            anyhow::bail!("stub loader")
+        }
+    }
+
+    let base = Conversation::default();
+    let cloned = base.clone();
+    assert!(Arc::ptr_eq(&base.client_runtime, &cloned.client_runtime));
+    assert!(Arc::ptr_eq(&base.agent_store, &cloned.agent_store));
+    assert!(Arc::ptr_eq(&base.session_store, &cloned.session_store));
+    assert!(Arc::ptr_eq(&base.config_store, &cloned.config_store));
+    assert!(Arc::ptr_eq(&base.tool_store, &cloned.tool_store));
+    assert!(Arc::ptr_eq(&base.tool_runtime, &cloned.tool_runtime));
+    assert!(Arc::ptr_eq(&base.system_env, &cloned.system_env));
+
+    let activity_log: Arc<dyn ActivityLog> = Arc::new(StubActivityLog);
+    let attachment_loader: Arc<dyn AttachmentLoader> = Arc::new(StubAttachmentLoader);
+    let ctx = AppContext::new(base)
+        .with_activity_log(activity_log.clone())
+        .with_attachment_loader(attachment_loader.clone());
+    let forked = ctx.fork_chat_tab();
+    let src = ctx.conversation.read();
+    let dst = forked.conversation.read();
+    assert!(Arc::ptr_eq(&src.client_runtime, &dst.client_runtime));
+    assert!(Arc::ptr_eq(&src.agent_store, &dst.agent_store));
+    assert!(Arc::ptr_eq(&src.session_store, &dst.session_store));
+    assert!(Arc::ptr_eq(&src.config_store, &dst.config_store));
+    assert!(Arc::ptr_eq(&src.tool_store, &dst.tool_store));
+    assert!(Arc::ptr_eq(&src.tool_runtime, &dst.tool_runtime));
+    assert!(Arc::ptr_eq(&src.system_env, &dst.system_env));
+    assert!(Arc::ptr_eq(
+        forked.activity_log.as_ref().unwrap(),
+        &activity_log
+    ));
+    assert!(Arc::ptr_eq(
+        forked.attachment_loader.as_ref().unwrap(),
+        &attachment_loader
+    ));
+}
