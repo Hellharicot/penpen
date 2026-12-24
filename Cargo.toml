@@ -31,7 +31,8 @@ fancy-regex = "0.22.0"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 async-trait = "0.1.74"
 textwrap = "0.16.0"
-reqwest-eventsource = "0.6.0"
+eventsource-stream = "0.2.3"
+mime = "0.3.17"
 simplelog = "0.12.1"
 log = "0.4.20"
 sha2 = "0.11.3"
@@ -48,8 +49,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 ratatui = "0.30.2"
 
 [dependencies.reqwest]
-version = "0.12.0"
-features = ["json", "socks", "rustls-tls", "rustls-tls-native-roots"]
+version = "0.13.5"
+features = ["json", "socks", "rustls", "stream"]
 default-features = false
 
 [dependencies.syntect]
