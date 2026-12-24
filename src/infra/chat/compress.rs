@@ -147,14 +147,16 @@ async fn call_compress_model(
         }
         crate::infra::chat::activity_log::log_event(
             config,
-            "llm_round",
-            "",
-            &detail,
-            &client.model().id(),
-            spent.input_tokens,
-            spent.cached_tokens,
-            spent.output_tokens,
-            spent.cost_usd,
+            crate::infra::chat::activity_log::ChatEvent {
+                event: "llm_round",
+                detail: &detail,
+                model: &client.model().id(),
+                input_tokens: spent.input_tokens,
+                cached_tokens: spent.cached_tokens,
+                output_tokens: spent.output_tokens,
+                cost_usd: spent.cost_usd,
+                ..Default::default()
+            },
         );
     }
     Ok(strip_think_tag(&output.text).to_string())
@@ -240,16 +242,14 @@ pub async fn compress_session(config: &AppContext) -> Result<()> {
         let delta = after as isize - before as isize;
         crate::infra::chat::activity_log::log_event(
             config,
-            "compress",
-            "",
-            &format!(
-                "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
-            ),
-            &fallback_model.id(),
-            0,
-            0,
-            0,
-            0.0,
+            crate::infra::chat::activity_log::ChatEvent {
+                event: "compress",
+                detail: &format!(
+                    "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
+                ),
+                model: &fallback_model.id(),
+                ..Default::default()
+            },
         );
     }
     config.conversation.write().discontinuous_last_message();

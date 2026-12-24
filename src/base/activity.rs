@@ -32,38 +32,45 @@ pub fn csv_escape(field: &str) -> String {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches flat CSV activity log columns"
-)]
-pub fn activity_row(
-    timestamp: &str,
-    lane: &str,
-    phase: &str,
-    subject: &str,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    total_tokens: u64,
-    cost_usd: f64,
-) -> String {
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ActivityRow<'a> {
+    pub lane: &'a str,
+    pub phase: &'a str,
+    pub subject: &'a str,
+    pub role: &'a str,
+    pub event: &'a str,
+    pub tool: &'a str,
+    pub detail: &'a str,
+    pub model: &'a str,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+}
+
+pub fn activity_row(timestamp: &str, row: &ActivityRow<'_>) -> String {
     let fields = [
-        timestamp, lane, phase, subject, role, event, tool, detail, model,
+        timestamp,
+        row.lane,
+        row.phase,
+        row.subject,
+        row.role,
+        row.event,
+        row.tool,
+        row.detail,
+        row.model,
     ];
-    let mut row = fields
+    let mut line = fields
         .iter()
         .map(|f| csv_escape(f))
         .collect::<Vec<_>>()
         .join(",");
-    row.push_str(&format!(
-        ",{input_tokens},{cached_tokens},{output_tokens},{total_tokens},{cost_usd:.6}"
+    line.push_str(&format!(
+        ",{},{},{},{},{:.6}",
+        row.input_tokens, row.cached_tokens, row.output_tokens, row.total_tokens, row.cost_usd
     ));
-    row
+    line
 }
 
 pub fn activity_path(dir: &Path) -> PathBuf {
@@ -78,27 +85,7 @@ fn count_lines(path: &Path) -> Result<usize> {
     Ok(BufReader::new(file).lines().count())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches flat CSV activity log columns"
-)]
-pub fn append_activity_row(
-    dir: &Path,
-    max_lines: usize,
-    lane: &str,
-    phase: &str,
-    subject: &str,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    total_tokens: u64,
-    cost_usd: f64,
-) -> Result<()> {
+pub fn append_activity_row(dir: &Path, max_lines: usize, row: &ActivityRow<'_>) -> Result<()> {
     let _guard = ACTIVITY_LOCK.lock().unwrap();
     let path = activity_path(dir);
     if path.exists() && count_lines(&path)? >= max_lines.max(1) {
@@ -117,23 +104,8 @@ pub fn append_activity_row(
         writeln!(file, "{ACTIVITY_HEADER}").context("Unable to write activity header")?;
     }
     let ts = timestamp();
-    let row = activity_row(
-        &ts,
-        lane,
-        phase,
-        subject,
-        role,
-        event,
-        tool,
-        detail,
-        model,
-        input_tokens,
-        cached_tokens,
-        output_tokens,
-        total_tokens,
-        cost_usd,
-    );
-    writeln!(file, "{row}").context("Unable to append activity row")?;
+    let line = activity_row(&ts, row);
+    writeln!(file, "{line}").context("Unable to append activity row")?;
     Ok(())
 }
 

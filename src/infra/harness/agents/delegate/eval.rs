@@ -185,15 +185,13 @@ async fn run_delegate(
         .max_rounds_before_nudge_for(role);
     crate::infra::harness::logs::activity::log_event(
         &config.settings.harness,
-        role,
-        "delegate_start",
-        tool,
-        &format!("delegation start to _{role}_"),
-        "",
-        0,
-        0,
-        0,
-        0.0,
+        &crate::infra::harness::logs::activity::HarnessEvent {
+            role,
+            event: "delegate_start",
+            tool,
+            detail: &format!("delegation start to _{role}_"),
+            ..Default::default()
+        },
     );
     let session = run_subagent_session_with_abort(
         config,
@@ -213,33 +211,29 @@ async fn run_delegate(
     {
         crate::infra::harness::logs::activity::log_event(
             &config.settings.harness,
-            role,
-            "interrupted",
-            tool,
-            "CTRL+C",
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                role,
+                event: "interrupted",
+                tool,
+                detail: "CTRL+C",
+                ..Default::default()
+            },
         );
         return session.map(|_| Value::Null);
     }
     let (text, in_tok, cached_tok, out_tok, cost) = session?;
     crate::infra::harness::logs::activity::log_event(
         &config.settings.harness,
-        role,
-        "delegate_end",
-        tool,
-        &format!(
-            "delegation end, back from _{role}_, in={in_tok} cached={cached_tok} out={out_tok}"
-        ),
-        "",
-        // Each of its rounds has its own row.
-        0,
-        0,
-        0,
-        0.0,
+        &crate::infra::harness::logs::activity::HarnessEvent {
+            role,
+            event: "delegate_end",
+            tool,
+            detail: &format!(
+                "delegation end, back from _{role}_, in={in_tok} cached={cached_tok} out={out_tok}"
+            ),
+            // Each of its rounds has its own row.
+            ..Default::default()
+        },
     );
     let phase = crate::infra::harness::logs::activity::current_phase()
         .or_else(|| {

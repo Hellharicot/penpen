@@ -127,17 +127,15 @@ pub(super) async fn subagent_chat_completions(
                     let backoff = LLM_RETRY_BACKOFF_MS[(attempt - 1) as usize];
                     crate::infra::harness::logs::activity::log_event(
                         &config.settings.harness,
-                        role,
-                        "llm_retry",
-                        "",
-                        &format!(
-                            "attempt {attempt}/{LLM_MAX_ATTEMPTS} — transient error: {e:#} — retrying in {backoff}ms"
-                        ),
-                        &client.model().id(),
-                        0,
-                        0,
-                        0,
-                        0.0,
+                        &crate::infra::harness::logs::activity::HarnessEvent {
+                            role,
+                            event: "llm_retry",
+                            detail: &format!(
+                                "attempt {attempt}/{LLM_MAX_ATTEMPTS} — transient error: {e:#} — retrying in {backoff}ms"
+                            ),
+                            model: &client.model().id(),
+                            ..Default::default()
+                        },
                     );
                     tokio::select! {
                         biased;

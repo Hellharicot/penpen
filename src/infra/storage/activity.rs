@@ -9,7 +9,7 @@
 //! - `role`: active agent name (or `"chat"` when talking without an agent), switching to
 //!   the callee agent name during `delegate` calls.
 use crate::base::activity::{
-    DEFAULT_ACTIVITY_LOG_MAX_LINES, append_activity_row, current_rss_kb, timestamp,
+    ActivityRow, DEFAULT_ACTIVITY_LOG_MAX_LINES, append_activity_row, current_rss_kb, timestamp,
 };
 use crate::domain::conversation::activity::{ActivityEvent, ActivityLog};
 use crate::infra::storage::paths;
@@ -150,24 +150,21 @@ impl ActivityLog for ChatActivityLog {
 }
 
 fn record_event_to(dir: &Path, event: ActivityEvent<'_>) {
-    let _ = log_event_in(
-        dir,
-        event.subject,
-        event.role,
-        event.event,
-        event.tool,
-        event.detail,
-        event.model,
-        event.input_tokens,
-        event.cached_tokens,
-        event.output_tokens,
-        event.cost_usd,
-    );
+    let _ = log_event_in(dir, &event);
 }
 
 fn record_rss_to(dir: &Path, subject: &str, role: &str, label: &str, rss_kb: u64) {
     let detail = format!("{label}: {rss_kb}");
-    let _ = log_event_in(dir, subject, role, "rss_kb", "", &detail, "", 0, 0, 0, 0.0);
+    let _ = log_event_in(
+        dir,
+        &ActivityEvent {
+            subject,
+            role,
+            event: "rss_kb",
+            detail: &detail,
+            ..Default::default()
+        },
+    );
 }
 
 fn take_chat_log_dir() -> Option<PathBuf> {
@@ -192,40 +189,26 @@ pub(crate) fn ensure_chat_log_dir() -> Result<PathBuf> {
 }
 
 /// Logs an event to an explicit directory with explicit `subject` and `role`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches flat CSV activity log columns"
-)]
-pub fn log_event_in(
-    dir: &Path,
-    subject: &str,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    cost_usd: f64,
-) -> Result<()> {
-    let total = input_tokens.saturating_add(output_tokens);
+pub fn log_event_in(dir: &Path, event: &ActivityEvent<'_>) -> Result<()> {
+    let total = event.input_tokens.saturating_add(event.output_tokens);
     append_activity_row(
         dir,
         DEFAULT_ACTIVITY_LOG_MAX_LINES,
-        CHAT_LANE,
-        CHAT_PHASE,
-        subject,
-        role,
-        event,
-        tool,
-        detail,
-        model,
-        input_tokens,
-        cached_tokens,
-        output_tokens,
-        total,
-        cost_usd,
+        &ActivityRow {
+            lane: CHAT_LANE,
+            phase: CHAT_PHASE,
+            subject: event.subject,
+            role: event.role,
+            event: event.event,
+            tool: event.tool,
+            detail: event.detail,
+            model: event.model,
+            input_tokens: event.input_tokens,
+            cached_tokens: event.cached_tokens,
+            output_tokens: event.output_tokens,
+            total_tokens: total,
+            cost_usd: event.cost_usd,
+        },
     )
 }
 
@@ -252,86 +235,81 @@ mod tests {
         let dir = temp_dir("schema");
         log_event_in(
             &dir,
-            "bench-1",
-            "coder",
-            "llm_round",
-            "",
-            "round 0, cache 50%",
-            "test-model",
-            100,
-            50,
-            20,
-            0.01,
+            &ActivityEvent {
+                subject: "bench-1",
+                role: "coder",
+                event: "llm_round",
+                detail: "round 0, cache 50%",
+                model: "test-model",
+                input_tokens: 100,
+                cached_tokens: 50,
+                output_tokens: 20,
+                cost_usd: 0.01,
+                ..Default::default()
+            },
         )
         .unwrap();
         log_event_in(
             &dir,
-            "bench-1",
-            "coder",
-            "tool_call",
-            "run_read",
-            r#"{"command":"ls"}"#,
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &ActivityEvent {
+                subject: "bench-1",
+                role: "coder",
+                event: "tool_call",
+                tool: "run_read",
+                detail: r#"{"command":"ls"}"#,
+                ..Default::default()
+            },
         )
         .unwrap();
         log_event_in(
             &dir,
-            "bench-1",
-            "researcher",
-            "delegate_start",
-            "delegate",
-            "delegation start to researcher",
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &ActivityEvent {
+                subject: "bench-1",
+                role: "researcher",
+                event: "delegate_start",
+                tool: "delegate",
+                detail: "delegation start to researcher",
+                ..Default::default()
+            },
         )
         .unwrap();
         log_event_in(
             &dir,
-            "bench-1",
-            "researcher",
-            "llm_round",
-            "",
-            "round 0, cache 0%",
-            "test-model",
-            40,
-            0,
-            10,
-            0.005,
+            &ActivityEvent {
+                subject: "bench-1",
+                role: "researcher",
+                event: "llm_round",
+                detail: "round 0, cache 0%",
+                model: "test-model",
+                input_tokens: 40,
+                output_tokens: 10,
+                cost_usd: 0.005,
+                ..Default::default()
+            },
         )
         .unwrap();
         log_event_in(
             &dir,
-            "bench-1",
-            "researcher",
-            "delegate_end",
-            "delegate",
-            "delegation end, back from researcher, in=40 cached=0 out=10",
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &ActivityEvent {
+                subject: "bench-1",
+                role: "researcher",
+                event: "delegate_end",
+                tool: "delegate",
+                detail: "delegation end, back from researcher, in=40 cached=0 out=10",
+                ..Default::default()
+            },
         )
         .unwrap();
         log_event_in(
             &dir,
-            "bench-1",
-            "coder",
-            "tool_result",
-            "run_read",
-            r#"{"exit_code":0}"#,
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &ActivityEvent {
+                subject: "bench-1",
+                role: "coder",
+                event: "tool_result",
+                tool: "run_read",
+                detail: r#"{"exit_code":0}"#,
+                ..Default::default()
+            },
         )
         .unwrap();
 

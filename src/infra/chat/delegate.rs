@@ -54,16 +54,14 @@ pub fn delegate<'a>(
         callee.conversation.write().use_agent_obj(agent)?;
         crate::infra::chat::activity_log::log_event_with_role(
             context,
-            &caller_subject,
-            name,
-            "delegate_start",
-            DELEGATE,
-            &format!("delegation start to {name}"),
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            crate::domain::conversation::activity::ActivityEvent {
+                subject: &caller_subject,
+                role: name,
+                event: "delegate_start",
+                tool: DELEGATE,
+                detail: &format!("delegation start to {name}"),
+                ..Default::default()
+            },
         );
         let answer = run(context, &callee, task, signal.clone()).await;
         say!(Dim, "← {name}");
@@ -73,30 +71,26 @@ pub fn delegate<'a>(
                 if signal.aborted() {
                     crate::infra::chat::activity_log::log_event_with_role(
                         context,
-                        &caller_subject,
-                        name,
-                        "interrupted",
-                        DELEGATE,
-                        "aborted",
-                        "",
-                        0,
-                        0,
-                        0,
-                        0.0,
+                        crate::domain::conversation::activity::ActivityEvent {
+                            subject: &caller_subject,
+                            role: name,
+                            event: "interrupted",
+                            tool: DELEGATE,
+                            detail: "aborted",
+                            ..Default::default()
+                        },
                     );
                 } else {
                     crate::infra::chat::activity_log::log_event_with_role(
                         context,
-                        &caller_subject,
-                        name,
-                        "delegate_end",
-                        DELEGATE,
-                        &format!("delegation failed, back from {name}: {err:#}"),
-                        "",
-                        0,
-                        0,
-                        0,
-                        0.0,
+                        crate::domain::conversation::activity::ActivityEvent {
+                            subject: &caller_subject,
+                            role: name,
+                            event: "delegate_end",
+                            tool: DELEGATE,
+                            detail: &format!("delegation failed, back from {name}: {err:#}"),
+                            ..Default::default()
+                        },
                     );
                 }
                 return Err(err);
@@ -104,19 +98,17 @@ pub fn delegate<'a>(
         };
         crate::infra::chat::activity_log::log_event_with_role(
             context,
-            &caller_subject,
-            name,
-            "delegate_end",
-            DELEGATE,
-            &format!(
-                "delegation end, back from {name}, in={in_tok} cached={cached_tok} out={out_tok}"
-            ),
-            "",
-            // Each of its rounds has its own row.
-            0,
-            0,
-            0,
-            0.0,
+            crate::domain::conversation::activity::ActivityEvent {
+                subject: &caller_subject,
+                role: name,
+                event: "delegate_end",
+                tool: DELEGATE,
+                detail: &format!(
+                    "delegation end, back from {name}, in={in_tok} cached={cached_tok} out={out_tok}"
+                ),
+                // Each of its rounds has its own row.
+                ..Default::default()
+            },
         );
         let answer = truncate_tool_output(text, &context.settings.tools);
         Ok(json!({"agent": name, "answer": answer}))

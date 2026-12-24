@@ -38,17 +38,15 @@ pub(super) async fn maybe_compress_code_session(
             let delta = after as isize - before as isize;
             crate::infra::harness::logs::activity::log_event(
                 &config.settings.harness,
-                role,
-                "compress",
-                "",
-                &format!(
-                    "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
-                ),
-                &model.id(),
-                0,
-                0,
-                0,
-                0.0,
+                &crate::infra::harness::logs::activity::HarnessEvent {
+                    role,
+                    event: "compress",
+                    detail: &format!(
+                        "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
+                    ),
+                    model: &model.id(),
+                    ..Default::default()
+                },
             );
         }
         Ok(None) => {}

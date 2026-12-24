@@ -272,15 +272,12 @@ pub(super) async fn run_pilot_turn(
     }
     crate::infra::harness::logs::activity::log_event(
         &config.settings.harness,
-        role,
-        "pilot_start",
-        "",
-        &format!("pilot {pilot} started"),
-        "",
-        0,
-        0,
-        0,
-        0.0,
+        &crate::infra::harness::logs::activity::HarnessEvent {
+            role,
+            event: "pilot_start",
+            detail: &format!("pilot {pilot} started"),
+            ..Default::default()
+        },
     );
     let (prepared, read_events) =
         prepare_pilot_message(harness_dir.as_deref(), pilot, subject, is_resumed, message)?;
@@ -295,30 +292,24 @@ pub(super) async fn run_pilot_turn(
     if result.is_err() && abort_signal.aborted_ctrlc() {
         crate::infra::harness::logs::activity::log_event(
             &config.settings.harness,
-            role,
-            "interrupted",
-            "",
-            "CTRL+C",
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                role,
+                event: "interrupted",
+                detail: "CTRL+C",
+                ..Default::default()
+            },
         );
         crate::domain::ui_port::start_line();
         return Ok(None);
     }
     crate::infra::harness::logs::activity::log_event(
         &config.settings.harness,
-        role,
-        "pilot_end",
-        "",
-        &format!("pilot {pilot} ended"),
-        "",
-        0,
-        0,
-        0,
-        0.0,
+        &crate::infra::harness::logs::activity::HarnessEvent {
+            role,
+            event: "pilot_end",
+            detail: &format!("pilot {pilot} ended"),
+            ..Default::default()
+        },
     );
     let text = result?;
     finish_pilot_output(config, &text);

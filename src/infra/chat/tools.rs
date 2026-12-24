@@ -94,14 +94,12 @@ async fn eval_calls(
             .unwrap_or_else(|| call.name.clone());
         crate::infra::chat::activity_log::log_event(
             context,
-            "tool_call",
-            &call.name,
-            &preview(&call.arguments, 120),
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            crate::infra::chat::activity_log::ChatEvent {
+                event: "tool_call",
+                tool: &call.name,
+                detail: &preview(&call.arguments, 120),
+                ..Default::default()
+            },
         );
         let refusal = refuse_invalid_arguments(&mut call);
         match &context.editor {
@@ -135,14 +133,12 @@ async fn eval_calls(
         }
         crate::infra::chat::activity_log::log_event(
             context,
-            "tool_result",
-            &call.name,
-            &preview(&output, 200),
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            crate::infra::chat::activity_log::ChatEvent {
+                event: "tool_result",
+                tool: &call.name,
+                detail: &preview(&output, 200),
+                ..Default::default()
+            },
         );
         results.push(ToolResult::new(call, output));
     }

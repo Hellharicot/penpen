@@ -204,18 +204,16 @@ impl RoundNudge {
         );
         crate::infra::harness::logs::activity::log_event(
             &config.settings.harness,
-            role,
-            "max_rounds_nudge",
-            "",
-            &format!(
-                "nudge sent at round {round}, in={total_in} cached={total_cached} out={total_out}"
-            ),
-            model_id,
-            // Each round has its own row.
-            0,
-            0,
-            0,
-            0.0,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                role,
+                event: "max_rounds_nudge",
+                detail: &format!(
+                    "nudge sent at round {round}, in={total_in} cached={total_cached} out={total_out}"
+                ),
+                model: model_id,
+                // Each round has its own row.
+                ..Default::default()
+            },
         );
         let nudge = format!(
             "You have reached {limit} rounds (`max_rounds_before_nudge`). Wrap up now with a concise, complete final answer using what you already have. Do not start new exploration; only call a tool if it is strictly required to record your final result (such as writing an outline, exploration note, or task report), otherwise reply directly without tool calls."
@@ -281,15 +279,17 @@ fn record_subagent_round(
     }
     crate::infra::harness::logs::activity::log_event(
         &config.settings.harness,
-        role,
-        "llm_round",
-        "",
-        &detail,
-        &model.id(),
-        in_tok,
-        cached,
-        out_tok,
-        spent.cost_usd,
+        &crate::infra::harness::logs::activity::HarnessEvent {
+            role,
+            event: "llm_round",
+            detail: &detail,
+            model: &model.id(),
+            input_tokens: in_tok,
+            cached_tokens: cached,
+            output_tokens: out_tok,
+            cost_usd: spent.cost_usd,
+            ..Default::default()
+        },
     );
     Some((in_tok, cached, out_tok, spent.cost_usd))
 }

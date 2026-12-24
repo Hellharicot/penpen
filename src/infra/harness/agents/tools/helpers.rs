@@ -7,7 +7,7 @@ use crate::domain::ui_port::show;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::board::seen::Seen;
 use crate::infra::harness::board::state::spec_state;
-use crate::infra::harness::logs::activity::log_event;
+use crate::infra::harness::logs::activity::{HarnessEvent, log_event};
 use crate::infra::harness::runtime::dev_state::dev_state;
 use crate::infra::harness::workspace::project::project_harness_dir;
 use crate::infra::tools::lsp::CODE_TOOLS;
@@ -106,15 +106,13 @@ pub(super) fn log_tool_event(context: &AppContext, event: &str, call: &ToolCall,
     let pilot = current_pilot(context).unwrap_or_default();
     log_event(
         &context.settings.harness,
-        &pilot,
-        event,
-        &call.name,
-        detail,
-        "",
-        0,
-        0,
-        0,
-        0.0,
+        &HarnessEvent {
+            role: &pilot,
+            event,
+            tool: &call.name,
+            detail,
+            ..Default::default()
+        },
     );
 }
 
@@ -126,15 +124,13 @@ pub(super) fn log_auto_approved(context: &AppContext, tool: &str, detail: &str, 
     let entry = format!("{}: {}", mode.name(), detail);
     log_event(
         &context.settings.harness,
-        &pilot,
-        "auto_approved",
-        tool,
-        &entry,
-        "",
-        0,
-        0,
-        0,
-        0.0,
+        &HarnessEvent {
+            role: &pilot,
+            event: "auto_approved",
+            tool,
+            detail: &entry,
+            ..Default::default()
+        },
     );
 }
 

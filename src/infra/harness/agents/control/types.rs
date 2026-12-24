@@ -41,16 +41,13 @@ pub(super) fn log_phase_transition(phase: &str, tool: &str, detail: &str) {
             &dir_h,
             crate::infra::harness::logs::activity::DEFAULT_ACTIVITY_LOG_MAX_LINES,
             phase,
-            "",
-            "phase_transition",
-            tool,
-            detail,
-            "",
             0,
-            0,
-            0,
-            0,
-            0.0,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                event: "phase_transition",
+                tool,
+                detail,
+                ..Default::default()
+            },
         );
     }
 }

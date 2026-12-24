@@ -137,14 +137,16 @@ fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
         }
         crate::infra::chat::activity_log::log_event(
             input.context(),
-            "llm_round",
-            "",
-            &detail,
-            &model.id(),
-            spent.input_tokens,
-            spent.cached_tokens,
-            spent.output_tokens,
-            spent.cost_usd,
+            crate::infra::chat::activity_log::ChatEvent {
+                event: "llm_round",
+                detail: &detail,
+                model: &model.id(),
+                input_tokens: spent.input_tokens,
+                cached_tokens: spent.cached_tokens,
+                output_tokens: spent.output_tokens,
+                cost_usd: spent.cost_usd,
+                ..Default::default()
+            },
         );
     }
 }
@@ -304,7 +306,14 @@ async fn wait_for_compression(config: &AppContext, abort_signal: &AbortSignal) -
 }
 
 fn log_turn_event(config: &AppContext, kind: &str, detail: &str) {
-    crate::infra::chat::activity_log::log_event(config, kind, "", detail, "", 0, 0, 0, 0.0);
+    crate::infra::chat::activity_log::log_event(
+        config,
+        crate::infra::chat::activity_log::ChatEvent {
+            event: kind,
+            detail,
+            ..Default::default()
+        },
+    );
 }
 
 async fn send_turn_request(

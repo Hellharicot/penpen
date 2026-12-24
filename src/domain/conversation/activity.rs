@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const DEFAULT_CHAT_ROLE: &str = "chat";
 
 /// One structured CHAT activity log record.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ActivityEvent<'a> {
     pub subject: &'a str,
     pub role: &'a str,

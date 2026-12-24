@@ -51,62 +51,34 @@ fn current_target(context: &AppContext) -> Option<(String, String)> {
     Some((subject, role))
 }
 
+/// CHAT-mode activity event whose `subject` and `role` are inferred from the active context.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChatEvent<'a> {
+    pub event: &'a str,
+    pub tool: &'a str,
+    pub detail: &'a str,
+    pub model: &'a str,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
 /// Logs a CHAT-mode event with explicit `subject` and `role` (used for delegation boundaries).
 /// Errors are swallowed: a failed log must not break the conversation.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "forwards flat CSV activity log columns"
-)]
-pub fn log_event_with_role(
-    context: &AppContext,
-    subject: &str,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    cost_usd: f64,
-) {
+pub fn log_event_with_role(context: &AppContext, event: ActivityEvent<'_>) {
     let Some(log) = context.activity_log.as_ref() else {
         return;
     };
     if !should_log(context) {
         return;
     }
-    log.record(ActivityEvent {
-        subject,
-        role,
-        event,
-        tool,
-        detail,
-        model,
-        input_tokens,
-        cached_tokens,
-        output_tokens,
-        cost_usd,
-    });
+    log.record(event);
 }
 
 /// Logs a CHAT-mode event using the context's session name (`subject`) and agent name (`role`).
 /// Errors are swallowed: a failed log must not break the conversation.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "forwards flat CSV activity log columns"
-)]
-pub fn log_event(
-    context: &AppContext,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    cost_usd: f64,
-) {
+pub fn log_event(context: &AppContext, event: ChatEvent<'_>) {
     let Some(log) = context.activity_log.as_ref() else {
         return;
     };
@@ -116,14 +88,14 @@ pub fn log_event(
     log.record(ActivityEvent {
         subject: &subject,
         role: &role,
-        event,
-        tool,
-        detail,
-        model,
-        input_tokens,
-        cached_tokens,
-        output_tokens,
-        cost_usd,
+        event: event.event,
+        tool: event.tool,
+        detail: event.detail,
+        model: event.model,
+        input_tokens: event.input_tokens,
+        cached_tokens: event.cached_tokens,
+        output_tokens: event.output_tokens,
+        cost_usd: event.cost_usd,
     });
 }
 
@@ -141,8 +113,8 @@ pub fn log_rss_event(context: &AppContext, event: &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        activity_log_enabled, log_event, log_event_with_role, log_rss_event, role_for, should_log,
-        subject_for, subject_for_context,
+        ChatEvent, activity_log_enabled, log_event, log_event_with_role, log_rss_event, role_for,
+        should_log, subject_for, subject_for_context,
     };
     use crate::domain::conversation::activity::{ActivityEvent, ActivityLog};
     use crate::domain::conversation::role::{Role, RoleLike};
@@ -231,7 +203,14 @@ mod tests {
         assert!(!activity_log_enabled(&context));
         assert!(!should_log(&context));
 
-        log_event(&context, "turn_start", "", "hi", "", 0, 0, 0, 0.0);
+        log_event(
+            &context,
+            ChatEvent {
+                event: "turn_start",
+                detail: "hi",
+                ..Default::default()
+            },
+        );
         log_rss_event(&context, "turn_start");
         assert!(fake.events.lock().unwrap().is_empty());
 
@@ -240,7 +219,16 @@ mod tests {
         context.conversation.write().working_mode = crate::domain::config::WorkingMode::Dev;
         assert!(!should_log(&context));
 
-        log_event_with_role(&context, "s", "r", "e", "", "d", "", 0, 0, 0, 0.0);
+        log_event_with_role(
+            &context,
+            ActivityEvent {
+                subject: "s",
+                role: "r",
+                event: "e",
+                detail: "d",
+                ..Default::default()
+            },
+        );
         assert!(fake.events.lock().unwrap().is_empty());
     }
 
@@ -254,19 +242,23 @@ mod tests {
         context.settings.chat.write().activity_log = true;
 
         assert_eq!(subject_for_context(&context), "session-abc");
-        log_event(&context, "turn_start", "", "go", "", 0, 0, 0, 0.0);
+        log_event(
+            &context,
+            ChatEvent {
+                event: "turn_start",
+                detail: "go",
+                ..Default::default()
+            },
+        );
         log_event_with_role(
             &context,
-            "session-abc",
-            "researcher",
-            "d",
-            "",
-            "ok",
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            ActivityEvent {
+                subject: "session-abc",
+                role: "researcher",
+                event: "d",
+                detail: "ok",
+                ..Default::default()
+            },
         );
         log_rss_event(&context, "turn_end");
 

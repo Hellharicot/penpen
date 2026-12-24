@@ -6,8 +6,8 @@
 //! asked for changes, the user decided.
 use crate::base::activity::ACTIVITY_LOCK;
 pub use crate::base::activity::{
-    ACTIVITY_FILE, DEFAULT_ACTIVITY_LOG_MAX_LINES, SUMMARY_FILE, WITHOUT_PRICE, activity_path,
-    append_activity_row, current_rss_kb,
+    ACTIVITY_FILE, ActivityRow, DEFAULT_ACTIVITY_LOG_MAX_LINES, SUMMARY_FILE, WITHOUT_PRICE,
+    activity_path, append_activity_row, current_rss_kb,
 };
 #[cfg(test)]
 pub use crate::base::activity::{ACTIVITY_HEADER, activity_row, csv_escape};
@@ -56,43 +56,47 @@ pub fn current_phase() -> Option<crate::infra::harness::board::state::Phase> {
     PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane]
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches flat CSV activity log columns"
-)]
+/// One harness activity log entry (`lane`, `subject`, and `phase` are attached by the logger).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HarnessEvent<'a> {
+    pub role: &'a str,
+    pub event: &'a str,
+    pub tool: &'a str,
+    pub detail: &'a str,
+    pub model: &'a str,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
 pub fn append_activity(
     dir: &Path,
     max_lines: usize,
     phase: &str,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
     total_tokens: u64,
-    cost_usd: f64,
+    entry: &HarnessEvent<'_>,
 ) -> Result<()> {
     let lane = crate::infra::harness::lane::current().as_str();
     let subject = current_subject();
     append_activity_row(
         dir,
         max_lines,
-        lane,
-        phase,
-        &subject,
-        role,
-        event,
-        tool,
-        detail,
-        model,
-        input_tokens,
-        cached_tokens,
-        output_tokens,
-        total_tokens,
-        cost_usd,
+        &ActivityRow {
+            lane,
+            phase,
+            subject: &subject,
+            role: entry.role,
+            event: entry.event,
+            tool: entry.tool,
+            detail: entry.detail,
+            model: entry.model,
+            input_tokens: entry.input_tokens,
+            cached_tokens: entry.cached_tokens,
+            output_tokens: entry.output_tokens,
+            total_tokens,
+            cost_usd: entry.cost_usd,
+        },
     )
 }
 
@@ -150,22 +154,7 @@ pub fn activity_log_max_lines(harness: &Shared<HarnessSettings>) -> usize {
 }
 
 /// Errors are swallowed: a failed log must not break the harness.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches flat CSV activity log columns"
-)]
-pub fn log_event(
-    harness: &Shared<HarnessSettings>,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    cost_usd: f64,
-) {
+pub fn log_event(harness: &Shared<HarnessSettings>, entry: &HarnessEvent<'_>) {
     if !activity_log_enabled(harness) {
         return;
     }
@@ -174,24 +163,8 @@ pub fn log_event(
     };
     let phase = current_phase_str(&dir);
     // The cached tokens are in the input.
-    let total = input_tokens.saturating_add(output_tokens);
-    if append_activity(
-        &dir,
-        activity_log_max_lines(harness),
-        &phase,
-        role,
-        event,
-        tool,
-        detail,
-        model,
-        input_tokens,
-        cached_tokens,
-        output_tokens,
-        total,
-        cost_usd,
-    )
-    .is_ok()
-    {
+    let total = entry.input_tokens.saturating_add(entry.output_tokens);
+    if append_activity(&dir, activity_log_max_lines(harness), &phase, total, entry).is_ok() {
         LOGGED_THIS_RUN.store(true, Ordering::Relaxed);
     }
 }
@@ -202,18 +175,23 @@ pub fn harness_event(harness: &Shared<HarnessSettings>, event: &str, detail: &st
     if let Some(rss_kb) = current_rss_kb() {
         log_event(
             harness,
-            "harness",
-            "rss_kb",
-            "",
-            &format!("{event}: {rss_kb}"),
-            "",
-            0,
-            0,
-            0,
-            0.0,
+            &HarnessEvent {
+                role: "harness",
+                event: "rss_kb",
+                detail: &format!("{event}: {rss_kb}"),
+                ..Default::default()
+            },
         );
     }
-    log_event(harness, "harness", event, "", detail, "", 0, 0, 0, 0.0);
+    log_event(
+        harness,
+        &HarnessEvent {
+            role: "harness",
+            event,
+            detail,
+            ..Default::default()
+        },
+    );
 }
 
 /// Tracks whether at least one activity row was appended via `log_event` in this run.
@@ -333,7 +311,9 @@ pub fn print_and_save_summary(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACTIVITY_HEADER, activity_path, append_activity, csv_escape};
+    use super::{
+        ACTIVITY_HEADER, ActivityRow, HarnessEvent, activity_path, append_activity, csv_escape,
+    };
     use std::fs;
     use std::path::PathBuf;
 
@@ -362,16 +342,12 @@ mod tests {
             &dir,
             10,
             "p",
-            "dev",
-            "tool_call",
-            "",
-            "",
-            "",
             0,
-            0,
-            0,
-            0,
-            0.0,
+            &HarnessEvent {
+                role: "dev",
+                event: "tool_call",
+                ..Default::default()
+            },
         )
         .unwrap();
         super::set_subject("");
@@ -400,16 +376,12 @@ mod tests {
                     &dir_build,
                     10,
                     &build_phase,
-                    "dev",
-                    "tool_call",
-                    "",
-                    "",
-                    "",
                     0,
-                    0,
-                    0,
-                    0,
-                    0.0,
+                    &HarnessEvent {
+                        role: "dev",
+                        event: "tool_call",
+                        ..Default::default()
+                    },
                 )
                 .unwrap();
             },
@@ -437,9 +409,33 @@ mod tests {
     fn rotation_creates_logs_csv_1() {
         let dir = temp_dir("rotation");
         for i in 0..5 {
-            append_activity(&dir, 5, "p", "r", "e", "", "", "", i, 0, 0, i, 0.0).unwrap();
+            append_activity(
+                &dir,
+                5,
+                "p",
+                i,
+                &HarnessEvent {
+                    role: "r",
+                    event: "e",
+                    input_tokens: i,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         }
-        append_activity(&dir, 5, "p", "r", "e", "", "", "", 99, 0, 0, 99, 0.0).unwrap();
+        append_activity(
+            &dir,
+            5,
+            "p",
+            99,
+            &HarnessEvent {
+                role: "r",
+                event: "e",
+                input_tokens: 99,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let rotated = dir.join("logs.csv.1");
         assert!(rotated.exists(), "logs.csv.1 must exist after rotation");
         let current = fs::read_to_string(activity_path(&dir)).unwrap();
@@ -460,7 +456,21 @@ mod tests {
         let log = |event: &str, detail: &str, input, cached, output, cost| {
             let total = input + output;
             append_activity(
-                &dir, 100, "p", "dev", event, "", detail, "m", input, cached, output, total, cost,
+                &dir,
+                100,
+                "p",
+                total,
+                &HarnessEvent {
+                    role: "dev",
+                    event,
+                    detail,
+                    model: "m",
+                    input_tokens: input,
+                    cached_tokens: cached,
+                    output_tokens: output,
+                    cost_usd: cost,
+                    ..Default::default()
+                },
             )
             .unwrap();
         };
@@ -491,16 +501,18 @@ mod tests {
             &dir,
             100,
             "p",
-            "dev",
-            "llm_round",
-            "",
-            "round 2 cache 80%",
-            "m",
-            100,
-            80,
-            5,
             105,
-            0.5,
+            &HarnessEvent {
+                role: "dev",
+                event: "llm_round",
+                detail: "round 2 cache 80%",
+                model: "m",
+                input_tokens: 100,
+                cached_tokens: 80,
+                output_tokens: 5,
+                cost_usd: 0.5,
+                ..Default::default()
+            },
         )
         .unwrap();
         let text = fs::read_to_string(activity_path(&dir)).unwrap();
@@ -528,16 +540,18 @@ mod tests {
             &dir,
             100,
             "Phase 4 (Exec)",
-            "dev",
-            "llm_round",
-            "",
-            "round 1, cache 50%",
-            "mistral:large",
-            1000,
-            500,
-            100,
             1100,
-            0.25,
+            &HarnessEvent {
+                role: "dev",
+                event: "llm_round",
+                detail: "round 1, cache 50%",
+                model: "mistral:large",
+                input_tokens: 1000,
+                cached_tokens: 500,
+                output_tokens: 100,
+                cost_usd: 0.25,
+                ..Default::default()
+            },
         )
         .unwrap();
         let summary = super::summarize_log(&dir).unwrap().expect("summary output");
@@ -612,73 +626,70 @@ mod tests {
         super::append_activity_row(
             &dir,
             1000,
-            "chat",
-            "chat",
-            "bench-1",
-            "coder",
-            "llm_round",
-            "",
-            "round 0, cache 50%",
-            "test-model",
-            100,
-            50,
-            20,
-            120,
-            0.01,
+            &ActivityRow {
+                lane: "chat",
+                phase: "chat",
+                subject: "bench-1",
+                role: "coder",
+                event: "llm_round",
+                detail: "round 0, cache 50%",
+                model: "test-model",
+                input_tokens: 100,
+                cached_tokens: 50,
+                output_tokens: 20,
+                total_tokens: 120,
+                cost_usd: 0.01,
+                ..Default::default()
+            },
         )
         .unwrap();
         super::append_activity_row(
             &dir,
             1000,
-            "chat",
-            "chat",
-            "bench-1",
-            "researcher",
-            "delegate_start",
-            "delegate",
-            "delegation start to researcher",
-            "",
-            0,
-            0,
-            0,
-            0,
-            0.0,
+            &ActivityRow {
+                lane: "chat",
+                phase: "chat",
+                subject: "bench-1",
+                role: "researcher",
+                event: "delegate_start",
+                tool: "delegate",
+                detail: "delegation start to researcher",
+                ..Default::default()
+            },
         )
         .unwrap();
         super::append_activity_row(
             &dir,
             1000,
-            "chat",
-            "chat",
-            "bench-1",
-            "researcher",
-            "llm_round",
-            "",
-            "round 0, cache 0%",
-            "test-model",
-            40,
-            0,
-            10,
-            50,
-            0.005,
+            &ActivityRow {
+                lane: "chat",
+                phase: "chat",
+                subject: "bench-1",
+                role: "researcher",
+                event: "llm_round",
+                detail: "round 0, cache 0%",
+                model: "test-model",
+                input_tokens: 40,
+                output_tokens: 10,
+                total_tokens: 50,
+                cost_usd: 0.005,
+                ..Default::default()
+            },
         )
         .unwrap();
         super::append_activity_row(
             &dir,
             1000,
-            "chat",
-            "chat",
-            "bench-1",
-            "researcher",
-            "delegate_end",
-            "delegate",
-            "delegation end, back from researcher, in=40 cached=0 out=10",
-            "",
-            0,
-            0,
-            0,
-            0,
-            0.0,
+            &ActivityRow {
+                lane: "chat",
+                phase: "chat",
+                subject: "bench-1",
+                role: "researcher",
+                event: "delegate_end",
+                tool: "delegate",
+                detail: "delegation end, back from researcher, in=40 cached=0 out=10",
+                ..Default::default()
+            },
         )
         .unwrap();
         let (path, summary) = super::write_summary(&dir)
