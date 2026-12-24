@@ -36,7 +36,7 @@ fn system_locale() -> String {
 pub static RE_VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(\w+)\}\}").unwrap());
 pub fn interpolate_variables(text: &mut String) {
     *text = RE_VARIABLE
-        .replace_all(text, |caps: &Captures<'_>| {
+        .replace_all(text, |caps: &Captures<'_, str>| {
             let key = &caps[1];
             match key {
                 "__os__" => env::consts::OS.to_string(),
@@ -53,4 +53,23 @@ pub fn interpolate_variables(text: &mut String) {
             }
         })
         .to_string();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interpolate_variables;
+
+    #[test]
+    fn known_variables_are_replaced_and_unknown_ones_are_preserved() {
+        let mut text = "{{__os__}}/{{__arch__}}/{{__unknown__}}".to_string();
+        interpolate_variables(&mut text);
+        assert_eq!(
+            text,
+            format!(
+                "{}/{}/{{{{__unknown__}}}}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )
+        );
+    }
 }
