@@ -1,4 +1,3 @@
-use crate::base::decode_bin;
 use crate::base::style::{Line, Role, Span, Style};
 
 use syntect::easy::HighlightLines;
@@ -15,7 +14,7 @@ use std::sync::LazyLock;
 const SYNTAXES: &[u8] = include_bytes!("../../../../assets/syntaxes.bin");
 
 pub(super) static SYNTAX_SET: LazyLock<SyntaxSet> =
-    LazyLock::new(|| decode_bin(SYNTAXES).expect("a valid syntaxes binary"));
+    LazyLock::new(|| postcard::from_bytes(SYNTAXES).expect("a valid syntaxes binary"));
 
 /// The scopes of the code, and the role that colors them.
 const CODE_SCOPES: [(&str, Role); 8] = [

@@ -2,7 +2,7 @@
 use super::recorder;
 use super::types::{Eye, Kind, Message, Pick, Ui};
 use crate::base::AbortSignal;
-use crate::base::common::pretty_error;
+use crate::base::error::pretty_error;
 use crate::base::style::Line;
 
 use std::sync::{Arc, LazyLock, RwLock};

@@ -1,6 +1,6 @@
 //! Completing the path of a file as it is typed.
-use crate::base::common::is_url;
 use crate::base::path::resolve_home_dir;
+use crate::base::text::is_url;
 
 use std::fs::read_dir;
 

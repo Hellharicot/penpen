@@ -1,5 +1,7 @@
 use crate::base::abort_signal::AbortSignal;
-use crate::base::common::{IS_STDIN_TERMINAL, get_env_name, temp_file};
+use crate::base::env::get_env_name;
+use crate::base::id::temp_file;
+use crate::base::terminal::IS_STDIN_TERMINAL;
 use log::debug;
 
 use std::process::{Command, Stdio};

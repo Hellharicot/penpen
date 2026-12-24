@@ -1,5 +1,5 @@
 use super::color::{Color, ROLES, Role, detected_code_bg};
-use crate::base::common::NO_COLOR;
+use crate::base::terminal::NO_COLOR;
 
 use anyhow::{Result, bail};
 

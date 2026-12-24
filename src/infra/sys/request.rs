@@ -1,7 +1,7 @@
 use super::command::run_loader_command;
-use crate::base::common::temp_file;
 use crate::base::crypto::base64_encode;
 use crate::base::html_to_md::html_to_md;
+use crate::base::id::temp_file;
 use crate::base::path::get_patch_extension;
 
 use anyhow::{Result, bail};

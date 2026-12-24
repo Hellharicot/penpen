@@ -1,9 +1,10 @@
 //! Plain terminal implementation of `domain::ui_port::Ui`, plus terminal input helpers.
 use super::mascot;
 use crate::base::abort_signal::AbortSignal;
-use crate::base::common::{fuzzy_filter, newline_prefix_for_col};
 use crate::base::icons::{ARCHIVE, FAILED, NEXT, OK, PAUSED, TOOLS, WARNING};
 use crate::base::style::{Role, error_text, paint};
+use crate::base::terminal::newline_prefix_for_col;
+use crate::base::text::fuzzy_filter;
 use crate::domain::ui_port::{self, Eye, Kind, Message, Pick, Ui};
 
 use anyhow::Result;

@@ -1,5 +1,5 @@
 use super::command::SHELL;
-use crate::base::common::now;
+use crate::base::time::now;
 use fancy_regex::{Captures, Regex};
 use std::env;
 use std::sync::LazyLock;
