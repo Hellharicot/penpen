@@ -1,0 +1,329 @@
+use anyhow::{Result, bail};
+use indexmap::IndexMap;
+use serde::Deserialize;
+
+use std::collections::HashMap;
+
+pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS: u64 = 120;
+/// `-1` means unlimited: CTRL+C remains the only stop.
+pub const DEFAULT_MAX_ROUNDS_BEFORE_NUDGE: i64 = -1;
+pub const DEFAULT_ACTIVITY_LOG: bool = true;
+pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
+pub const DEFAULT_MAX_COMMAND_LENGTH: usize = 500;
+
+/// A program that understands the code, started when an agent first needs it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageServerConfig {
+    pub command: String,
+    /// File extension to LSP language id, such as `tsx: typescriptreact`.
+    pub languages: IndexMap<String, String>,
+    #[serde(default)]
+    pub initialization_options: serde_json::Value,
+}
+
+/// When the user checks the work of the agents of CODE mode. Each one includes the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskBefore {
+    /// Each change of a file, before it is made.
+    Edit,
+    /// Each task, before it is committed.
+    #[default]
+    Commit,
+    /// The whole branch, at the end.
+    Merge,
+}
+
+impl AskBefore {
+    pub const NAMES: [(&str, Self); 3] = [
+        ("edit", Self::Edit),
+        ("commit", Self::Commit),
+        ("merge", Self::Merge),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let found = Self::NAMES.iter().find(|(_, v)| *v == self);
+        found.map_or("", |(name, _)| name)
+    }
+}
+
+/// When the work of CODE mode reaches the branch of the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeAfter {
+    /// Each deliverable, once reviewed. Its review also runs the `test_commands`.
+    Deliverable,
+    /// The whole feature, after the final review.
+    #[default]
+    Feature,
+}
+
+/// What PenPen says, on the commits that reach the branch of the user, of how they were
+/// made. What the user did is theirs to share.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommitSignature {
+    /// Nothing.
+    None,
+    /// The version of PenPen, and what the AI review said: about the code only.
+    #[default]
+    Ai,
+    /// The same, and what the user did: decided, approved, viewed, edited.
+    Full,
+}
+
+/// What the branch of the user gets from the work branch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum History {
+    /// One commit for each deliverable, from its tasks.
+    #[default]
+    Deliverables,
+    /// The commit of each task, with a merge commit.
+    Tasks,
+}
+
+/// How long agents try before the user is asked. Rust enforces them, never a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HarnessLimits {
+    /// Failed attempts on a task. The last one goes to the user, whoever the lead chose.
+    pub task_failures: usize,
+    /// Times the outline of a task can be completed. After that, a gap is a failure.
+    pub outline_gaps: usize,
+    /// Questions of the fixer the lead answers in one attempt. Then they go to the user.
+    pub fixer_questions: usize,
+    /// Reviews that reject the same deliverable before the user decides.
+    pub review_rounds: usize,
+}
+
+impl Default for HarnessLimits {
+    fn default() -> Self {
+        Self {
+            task_failures: 3,
+            outline_gaps: 2,
+            fixer_questions: 3,
+            review_rounds: 2,
+        }
+    }
+}
+
+impl HarnessLimits {
+    pub fn check(&self) -> Result<()> {
+        for (name, value) in [
+            ("task_failures", self.task_failures),
+            ("outline_gaps", self.outline_gaps),
+            ("fixer_questions", self.fixer_questions),
+            ("review_rounds", self.review_rounds),
+        ] {
+            if value == 0 {
+                bail!("`code.limits.{name}` must be 1 or more");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One CODE-mode view that can appear in the split layout (`code.split`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodePane {
+    Spec,
+    Plan,
+    Exec,
+    Review,
+}
+
+impl CodePane {
+    pub const DEFAULT_SPLIT: [Self; 3] = [Self::Spec, Self::Plan, Self::Exec];
+}
+
+/// Whether `_auditor` runs on locked specs before `_planner`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditMode {
+    /// Never run the audit: skip straight to planning.
+    Never,
+    /// Offer to audit or skip at the spec-lock gate (default).
+    #[default]
+    Ask,
+    /// Always run the audit when specs are locked.
+    Always,
+}
+
+/// The internal agents of CODE mode, without the underscore used in their display names.
+pub const HARNESS_AGENT_ROLES: [&str; 11] = [
+    "auditor",
+    "backlogger",
+    "dev",
+    "explorer",
+    "fixer",
+    "lead",
+    "outliner",
+    "planner",
+    "reviewer",
+    "specifier",
+    "tester",
+];
+
+/// API parameters of one internal agent. Missing and `null` values keep the configured defaults.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentSettings {
+    pub model: Option<String>,
+    pub reasoning: Option<serde_json::Value>,
+    pub temperature: Option<f64>,
+    pub top_p: Option<f64>,
+    pub compress_threshold: Option<usize>,
+    pub compress_keep_last: Option<usize>,
+    pub compress_merge: Option<bool>,
+    pub max_rounds_before_nudge: Option<i64>,
+}
+
+/// Limits and pipeline options of the DEV orchestration harness.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent YAML/serde CODE-mode configuration switches"
+)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HarnessSettings {
+    pub ask_before: AskBefore,
+    pub merge_after: MergeAfter,
+    pub history: History,
+    /// API parameters by internal role name, such as `specifier` or `reviewer`.
+    pub agents: HashMap<String, AgentSettings>,
+    /// Whether `_auditor` runs before `_planner`: `never`, `ask` (default), or `always`.
+    pub audit: AuditMode,
+    /// Review each deliverable after its acceptance passes (default: `true`).
+    /// Skipped when there is only one deliverable and `review_global` will run instead.
+    pub review_deliverables: bool,
+    /// Run a global review of the whole branch once all deliverables finish (default: `true`).
+    /// Ignored with a warning when `merge_after: deliverable`.
+    pub review_global: bool,
+    /// Which CODE-mode panes appear side by side in split view (`Alt+S`), in order.
+    /// Does not affect the tab bar (which always shows Spec, Plan, Exec, and Review when enabled).
+    pub split: Vec<CodePane>,
+    /// Asks before a deliverable corrects what the final review found.
+    pub ask_before_corrections: bool,
+    /// The scopes that commits may have, as in `feat(cart): …`. Empty: any, or none.
+    pub commit_scopes: Vec<String>,
+    pub commit_signature: CommitSignature,
+    /// Signs with the penguin. Otherwise with plain trailers.
+    pub commit_mascot: bool,
+    pub limits: HarnessLimits,
+    /// Commands agents may use to read, besides the built-in ones. Each entry is the start
+    /// of a command, such as `cargo tree`.
+    pub read_commands: Vec<String>,
+    /// Commands that check the work, such as `cargo test`: `run_oracle` runs them without
+    /// asking the user. Purely an allowlist of convenience — any test the tester runs counts
+    /// in a review, listed or not. A command whose success is required is stated in the
+    /// specs' success criteria.
+    pub test_commands: Vec<String>,
+    pub oracle_timeout_secs: u64,
+    /// Never guessed: a language server may run code of the project, such as `build.rs`.
+    pub language_servers: Vec<LanguageServerConfig>,
+    pub language_server_timeout_secs: u64,
+    /// Rounds per invocation before sending a wrap-up nudge (`-1` disables the nudge).
+    pub max_rounds_before_nudge: i64,
+    pub activity_log: bool,
+    pub activity_log_max_lines: usize,
+    /// Longest command line the harness accepts, in characters.
+    pub max_command_length: usize,
+    /// Lets `run_read` read dotfiles (still never PenPen's own `.env` or `.penpen/`).
+    pub read_dotfiles: bool,
+}
+
+impl HarnessSettings {
+    /// Only the built-in internal agents can have API parameters.
+    pub fn check_agents(&self) -> Result<()> {
+        for role in self.agents.keys() {
+            if !HARNESS_AGENT_ROLES.contains(&role.as_str()) {
+                bail!(
+                    "Unknown agent `{role}` in `code.agents`; expected one of: {}",
+                    HARNESS_AGENT_ROLES.join(", ")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates and deduplicates `code.split`, preserving the configured order.
+    pub fn check_split(&mut self) -> Result<()> {
+        if self.split.is_empty() {
+            bail!("`code.split` must list at least one pane (spec, plan, exec, review)");
+        }
+        let mut unique = Vec::with_capacity(self.split.len());
+        for pane in self.split.drain(..) {
+            if !unique.contains(&pane) {
+                unique.push(pane);
+            }
+        }
+        self.split = unique;
+        Ok(())
+    }
+
+    /// Rounds before nudging an internal CODE agent to wrap up (`code.agents.<role>.max_rounds_before_nudge`, else `code.max_rounds_before_nudge`).
+    pub fn max_rounds_before_nudge_for(&self, role: &str) -> i64 {
+        let role = role.strip_prefix('_').unwrap_or(role);
+        self.agents
+            .get(role)
+            .and_then(|v| v.max_rounds_before_nudge)
+            .unwrap_or(self.max_rounds_before_nudge)
+    }
+
+    /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
+    pub fn reviews_enabled(&self) -> bool {
+        self.review_deliverables || self.effective_review_global()
+    }
+
+    /// With `merge_after: deliverable`.
+    pub fn merges_each(&self) -> bool {
+        self.merge_after == MergeAfter::Deliverable
+    }
+
+    /// Whether a global review of the whole branch will run at the end.
+    /// Always `false` with `merge_after: deliverable` (deliverables are merged one by one).
+    pub fn effective_review_global(&self) -> bool {
+        self.review_global && self.merge_after != MergeAfter::Deliverable
+    }
+
+    /// Warning when `merge_after: deliverable` and `review_global: true` are both set.
+    pub fn merge_review_warning(&self) -> Option<&'static str> {
+        (self.merge_after == MergeAfter::Deliverable && self.review_global).then_some(
+            "`code.review_global: true` has no effect with `code.merge_after: deliverable` —              each deliverable is merged as it finishes, so no global review runs.",
+        )
+    }
+}
+
+impl Default for HarnessSettings {
+    fn default() -> Self {
+        Self {
+            ask_before: AskBefore::default(),
+            merge_after: MergeAfter::default(),
+            history: History::default(),
+            agents: HashMap::new(),
+            audit: AuditMode::default(),
+            review_deliverables: true,
+            review_global: true,
+            split: CodePane::DEFAULT_SPLIT.to_vec(),
+            ask_before_corrections: false,
+            commit_scopes: vec![],
+            commit_signature: CommitSignature::default(),
+            commit_mascot: true,
+            limits: HarnessLimits::default(),
+            read_commands: vec![],
+            test_commands: vec![],
+            oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
+            language_servers: vec![],
+            language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
+            max_rounds_before_nudge: DEFAULT_MAX_ROUNDS_BEFORE_NUDGE,
+            activity_log: DEFAULT_ACTIVITY_LOG,
+            activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
+            max_command_length: DEFAULT_MAX_COMMAND_LENGTH,
+            read_dotfiles: false,
+        }
+    }
+}
