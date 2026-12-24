@@ -77,7 +77,7 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
         "infra/storage/",
         "infra/tools/",
         "ui/render/",
-        "infra/commands/completer.rs",
+        "infra/commands/completer/",
         "infra/harness/logs/activity.rs",
         "infra/harness/sandbox/oracle.rs",
     ];
@@ -923,18 +923,33 @@ fn domain_purity_scanner_handles_grouped_and_inline_paths() {
     assert!(find_forbidden_domain_imports(ok).is_empty());
 }
 
+/// Computes file-level `crate::infra::*` and `super::*` rules (inline `mod` blocks are
+/// covered semantically by `tests/coupling.rs`).
+fn infra_forbidden_paths_for(relative: &str, targets: &[&'static str]) -> Vec<Vec<&'static str>> {
+    let parts: Vec<&str> = relative.split('/').collect();
+    let depth = if parts.last() == Some(&"mod.rs") {
+        parts.len().saturating_sub(2)
+    } else {
+        parts.len().saturating_sub(1)
+    };
+    let mut rules = Vec::new();
+    for &target in targets {
+        rules.push(vec!["crate", "infra", target]);
+        if depth > 0 {
+            let mut rel = vec!["super"; depth];
+            rel.push(target);
+            rules.push(rel);
+        }
+    }
+    rules
+}
+
 /// `src/infra/commands/` stays decoupled from `infra::harness` and `infra::storage` via ports.
 #[test]
 fn infra_commands_does_not_import_harness_or_storage() {
     let mut files = Vec::new();
     rust_files(&src_dir().join("infra").join("commands"), &mut files);
     files.sort();
-    let rules: [&[&str]; 4] = [
-        &["crate", "infra", "harness"],
-        &["crate", "infra", "storage"],
-        &["super", "harness"],
-        &["super", "storage"],
-    ];
     let mut offenders = Vec::new();
     for file in files {
         let relative = file
@@ -942,8 +957,10 @@ fn infra_commands_does_not_import_harness_or_storage() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        let rules = infra_forbidden_paths_for(&relative, &["harness", "storage"]);
+        let rule_refs: Vec<&[&str]> = rules.iter().map(Vec::as_slice).collect();
         let source = production_code(&fs::read_to_string(&file).unwrap());
-        for (line, path) in find_forbidden_paths(&source, &rules) {
+        for (line, path) in find_forbidden_paths(&source, &rule_refs) {
             offenders.push(format!("{relative}:{line}: {path}"));
         }
     }
@@ -951,6 +968,35 @@ fn infra_commands_does_not_import_harness_or_storage() {
         offenders.is_empty(),
         "infra/commands/ must go through CommandHarness and ConfigStore instead of infra::harness/infra::storage:\n{}",
         offenders.join("\n")
+    );
+}
+
+#[test]
+fn infra_relative_scanner_tracks_module_depth() {
+    assert_eq!(
+        infra_forbidden_paths_for("infra/commands/mod.rs", &["harness"]),
+        vec![vec!["crate", "infra", "harness"], vec!["super", "harness"]]
+    );
+    assert_eq!(
+        infra_forbidden_paths_for("infra/commands/agent.rs", &["harness"]),
+        vec![
+            vec!["crate", "infra", "harness"],
+            vec!["super", "super", "harness"]
+        ]
+    );
+    assert_eq!(
+        infra_forbidden_paths_for("infra/commands/completer/mod.rs", &["storage"]),
+        vec![
+            vec!["crate", "infra", "storage"],
+            vec!["super", "super", "storage"]
+        ]
+    );
+    assert_eq!(
+        infra_forbidden_paths_for("infra/commands/completer/line.rs", &["storage"]),
+        vec![
+            vec!["crate", "infra", "storage"],
+            vec!["super", "super", "super", "storage"]
+        ]
     );
 }
 

@@ -246,23 +246,64 @@ fn leaf_modules_do_not_use_app_context() {
         "infra/harness/",
     ];
     let forbidden_leaves = [
-        "infra/commands/completer.rs",
+        "infra/commands/completer/",
         "infra/harness/logs/activity.rs",
         "infra/harness/sandbox/oracle.rs",
     ];
     let violations: Vec<_> = file_links
         .iter()
         .filter(|(from, to, _)| {
-            *to == "infra/chat/context.rs"
+            to.starts_with("infra/chat/context/")
                 && *from != "main.rs"
-                && (forbidden_leaves.contains(&from.as_str())
+                && (forbidden_leaves
+                    .iter()
+                    .any(|leaf| from == leaf || (leaf.ends_with('/') && from.starts_with(leaf)))
                     || !allowed_prefixes.iter().any(|p| from.starts_with(p)))
         })
         .map(|(from, to, name)| format!("  {from} -> {to}    ({name})"))
         .collect();
     assert!(
         violations.is_empty(),
-        "only orchestrators (main.rs and infra/{{chat,acp,commands,harness}}/, excluding leaf modules) may depend on infra/chat/context.rs:\n{}",
+        "only orchestrators (main.rs and infra/{{chat,acp,commands,harness}}/, excluding leaf modules) may depend on infra/chat/context/:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
+fn infra_chat_does_not_depend_on_infra_siblings() {
+    let Analysis { file_links, .. } = analysis();
+    let violations: Vec<_> = file_links
+        .iter()
+        .filter(|(from, to, _)| {
+            from.starts_with("infra/chat/")
+                && to.starts_with("infra/")
+                && !to.starts_with("infra/chat/")
+        })
+        .map(|(from, to, name)| format!("  {from} -> {to}    ({name})"))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "infra/chat/ production code must stay decoupled from other infra/ modules:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
+fn infra_commands_does_not_depend_on_harness_or_storage() {
+    let Analysis { file_links, .. } = analysis();
+    let violations: Vec<_> = file_links
+        .iter()
+        .filter(|(from, to, _)| {
+            from.starts_with("infra/commands/")
+                && (to.starts_with("infra/harness/") || to.starts_with("infra/storage/"))
+        })
+        .map(|(from, to, name)| format!("  {from} -> {to}    ({name})"))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "infra/commands/ production code must stay decoupled from infra/harness/ and infra/storage/:\n{}",
         violations.join("\n")
     );
 }
