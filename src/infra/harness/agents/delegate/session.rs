@@ -92,11 +92,13 @@ pub(super) fn run_subagent_session_with_abort<'a>(
         .await;
         finish_subagent_session(
             config,
-            role,
-            session_name,
-            persistent,
-            harness_dir.as_deref(),
-            phase_name.as_deref(),
+            SubagentFinishCtx {
+                role,
+                session_name,
+                persistent,
+                harness_dir: harness_dir.as_deref(),
+                phase_name: phase_name.as_deref(),
+            },
             session,
             result,
             abort_signal,
@@ -105,21 +107,28 @@ pub(super) fn run_subagent_session_with_abort<'a>(
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "passes sub-agent session completion context without an extra wrapper struct"
-)]
+pub(super) struct SubagentFinishCtx<'a> {
+    pub(super) role: &'a str,
+    pub(super) session_name: &'a str,
+    pub(super) persistent: bool,
+    pub(super) harness_dir: Option<&'a Path>,
+    pub(super) phase_name: Option<&'a str>,
+}
+
 pub(super) async fn finish_subagent_session(
     config: &AppContext,
-    role: &str,
-    session_name: &str,
-    persistent: bool,
-    harness_dir: Option<&Path>,
-    phase_name: Option<&str>,
+    ctx: SubagentFinishCtx<'_>,
     mut session: Session,
     result: Result<(String, u64, u64, u64, f64, Vec<Message>)>,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, f64)> {
+    let SubagentFinishCtx {
+        role,
+        session_name,
+        persistent,
+        harness_dir,
+        phase_name,
+    } = ctx;
     if result.is_err() && abort_signal.as_ref().is_some_and(is_aborted) {
         note_interruption(session.messages_mut());
     }

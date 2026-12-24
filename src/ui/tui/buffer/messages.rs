@@ -34,21 +34,29 @@ pub(super) fn render_indented_block(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal buffer helper takes display parameters directly"
-)]
+pub(super) struct ToolCallView<'a> {
+    pub(super) name: &'a str,
+    pub(super) detail: &'a str,
+    pub(super) folded: bool,
+    pub(super) started_at: Instant,
+    pub(super) duration: Option<Duration>,
+    pub(super) historical: bool,
+}
+
 pub(super) fn render_tool_call(
-    name: &str,
-    detail: &str,
-    folded: bool,
-    started_at: Instant,
-    duration: Option<Duration>,
-    historical: bool,
+    call: ToolCallView<'_>,
     max_w: usize,
     palette: &Palette,
     color: bool,
 ) -> Vec<RenderedLine> {
+    let ToolCallView {
+        name,
+        detail,
+        folded,
+        started_at,
+        duration,
+        historical,
+    } = call;
     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
     let (timer_text, timer_style) = if historical {
         (String::new(), dim)
@@ -276,12 +284,14 @@ pub(super) fn render_message(
 ) -> Vec<RenderedLine> {
     if let Message::ToolCall { name, detail } = msg {
         return render_tool_call(
-            name,
-            detail,
-            false,
-            Instant::now(),
-            Some(Duration::ZERO),
-            false,
+            ToolCallView {
+                name,
+                detail,
+                folded: false,
+                started_at: Instant::now(),
+                duration: Some(Duration::ZERO),
+                historical: false,
+            },
             max_w,
             palette,
             color,

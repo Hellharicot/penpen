@@ -1,5 +1,5 @@
 use super::super::app::TuiApp;
-use super::super::modal::render_diff_window;
+use super::super::modal::{ScrollWindow, render_diff_window};
 use super::input_bar::{
     collect_attached_preview, draw_attachments_bar, draw_completion_popup, draw_input_row,
     draw_pending_input_bar, draw_vi_command_bar,
@@ -214,10 +214,12 @@ fn draw_diff_preview_window(frame: &mut Frame, app: &mut TuiApp, pane_area: Rect
         let (page_h, _) = render_diff_window(
             frame,
             rect,
-            &diff.title,
-            &diff.lines,
-            &mut diff.scroll,
-            footer,
+            ScrollWindow {
+                title: &diff.title,
+                lines: &diff.lines,
+                scroll: &mut diff.scroll,
+                footer,
+            },
             &palette,
             color,
         );

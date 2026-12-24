@@ -2,7 +2,7 @@ use super::super::app::TuiApp;
 use super::super::style::to_ratatui_style;
 use super::overlay_tasks::push_overlay_deliverables;
 use super::sidebar::{PlanPalette, progress_header_line};
-use super::wrap::{push_wrapped_field, push_wrapped_item_header};
+use super::wrap::{ItemHeader, push_wrapped_field, push_wrapped_item_header};
 use crate::base::icons::{AVAILABLE, CURRENT, NEXT, OK, WORKING};
 use crate::base::style::{Role, Style};
 use crate::domain::harness::progress::{HarnessProgress, IncrementStage, ObjectiveStage};
@@ -81,13 +81,12 @@ fn push_overlay_objectives(
         push_wrapped_item_header(
             lines,
             inner_w,
-            format!(" {glyph} "),
-            g_style,
-            format!("{} — ", obj.id),
-            st.dim,
-            title,
-            title_style,
-            "   ",
+            ItemHeader {
+                glyph: (format!(" {glyph} "), g_style),
+                id: (format!("{} — ", obj.id), st.dim),
+                body: (title, title_style),
+                cont_indent: "   ",
+            },
         );
         if !obj.given.trim().is_empty() {
             push_wrapped_field(
@@ -171,13 +170,12 @@ fn push_overlay_increments(
         push_wrapped_item_header(
             lines,
             inner_w,
-            format!(" {glyph} "),
-            g_style,
-            format!("Increment {} · ", inc.id),
-            st.bold_text,
-            &summary,
-            g_style,
-            "   ",
+            ItemHeader {
+                glyph: (format!(" {glyph} "), g_style),
+                id: (format!("Increment {} · ", inc.id), st.bold_text),
+                body: (&summary, g_style),
+                cont_indent: "   ",
+            },
         );
         if !inc.added.is_empty() {
             push_wrapped_field(

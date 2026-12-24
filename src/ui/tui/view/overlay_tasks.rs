@@ -1,5 +1,5 @@
 use super::sidebar::{PlanPalette, deliverable_badge, progress_header_line};
-use super::wrap::{push_wrapped_field, push_wrapped_item_header};
+use super::wrap::{ItemHeader, push_wrapped_field, push_wrapped_item_header};
 use crate::base::icons::{AVAILABLE, OK, WARNING, WORKING};
 use crate::domain::harness::progress::{
     DeliverableProgress, FinalReviewStage, HarnessProgress, TaskProgress, TaskStage,
@@ -27,13 +27,12 @@ fn push_overlay_task(
     push_wrapped_item_header(
         lines,
         inner_w,
-        format!("    {t_glyph} "),
-        t_style,
-        format!("{} — ", t.id),
-        st.dim,
-        &t.title,
-        t_title_style,
-        "      ",
+        ItemHeader {
+            glyph: (format!("    {t_glyph} "), t_style),
+            id: (format!("{} — ", t.id), st.dim),
+            body: (&t.title, t_title_style),
+            cont_indent: "      ",
+        },
     );
     let mut t_meta: Vec<String> = Vec::new();
     if !t.covers.is_empty() {
@@ -153,13 +152,12 @@ pub(super) fn push_overlay_deliverables(
         push_wrapped_item_header(
             lines,
             inner_w,
-            format!(" {glyph} "),
-            g_style,
-            format!("{} — ", d.id),
-            g_style,
-            &title_body,
-            title_style,
-            "   ",
+            ItemHeader {
+                glyph: (format!(" {glyph} "), g_style),
+                id: (format!("{} — ", d.id), g_style),
+                body: (&title_body, title_style),
+                cont_indent: "   ",
+            },
         );
         let meta_parts = deliverable_meta_parts(d);
         if !meta_parts.is_empty() {

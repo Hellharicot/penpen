@@ -2,21 +2,24 @@ use ratatui::style::Style as RatStyle;
 use ratatui::text::{Line as RatLine, Span as RatSpan};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "view rendering helper takes layout rectangles and display flags directly"
-)]
+pub(super) struct ItemHeader<'a> {
+    pub(super) glyph: (String, RatStyle),
+    pub(super) id: (String, RatStyle),
+    pub(super) body: (&'a str, RatStyle),
+    pub(super) cont_indent: &'a str,
+}
+
 pub(super) fn push_wrapped_item_header(
     out: &mut Vec<RatLine<'static>>,
     max_w: usize,
-    glyph: String,
-    glyph_style: RatStyle,
-    id_part: String,
-    id_style: RatStyle,
-    body: &str,
-    body_style: RatStyle,
-    cont_indent: &str,
+    header: ItemHeader<'_>,
 ) {
+    let ItemHeader {
+        glyph: (glyph, glyph_style),
+        id: (id_part, id_style),
+        body: (body, body_style),
+        cont_indent,
+    } = header;
     let prefix_w = glyph.width() + id_part.width();
     let first_w = max_w.saturating_sub(prefix_w).max(8);
     let cont_w = max_w.saturating_sub(cont_indent.width()).max(8);

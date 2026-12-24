@@ -12,4 +12,4 @@ mod window;
 mod wrap;
 
 pub use types::{ActiveModal, ModalOutcome};
-pub use window::render_diff_window;
+pub use window::{ScrollWindow, render_diff_window};

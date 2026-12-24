@@ -355,7 +355,7 @@ pub fn mark_planned(actor: &Actor, dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{create_followup, current, current_specs, get, mark_planned, specs_of};
-    use crate::infra::harness::board::specs::{add_spec, remove_spec, update_spec};
+    use crate::infra::harness::board::specs::{SpecPatch, add_spec, remove_spec, update_spec};
     use crate::infra::harness::board::transitions::{lock_specs, on_lock};
 
     #[test]
@@ -435,12 +435,10 @@ mod tests {
         update_spec(
             &dir,
             "OBJ-2",
-            Some("two, again"),
-            None,
-            None,
-            None,
-            None,
-            None,
+            SpecPatch {
+                title: Some("two, again"),
+                ..Default::default()
+            },
         )
         .unwrap();
         remove_spec(&dir, "OBJ-3").unwrap();
@@ -635,23 +633,19 @@ mod tests {
         update_spec(
             &dir,
             "OBJ-1",
-            Some("one, again"),
-            None,
-            None,
-            None,
-            None,
-            None,
+            SpecPatch {
+                title: Some("one, again"),
+                ..Default::default()
+            },
         )
         .unwrap();
         update_spec(
             &dir,
             "OBJ-2",
-            Some("two, again"),
-            None,
-            None,
-            None,
-            None,
-            None,
+            SpecPatch {
+                title: Some("two, again"),
+                ..Default::default()
+            },
         )
         .unwrap();
         remove_spec(&dir, "OBJ-3").unwrap();

@@ -65,15 +65,23 @@ pub(super) fn eval_specs_tool_in(
         "update_spec" => {
             let id = str_arg("id")?;
             let opt_list_arg = |name: &str| arguments.get(name)?.as_array().map(|_| list_arg(name));
+            let title = opt_str_arg("title");
+            let given = opt_str_arg("given");
+            let when = opt_str_arg("when");
+            let then = opt_str_arg("then");
+            let examples = opt_list_arg("examples");
+            let covers = opt_list_arg("covers");
             hs::update_spec(
                 dir,
                 &id,
-                opt_str_arg("title").as_deref(),
-                opt_str_arg("given").as_deref(),
-                opt_str_arg("when").as_deref(),
-                opt_str_arg("then").as_deref(),
-                opt_list_arg("examples").as_deref(),
-                opt_list_arg("covers").as_deref(),
+                hs::SpecPatch {
+                    title: title.as_deref(),
+                    given: given.as_deref(),
+                    when: when.as_deref(),
+                    then: then.as_deref(),
+                    examples: examples.as_deref(),
+                    covers: covers.as_deref(),
+                },
             )?;
             Ok(json!({"tool": tool, "file": hs::SPECS_FILE, "id": id, "status": "updated"}))
         }

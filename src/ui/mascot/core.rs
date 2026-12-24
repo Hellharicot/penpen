@@ -89,24 +89,6 @@ pub fn face(elapsed: Duration) -> String {
     )
 )]
 pub const PACE_STEP: Duration = Duration::from_millis(340);
-/// Wing flap cadence when PenPen flaps its wings.
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub const FLAP_STEP: Duration = Duration::from_millis(140);
-/// Head-shake cadence when PenPen shakes off water droplets.
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub const SHAKE_STEP: Duration = Duration::from_millis(95);
-/// Foot-tapping (trépignement) cadence when PenPen taps its feet in place.
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub const TAP_STEP: Duration = Duration::from_millis(140);
 /// Dot cadence for the `. .. ...` thought bubble next to the penguin's head.
 #[cfg_attr(
     not(test),

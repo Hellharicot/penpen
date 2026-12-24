@@ -239,21 +239,27 @@ impl UiLoopCtx<'_> {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "worker runner helper forwards services and tab state"
-)]
+pub(super) struct UiInit {
+    pub(super) style: EditStyle,
+    pub(super) prefs: DisplayPrefs,
+    pub(super) status: StatusSnapshot,
+    pub(super) tab_title: String,
+}
+
 pub(super) fn run_ui_thread(
     registry: Arc<RwLock<TabRegistry>>,
     code_abort: AbortSignal,
     mut event_rx: UnboundedReceiver<TuiEvent>,
     action_tx: UnboundedSender<UserAction>,
-    initial_style: EditStyle,
-    initial_prefs: DisplayPrefs,
-    initial_status: StatusSnapshot,
-    initial_tab_title: String,
+    init: UiInit,
     services: TuiServices,
 ) -> Result<()> {
+    let UiInit {
+        style: initial_style,
+        prefs: initial_prefs,
+        status: initial_status,
+        tab_title: initial_tab_title,
+    } = init;
     let mut terminal = TuiTerminal::enter(initial_prefs.mouse)?;
     let mut app = TuiApp::new(
         initial_style,

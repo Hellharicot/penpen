@@ -1,6 +1,6 @@
 use super::super::style::{ansi_to_lines, to_ratatui_style};
 use super::types::{ActiveModal, ModalState};
-use super::window::{render_diff_window, render_text_window};
+use super::window::{ScrollWindow, render_diff_window, render_text_window};
 use super::wrap::{
     centered_rect, choose_many_prefix, choose_prefix, scroll_offset_for_range, wrap_option_text,
     wrap_viewer_lines, wrapped_line_count,
@@ -362,8 +362,18 @@ impl ActiveModal {
             let popup = centered_rect(full, 92, 84);
             let footer =
                 " ↑/↓ j/k: scroll · PgUp/PgDn: page · g/G: top/bottom · q/Esc/Enter: close ";
-            let (page_h, _) =
-                render_diff_window(frame, popup, title, lines, scroll, footer, palette, color);
+            let (page_h, _) = render_diff_window(
+                frame,
+                popup,
+                ScrollWindow {
+                    title,
+                    lines,
+                    scroll,
+                    footer,
+                },
+                palette,
+                color,
+            );
             *last_page_h = page_h;
             self.last_list_area = popup;
             return;
@@ -403,10 +413,12 @@ impl ActiveModal {
             let (page_h, _) = render_text_window(
                 frame,
                 popup,
-                title,
-                wrapped_lines,
-                scroll,
-                footer,
+                ScrollWindow {
+                    title,
+                    lines: wrapped_lines,
+                    scroll,
+                    footer,
+                },
                 palette,
                 color,
             );

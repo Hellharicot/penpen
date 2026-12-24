@@ -4,16 +4,6 @@ use super::walk::CelebrateStyle;
 
 use std::time::Duration;
 
-/// 4-line TUI scene: the penguin with its mug and a `(text)` thought bubble beside its head.
-/// Falls back to a shorter form if `canvas_w` is too narrow to fit `text`.
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub fn thought_scene(canvas_w: usize, text: &str, eye: Eye) -> [SceneRow; 4] {
-    thought_scene_at(canvas_w, text, eye, 0)
-}
-
 pub fn thought_scene_at(canvas_w: usize, text: &str, eye: Eye, pos_offset: i8) -> [SceneRow; 4] {
     let head_prefix = "*;;, ";
     let prefix_w = head_prefix.chars().count(); // 5

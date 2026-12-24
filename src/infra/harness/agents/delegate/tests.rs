@@ -3,7 +3,7 @@ use super::prompt::{
     build_subagent_completion_data_for_round_with_date, build_subagent_functions,
     build_subagent_system_prompt, is_delegate_tool,
 };
-use super::session::{RoundNudge, finish_subagent_session};
+use super::session::{RoundNudge, SubagentFinishCtx, finish_subagent_session};
 use super::stream::{SubagentPilotGuard, resolve_subagent_model, subagent_chat_completions};
 use crate::base::AbortSignal;
 use crate::domain::client::{
@@ -836,11 +836,13 @@ async fn interrupted_post_turn_compression_still_persists_subagent_session() {
 
     let err = finish_subagent_session(
         &config,
-        "dev",
-        "dev-T-1",
-        true,
-        Some(&dir),
-        Some("exec"),
+        SubagentFinishCtx {
+            role: "dev",
+            session_name: "dev-T-1",
+            persistent: true,
+            harness_dir: Some(&dir),
+            phase_name: Some("exec"),
+        },
         session,
         Ok(("finished answer".into(), 10, 0, 5, 0.0, vec![])),
         Some(signal),

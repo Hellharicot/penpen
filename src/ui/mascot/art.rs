@@ -1,7 +1,4 @@
-use super::core::{
-    Direction, Eye, FLAP_STEP, MascotPart, STILL_WIDTH, SceneRow, TAP_STEP, head_facing,
-};
-use std::time::Duration;
+use super::core::{Direction, Eye, MascotPart, STILL_WIDTH, SceneRow, head_facing};
 
 pub(super) const WALK_RIGHT: [[&str; 4]; 2] = [
     ["*;;, ", "( o >", "/u  )", r"\ n/_"],
@@ -159,47 +156,9 @@ pub(super) fn art_scene_at(
     })
 }
 
-fn center_art_scene(canvas_w: usize, art: [String; 4], width: usize) -> [SceneRow; 4] {
-    art_scene_at(canvas_w, art, width, 0)
-}
-
-/// Idle 4-line TUI scene: the penguin centered inside `canvas_w` with its mug.
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub fn still_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
-    still_scene_at(canvas_w, eye, 0)
-}
-
 /// Idle 4-line TUI scene at `pos_offset` columns from center.
 pub fn still_scene_at(canvas_w: usize, eye: Eye, pos_offset: i8) -> [SceneRow; 4] {
     art_scene_at(canvas_w, still_art(eye), STILL_WIDTH, pos_offset)
-}
-
-/// Wing-flapping 4-line TUI scene (`u` <-> `^`).
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub fn flap_scene(canvas_w: usize, elapsed: Duration, eye: Eye) -> [SceneRow; 4] {
-    let wing_up = (elapsed.as_millis() / FLAP_STEP.as_millis()).is_multiple_of(2);
-    center_art_scene(canvas_w, flap_art(wing_up, eye), STILL_WIDTH)
-}
-
-/// Foot-tapping (`trépigner`) 4-line TUI scene in place.
-#[expect(
-    dead_code,
-    reason = "kept as part of the mascot animation/drawing palette"
-)]
-pub fn tapping_scene(
-    canvas_w: usize,
-    elapsed: Duration,
-    eye: Eye,
-    with_mug: bool,
-) -> [SceneRow; 4] {
-    let step = (elapsed.as_millis() / TAP_STEP.as_millis()) as usize;
-    center_art_scene(canvas_w, tap_feet_art(step, eye, with_mug), STILL_WIDTH)
 }
 
 pub(super) fn padded_scene(pad: usize, art: [String; 4]) -> [SceneRow; 4] {

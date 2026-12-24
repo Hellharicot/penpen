@@ -1,5 +1,5 @@
 use super::super::event::StreamChunk;
-use super::blocks::apply_stream_chunk;
+use super::blocks::{ReplyChunkTarget, apply_stream_chunk};
 use super::circuit::{BufferRenderCache, CircuitBuffer};
 use super::types::Entry;
 use crate::base::style::Line as StyledLine;
@@ -294,13 +294,15 @@ impl CircuitBuffer {
         {
             apply_stream_chunk(
                 chunk,
-                streaming,
-                thinking,
-                answer,
-                *started_at,
-                thinking_started,
-                thinking_duration,
-                finished_duration,
+                ReplyChunkTarget {
+                    streaming,
+                    thinking,
+                    answer,
+                    started_at: *started_at,
+                    thinking_started,
+                    thinking_duration,
+                    finished_duration,
+                },
             );
             *cache = None;
             updated = true;

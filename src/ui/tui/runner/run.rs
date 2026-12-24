@@ -5,7 +5,7 @@ use super::coordinator::RunnerCoordinator;
 use super::quit::QuitTransaction;
 use super::status::read_status_snapshot;
 use super::types::{CodeWork, TabRegistry, TabWork, TuiServices, UserAction};
-use super::ui_loop::{load_initial_display_prefs, run_ui_thread};
+use super::ui_loop::{UiInit, load_initial_display_prefs, run_ui_thread};
 use super::workers::{ChatTabWorker, CodeWorker};
 use crate::base::create_abort_signal;
 use crate::domain::tui_host::TuiContext;
@@ -191,10 +191,12 @@ pub async fn run(
                 t_abort,
                 event_rx,
                 t_tx,
-                initial_style,
-                initial_prefs,
-                initial_status,
-                tab1_title,
+                UiInit {
+                    style: initial_style,
+                    prefs: initial_prefs,
+                    status: initial_status,
+                    tab_title: tab1_title,
+                },
                 t_svc,
             )
         })?;

@@ -1,6 +1,8 @@
 use super::super::style::to_ratatui_style;
 use super::blocks::render_markdown_with_code_boxes;
-use super::messages::{render_indented_block, render_tool_call, with_compressed_gutter};
+use super::messages::{
+    ToolCallView, render_indented_block, render_tool_call, with_compressed_gutter,
+};
 use super::types::{Entry, EntryRenderCtx, RenderedLine, ReplyCache, format_elapsed};
 use crate::base::icons::{ARCHIVE, CLOCK, REASONING};
 use crate::base::style::{Palette, Role, Style};
@@ -31,12 +33,14 @@ pub(super) fn render_tool_call_entry(
         ctx.max_w
     };
     let lines = render_tool_call(
-        name,
-        detail,
-        *folded,
-        *started_at,
-        *duration,
-        *historical,
+        ToolCallView {
+            name,
+            detail,
+            folded: *folded,
+            started_at: *started_at,
+            duration: *duration,
+            historical: *historical,
+        },
         tool_w,
         ctx.palette,
         ctx.color,

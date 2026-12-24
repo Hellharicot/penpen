@@ -68,34 +68,31 @@ fn split_code_blocks(text: &str) -> Vec<AnswerSegment<'_>> {
     segments
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Direct mutable references to Entry::Reply fields keep stream_chunk allocation-free"
-)]
-pub(super) fn apply_stream_chunk(
-    chunk: StreamChunk,
-    streaming: &mut bool,
-    thinking: &mut String,
-    answer: &mut String,
-    started_at: Instant,
-    thinking_started: &mut Option<Instant>,
-    thinking_duration: &mut Option<Duration>,
-    finished_duration: &mut Option<Duration>,
-) {
+pub(super) struct ReplyChunkTarget<'a> {
+    pub(super) streaming: &'a mut bool,
+    pub(super) thinking: &'a mut String,
+    pub(super) answer: &'a mut String,
+    pub(super) started_at: Instant,
+    pub(super) thinking_started: &'a mut Option<Instant>,
+    pub(super) thinking_duration: &'a mut Option<Duration>,
+    pub(super) finished_duration: &'a mut Option<Duration>,
+}
+
+pub(super) fn apply_stream_chunk(chunk: StreamChunk, target: ReplyChunkTarget<'_>) {
     match chunk {
         StreamChunk::Thinking(text) => {
-            thinking_started.get_or_insert_with(Instant::now);
-            thinking.push_str(&text);
+            target.thinking_started.get_or_insert_with(Instant::now);
+            target.thinking.push_str(&text);
         }
         StreamChunk::Text(text) => {
-            finish_thinking_timer(thinking_duration, *thinking_started);
-            answer.push_str(&text);
+            finish_thinking_timer(target.thinking_duration, *target.thinking_started);
+            target.answer.push_str(&text);
         }
         StreamChunk::Done => {
-            *streaming = false;
-            finish_thinking_timer(thinking_duration, *thinking_started);
-            if finished_duration.is_none() {
-                *finished_duration = Some(started_at.elapsed());
+            *target.streaming = false;
+            finish_thinking_timer(target.thinking_duration, *target.thinking_started);
+            if target.finished_duration.is_none() {
+                *target.finished_duration = Some(target.started_at.elapsed());
             }
         }
     }

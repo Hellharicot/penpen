@@ -124,21 +124,26 @@ pub fn add_spec(
     Ok(id)
 }
 
+#[derive(Default)]
+pub struct SpecPatch<'a> {
+    pub title: Option<&'a str>,
+    pub given: Option<&'a str>,
+    pub when: Option<&'a str>,
+    pub then: Option<&'a str>,
+    pub examples: Option<&'a [String]>,
+    pub covers: Option<&'a [String]>,
+}
+
 /// Only the given fields are replaced.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "optional patch parameters mirror spec front-matter fields"
-)]
-pub fn update_spec(
-    dir: &Path,
-    id: &str,
-    title: Option<&str>,
-    given: Option<&str>,
-    when: Option<&str>,
-    then: Option<&str>,
-    examples: Option<&[String]>,
-    covers: Option<&[String]>,
-) -> Result<()> {
+pub fn update_spec(dir: &Path, id: &str, patch: SpecPatch<'_>) -> Result<()> {
+    let SpecPatch {
+        title,
+        given,
+        when,
+        then,
+        examples,
+        covers,
+    } = patch;
     let _lock =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
     let mut specs = load_specs_yaml(dir)?;

@@ -44,20 +44,26 @@ fn style_diff_line(raw: &str, palette: &Palette, color: bool) -> RatLine<'static
     RatLine::from(RatSpan::styled(clean, style))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "rendering helper takes layout and style parameters directly"
-)]
+pub struct ScrollWindow<'a> {
+    pub title: &'a str,
+    pub lines: &'a [String],
+    pub scroll: &'a mut usize,
+    pub footer: &'a str,
+}
+
 pub fn render_diff_window(
     frame: &mut Frame,
     area: Rect,
-    title: &str,
-    lines: &[String],
-    scroll: &mut usize,
-    footer: &str,
+    window: ScrollWindow<'_>,
     palette: &Palette,
     color: bool,
 ) -> (usize, usize) {
+    let ScrollWindow {
+        title,
+        lines,
+        scroll,
+        footer,
+    } = window;
     frame.render_widget(Clear, area);
 
     let border_style = to_ratatui_style(
@@ -134,20 +140,19 @@ pub fn render_diff_window(
 
 /// Renders a clean, scrollable text/data viewer window (used for `:help`, `:info`, `:stats`,
 /// `:set`, `:auto`, `:agent show`, `:session show`).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "rendering helper takes layout and style parameters directly"
-)]
 pub(super) fn render_text_window(
     frame: &mut Frame,
     area: Rect,
-    title: &str,
-    lines: &[String],
-    scroll: &mut usize,
-    footer: &str,
+    window: ScrollWindow<'_>,
     palette: &Palette,
     color: bool,
 ) -> (usize, usize) {
+    let ScrollWindow {
+        title,
+        lines,
+        scroll,
+        footer,
+    } = window;
     frame.render_widget(Clear, area);
 
     let border_style = to_ratatui_style(
