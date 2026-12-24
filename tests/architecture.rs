@@ -194,7 +194,7 @@ fn chat_does_not_name_the_harness() {
 /// the plain answers of `--info` and the `--list-*` options, which are meant to be piped.
 #[test]
 fn only_the_terminal_prints_or_prompts() {
-    let terminal = ["ui/terminal.rs", "ui/mascot.rs", "ui/render/", "main.rs"];
+    let terminal = ["ui/terminal.rs", "ui/mascot/", "ui/render/", "main.rs"];
     let mut files = Vec::new();
     rust_files(&src_dir(), &mut files);
     let forbidden = ["println!", "print!(", "eprintln!", "eprint!(", "inquire::"];
