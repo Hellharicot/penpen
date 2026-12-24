@@ -10,6 +10,8 @@ mod sessions;
 mod set_command;
 mod setup;
 mod state;
+#[cfg(test)]
+mod test_stubs;
 mod tools;
 mod usage;
 

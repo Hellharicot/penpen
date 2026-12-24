@@ -1,26 +1,19 @@
-//! Runs the commands of the agents, with their output, a time limit and CTRL+C.
-use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
-use super::dotfiles;
-use super::reading_git::reading_git;
+use super::output::collect_output;
 use crate::base::{AbortSignal, PRIVATE_FOLDER, wait_abort_signal};
 use crate::infra::storage::private_variables;
 use crate::infra::sys::{SAFE_GIT, SHELL};
+use crate::infra::tools::command_policy::{Joint, Pipeline, Plan, Step, Stream};
+use crate::infra::tools::dotfiles;
+use crate::infra::tools::reading_git::reading_git;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use std::collections::VecDeque;
-use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
+use std::io::{PipeWriter, Write, pipe};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-
-fn strip_private_env(command: &mut Command) {
-    for name in private_variables() {
-        command.env_remove(name);
-    }
-}
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,6 +21,12 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// For programs left in the background, which keep the output open.
 const OUTPUT_GRACE: Duration = Duration::from_millis(500);
 const NOT_STARTED: i32 = 127;
+
+fn strip_private_env(command: &mut Command) {
+    for name in private_variables() {
+        command.env_remove(name);
+    }
+}
 
 pub enum Job {
     /// Checked: run without a shell.
@@ -78,7 +77,7 @@ pub async fn run_cancellable<T: Send + 'static>(
             None => std::future::pending().await,
         }
     };
-    let is_design = super::slot::current_slot() == 0;
+    let is_design = crate::infra::tools::slot::current_slot() == 0;
     tokio::select! {
         result = &mut task => result.context("The command runner failed")?,
         _ = aborted => {
@@ -144,7 +143,7 @@ fn run_blocking(
 
 /// Translates bash-only `${PIPESTATUS[n]}` into zsh's 1-based `${pipestatus[n+1]}` when
 /// running under `zsh`, avoiding `bad substitution` on LLM-generated oracle commands.
-fn normalize_shell_line(shell_name: &str, line: String) -> String {
+pub(super) fn normalize_shell_line(shell_name: &str, line: String) -> String {
     if shell_name != "zsh" || !line.contains("${PIPESTATUS[") {
         return line;
     }
@@ -313,7 +312,7 @@ impl Runner<'_> {
                 .stderr(stdio(step.stderr)?);
             #[cfg(unix)]
             if !self.is_approved {
-                detach(&mut command);
+                crate::infra::sys::detach(&mut command);
             }
             children.push(match command.spawn() {
                 Ok(child) => Some(child),
@@ -412,9 +411,6 @@ fn skip_private_folder(argv: &mut Vec<String>, program: &[String]) {
     }
 }
 
-#[cfg(unix)]
-pub use crate::infra::sys::detach;
-
 /// Leaves the child to be waited for, so that its id is not given to another process.
 #[cfg(unix)]
 #[expect(unsafe_code, reason = "checks child exit status via libc::waitid")]
@@ -447,279 +443,4 @@ fn status_code(status: std::process::ExitStatus) -> i32 {
         }
     }
     status.code().unwrap_or(-1)
-}
-
-/// Reads while the command runs: it would block once the pipe is full.
-fn collect_output(
-    mut reader: PipeReader,
-    max_chars: usize,
-) -> (Arc<Mutex<Output>>, mpsc::Receiver<()>) {
-    let output = Arc::new(Mutex::new(Output::new(max_chars)));
-    let (done, output_done) = mpsc::channel();
-    let shared = output.clone();
-    thread::spawn(move || {
-        let mut buffer = [0; 8192];
-        while let Ok(len @ 1..) = reader.read(&mut buffer) {
-            shared.lock().unwrap().push(&buffer[..len]);
-        }
-        let _ = done.send(());
-    });
-    (output, output_done)
-}
-
-/// The start and the end of the output: test runners print their summary last.
-struct Output {
-    start: Vec<u8>,
-    end: VecDeque<u8>,
-    omitted: usize,
-    half: usize,
-}
-
-impl Output {
-    fn new(max: usize) -> Self {
-        Self {
-            start: vec![],
-            end: VecDeque::new(),
-            omitted: 0,
-            half: max.div_ceil(2),
-        }
-    }
-
-    fn push(&mut self, bytes: &[u8]) {
-        let free = self.half - self.start.len();
-        let (start, rest) = bytes.split_at(free.min(bytes.len()));
-        self.start.extend(start);
-        self.end.extend(rest);
-        let excess = self.end.len().saturating_sub(self.half);
-        self.end.drain(..excess);
-        self.omitted += excess;
-    }
-
-    fn text(&self) -> String {
-        let end: Vec<u8> = self.end.iter().copied().collect();
-        if self.omitted == 0 {
-            return String::from_utf8_lossy(&[&self.start[..], &end].concat()).into_owned();
-        }
-        format!(
-            "{}\n\n[TRUNCATED: {} bytes omitted here]\n\n{}",
-            String::from_utf8_lossy(&self.start),
-            self.omitted,
-            String::from_utf8_lossy(&end)
-        )
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::super::command_policy::CommandPolicy;
-    use super::{Job, run};
-    use crate::domain::config::settings::HarnessSettings;
-
-    use serde_json::Value;
-
-    use std::time::{Duration, Instant};
-
-    /// `sh -c` stands for any oracle command, with the exit code it is given.
-    async fn run_line(line: &str, timeout_secs: u64) -> Value {
-        let settings = HarnessSettings {
-            test_commands: vec!["sh -c".into()],
-            read_commands: vec!["seq".into(), "tr".into()],
-            ..Default::default()
-        };
-        let policy = CommandPolicy::new(&settings, &std::env::temp_dir()).unwrap();
-        let plan = policy.check(line).unwrap();
-        let timeout = Duration::from_secs(timeout_secs);
-        run(Job::Plan(plan), timeout, 1000, None).await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn nothing_hides_the_failure_of_an_oracle_command() {
-        for (line, expected) in [
-            ("sh -c 'exit 0'", 0),
-            ("sh -c 'exit 3'", 3),
-            ("sh -c 'exit 3' | tail -5", 3),
-            ("sh -c 'exit 3' || true", 3),
-            ("sh -c 'exit 3'; echo done", 3),
-            ("sh -c 'exit 0' && sh -c 'exit 4'", 4),
-            ("false && sh -c 'exit 0'", 1),
-            ("sh -c 'echo ok' | grep FAILED", 0),
-            ("sh -c 'echo ok'; echo a | grep b", 0),
-            ("cat no-such-file || sh -c 'exit 0'", 0),
-        ] {
-            assert_eq!(run_line(line, 5).await["exit_code"], expected, "{line}");
-        }
-    }
-
-    #[tokio::test]
-    async fn what_must_also_hold_counts_with_the_tests() {
-        for (line, expected) in [
-            ("sh -c 'exit 0' | tail -5 && false", 1),
-            ("sh -c 'exit 0' | tail -5 && ! false", 0),
-            ("sh -c 'exit 0' && ! true", 1),
-            ("sh -c 'exit 3' && ! false", 3),
-            ("sh -c 'exit 0' && false || true", 0),
-            // The second check did not run.
-            ("sh -c 'echo a' | grep b && ! false", 1),
-            ("sh -c 'exit 0' && false; echo done", 1),
-            ("! true", 1),
-            ("! false", 0),
-            ("! false && echo a | grep b", 1),
-        ] {
-            assert_eq!(run_line(line, 5).await["exit_code"], expected, "{line}");
-        }
-    }
-
-    #[tokio::test]
-    async fn lines_run_as_in_a_shell() {
-        for (line, expected) in [
-            ("seq 3 | sort -r | head -2", "3\n2\n"),
-            ("false && echo a || echo b", "b\n"),
-            ("true || echo a && echo b", "b\n"),
-            ("false; echo a", "a\n"),
-            ("! false && echo a", "a\n"),
-            ("! true || echo b", "b\n"),
-            ("sh -c 'echo a; echo b >&2' 2>/dev/null", "a\n"),
-            ("sh -c 'echo b >&2' 2>&1 | tr b c", "c\n"),
-            ("echo a >&2 | tr a b", "a\n"),
-        ] {
-            assert_eq!(run_line(line, 5).await["output"], expected, "{line}");
-        }
-    }
-
-    #[tokio::test]
-    #[expect(
-        unsafe_code,
-        reason = "sets test-only env var for command runner check"
-    )]
-    async fn only_approved_commands_get_the_keys() {
-        // SAFETY: no other test reads this variable.
-        unsafe { std::env::set_var("PENPEN_RUNNER_API_KEY", "secret") };
-        let line = "echo \"[$PENPEN_RUNNER_API_KEY]\"";
-        let listed = run_line(&format!("sh -c '{line}'"), 5).await;
-        let job = Job::Approved {
-            line: line.into(),
-            cwd: std::env::temp_dir(),
-            env: vec![],
-        };
-        let approved = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
-        // SAFETY: as above.
-        unsafe { std::env::remove_var("PENPEN_RUNNER_API_KEY") };
-        assert_eq!(listed["output"], "[]\n");
-        assert_eq!(approved["output"], "[secret]\n");
-    }
-
-    #[tokio::test]
-    async fn each_command_has_its_exit_code() {
-        let result = run_line("sh -c 'exit 3' && echo a", 5).await;
-        assert_eq!(result["commands"][0]["exit_code"], 3);
-        assert_eq!(result["commands"][1]["skipped"], true);
-    }
-
-    #[tokio::test]
-    async fn long_output_does_not_block_and_keeps_both_ends() {
-        let result = run_line("seq 200000", 20).await;
-        assert_eq!(result["timed_out"], false);
-        let output = result["output"].as_str().unwrap();
-        assert!(output.starts_with("1\n2\n"), "{output}");
-        assert!(output.ends_with("\n200000\n"), "{output}");
-        assert!(output.len() < 1200);
-    }
-
-    #[tokio::test]
-    async fn a_timeout_stops_everything_that_was_started() {
-        let file = std::env::temp_dir().join(format!("penpen-timeout-{}", std::process::id()));
-        let line = format!(
-            "sh -c '(sleep 2; touch {}) & sleep 30' | tail",
-            file.display()
-        );
-        let start = Instant::now();
-        let result = run_line(&line, 1).await;
-        assert_eq!(result["timed_out"], true);
-        assert_ne!(result["exit_code"], 0);
-        assert!(start.elapsed() < Duration::from_millis(1900));
-        std::thread::sleep(Duration::from_secs(2));
-        assert!(!file.exists(), "a child survived the timeout");
-    }
-
-    /// Where the tests have a terminal, a command that touches it must not be suspended.
-    #[tokio::test]
-    async fn commands_have_no_terminal() {
-        let line = "sh -c 'stty sane < /dev/tty && echo found || echo none' 2>/dev/null | tail";
-        let result = run_line(line, 5).await;
-        assert_eq!(result["timed_out"], false);
-        assert_eq!(result["output"], "none\n");
-    }
-
-    #[tokio::test]
-    async fn a_timeout_stops_what_a_finished_command_left() {
-        let file = std::env::temp_dir().join(format!("penpen-left-{}", std::process::id()));
-        let line = format!(
-            "sh -c 'sleep 30' | sh -c '(sleep 2; touch {}) & exit 0'",
-            file.display()
-        );
-        assert_eq!(run_line(&line, 1).await["timed_out"], true);
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert!(!file.exists(), "a child survived the timeout");
-    }
-
-    #[tokio::test]
-    async fn a_command_nobody_waits_for_is_stopped() {
-        let file = std::env::temp_dir().join(format!("penpen-dropped-{}", std::process::id()));
-        let line = format!("sh -c 'sleep 1; touch {}'", file.display());
-        let run = run_line(&line, 10);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(200), run)
-                .await
-                .is_err()
-        );
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert!(!file.exists(), "the command went on");
-    }
-
-    #[tokio::test]
-    async fn a_program_left_in_the_background_does_not_hold_the_result() {
-        let start = Instant::now();
-        let result = run_line("sh -c 'sleep 5 & echo a'", 10).await;
-        assert_eq!(result["output"], "a\n");
-        assert!(start.elapsed() < Duration::from_secs(3));
-    }
-
-    #[tokio::test]
-    async fn a_missing_program_is_a_failure() {
-        let settings = HarnessSettings {
-            test_commands: vec!["penpen-no-such-program".into()],
-            ..Default::default()
-        };
-        let policy = CommandPolicy::new(&settings, &std::env::temp_dir()).unwrap();
-        let plan = policy.check("penpen-no-such-program | tail").unwrap();
-        let result = run(Job::Plan(plan), Duration::from_secs(5), 1000, None).await;
-        assert_eq!(result.unwrap()["exit_code"], 127);
-    }
-
-    #[tokio::test]
-    async fn an_approved_line_is_run_by_the_shell() {
-        let job = Job::Approved {
-            line: "echo $((1 + 2))".into(),
-            cwd: std::env::temp_dir(),
-            env: vec![],
-        };
-        let result = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
-        assert_eq!(result["output"], "3\n");
-    }
-
-    #[test]
-    fn normalizes_bash_pipestatus_for_zsh_only() {
-        assert_eq!(
-            super::normalize_shell_line("zsh", "cargo test | tail; exit ${PIPESTATUS[0]}".into()),
-            "cargo test | tail; exit ${pipestatus[1]}"
-        );
-        assert_eq!(
-            super::normalize_shell_line("zsh", "echo ${PIPESTATUS[1]} ${PIPESTATUS[0]}".into()),
-            "echo ${pipestatus[2]} ${pipestatus[1]}"
-        );
-        assert_eq!(
-            super::normalize_shell_line("bash", "exit ${PIPESTATUS[0]}".into()),
-            "exit ${PIPESTATUS[0]}"
-        );
-    }
 }

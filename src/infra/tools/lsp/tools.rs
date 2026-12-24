@@ -1,10 +1,13 @@
 use super::client::Limit;
+use super::format::{
+    Definition, Found, MAX_LISTED, describe_absence, describe_choice, describe_definition,
+    describe_definitions, line_of, line_range, read_lines, relative_path, write_reference_group,
+};
 use super::rename::Rename;
 use super::server::{Direction, LanguageServer, Place, git_files, real_path};
 use super::symbols::{Query, Symbol};
 use crate::base::AbortSignal;
-use crate::domain::client::FunctionDeclaration;
-use crate::domain::config::settings::{HarnessSettings, LanguageServerConfig, Settings};
+use crate::domain::config::settings::{LanguageServerConfig, Settings};
 use crate::domain::tools::truncate_tool_output_with;
 use crate::infra::tools::command_runner::run_cancellable;
 use crate::infra::tools::dotfiles;
@@ -12,25 +15,13 @@ use crate::infra::tools::dotfiles;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub const CODE_TOOLS: [&str; 5] = [
-    "outline_file",
-    "find_symbol",
-    "find_references",
-    "trace_calls",
-    "rename_symbol",
-];
-
 const MAX_SEARCHED_FILES: usize = 100;
-const MAX_LISTED: usize = 20;
-/// Beyond these, only the functions and the line numbers are given.
-const MAX_REFERENCES_WITH_CODE: usize = 60;
-const MAX_LINE_CHARS: usize = 160;
 
 /// Those of the running agent of each lane, which stop with its session: they can take
 /// gigabytes. An agent of one lane that ends does not stop those of the other lanes.
@@ -42,132 +33,12 @@ fn running_servers() -> MutexGuard<'static, Vec<LanguageServer>> {
     SERVERS[lane].lock().unwrap_or_else(|err| err.into_inner())
 }
 
-pub fn is_code_tool(name: &str) -> bool {
-    CODE_TOOLS.contains(&name)
-}
-
 /// Held while an agent runs. Its servers start when it first needs them.
 pub struct ServersGuard;
 
 impl Drop for ServersGuard {
     fn drop(&mut self) {
         running_servers().clear();
-    }
-}
-
-/// Whether any language server is configured for a file extension present in `root`.
-pub fn has_configured_language_servers(settings: &HarnessSettings, root: &Path) -> bool {
-    !matching_language_extensions(settings, root).is_empty()
-}
-
-/// Configured language-server extensions that actually exist in `root` (ignoring dotfiles).
-pub fn matching_language_extensions(settings: &HarnessSettings, root: &Path) -> Vec<String> {
-    let configured: BTreeSet<String> = settings
-        .language_servers
-        .iter()
-        .flat_map(|v| v.languages.keys())
-        .filter(|v| !v.is_empty())
-        .cloned()
-        .collect();
-    if configured.is_empty() || !root.is_dir() {
-        return vec![];
-    }
-    let mut matched = BTreeSet::new();
-    let mut record = |path: &Path| {
-        if dotfiles::is_blacklisted(root, path) {
-            return false;
-        }
-        if let Some(ext) = path.extension().and_then(|v| v.to_str())
-            && configured.contains(ext)
-        {
-            matched.insert(ext.to_string());
-        }
-        matched.len() == configured.len()
-    };
-    if root.join(".git").exists()
-        && let Ok(files) = git_files(
-            root,
-            &[
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
-        )
-    {
-        for file in files {
-            if record(&file) {
-                break;
-            }
-        }
-        return matched.into_iter().collect();
-    }
-    let mut stack = vec![root.to_path_buf()];
-    let mut seen = 0usize;
-    const MAX_WALK_ENTRIES: usize = 20_000;
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            seen += 1;
-            if seen > MAX_WALK_ENTRIES {
-                return matched.into_iter().collect();
-            }
-            let path = entry.path();
-            if dotfiles::is_blacklisted(root, &path) {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir()
-                && !matches!(
-                    entry.file_name().to_str(),
-                    Some("target" | "node_modules" | "__pycache__" | "dist" | "build")
-                )
-            {
-                stack.push(path);
-            } else if kind.is_file() && record(&path) {
-                return matched.into_iter().collect();
-            }
-        }
-    }
-    matched.into_iter().collect()
-}
-
-/// Only offers the tools that can work in `root`, and puts the allowed extensions first.
-pub fn describe_code_tools(
-    functions: &mut Vec<FunctionDeclaration>,
-    settings: &HarnessSettings,
-    root: &Path,
-) {
-    let matched = matching_language_extensions(settings, root);
-    if matched.is_empty() {
-        functions.retain(|v| !is_code_tool(&v.name));
-        return;
-    }
-    let extensions: Vec<String> = matched.iter().map(|v| format!(".{v}")).collect();
-    let extensions = extensions.join(", ");
-    let finds_symbols = functions.iter().any(|v| v.name == "find_symbol");
-    for function in functions {
-        match function.name.as_str() {
-            "run_read" if finds_symbols => {
-                function.description = format!(
-                    "{} In {extensions} files, use `find_symbol`, `find_references` and \
-                     `outline_file` first to know what to read, then read only those lines.",
-                    function.description.trim_end()
-                );
-            }
-            name if is_code_tool(name) => {
-                function.description = format!(
-                    "For {extensions} files only. {}",
-                    function.description.trim()
-                );
-            }
-            _ => continue,
-        };
     }
 }
 
@@ -234,11 +105,6 @@ fn text<'a>(arguments: &'a Value, key: &str) -> Option<&'a str> {
     value.filter(|v| !v.is_empty())
 }
 
-struct Definition {
-    file: PathBuf,
-    symbol: Symbol,
-}
-
 /// One call of a tool.
 struct CodeReader<'a> {
     configs: &'a [LanguageServerConfig],
@@ -274,14 +140,14 @@ impl<'a> CodeReader<'a> {
         }
         let (symbol, found) = self.search(arguments)?;
         if found.definitions.is_empty() {
-            return Ok(self.describe_absence(symbol, &found));
+            return Ok(describe_absence(&self.root, symbol, &found));
         }
         if name == "find_symbol" {
             let with_code = arguments["with_code"].as_bool().unwrap_or_default();
-            return self.describe_definitions(&found, with_code);
+            return describe_definitions(&self.root, &found, with_code);
         }
         let [definition] = &found.definitions[..] else {
-            return self.describe_choice(&found);
+            return describe_choice(&self.root, &found);
         };
         let output = match name {
             "find_references" => self.find_references(definition)?,
@@ -302,9 +168,9 @@ impl<'a> CodeReader<'a> {
         let new_name = text(arguments, "new_name").context("Missing parameter `new_name`")?;
         let (symbol, found) = self.search(arguments)?;
         let definition = match &found.definitions[..] {
-            [] => bail!("{}", self.describe_absence(symbol, &found)),
+            [] => bail!("{}", describe_absence(&self.root, symbol, &found)),
             [definition] => definition,
-            _ => bail!("{}", self.describe_choice(&found)?),
+            _ => bail!("{}", describe_choice(&self.root, &found)?),
         };
         let limit = self.limit;
         let server = self.server_for(&definition.file)?;
@@ -350,8 +216,7 @@ impl<'a> CodeReader<'a> {
     }
 
     fn relative(&self, path: &Path) -> String {
-        let path = path.strip_prefix(&self.root).unwrap_or(path);
-        path.to_string_lossy().replace('\\', "/")
+        relative_path(&self.root, path)
     }
 
     fn config_for(&self, path: &Path) -> Option<&'a LanguageServerConfig> {
@@ -463,52 +328,6 @@ impl<'a> CodeReader<'a> {
         Ok(files.into_iter().filter(can_be_read).collect())
     }
 
-    fn describe_absence(&self, symbol: &str, found: &Found) -> String {
-        let mut output = format!("No definition of `{symbol}` found.");
-        if found.total == 0 {
-            output += " Its name is in no file of the project that a language server reads.";
-        } else {
-            let files: Vec<String> = found.files.iter().map(|v| self.relative(v)).collect();
-            let shown = files.len().min(MAX_LISTED);
-            let _ = write!(
-                output,
-                " Looked into {} of the {} files with that name: {}. It may come from a \
-                 dependency or a macro, or be a local variable.",
-                files.len(),
-                found.total,
-                files[..shown].join(", ")
-            );
-        }
-        output + &found.warning()
-    }
-
-    fn describe(&self, definition: &Definition, lines: &[String]) -> String {
-        let symbol = &definition.symbol;
-        format!(
-            "{}:{}  {}\n  {}\n",
-            self.relative(&definition.file),
-            line_range(symbol),
-            symbol.path(),
-            line_of(lines, symbol.name_line)
-        )
-    }
-
-    fn describe_definitions(&self, found: &Found, with_code: bool) -> Result<String> {
-        let mut output = String::new();
-        for definition in found.definitions.iter().take(MAX_LISTED) {
-            let lines = read_lines(&definition.file)?;
-            output += &self.describe(definition, &lines);
-            if with_code {
-                append_symbol_code(&mut output, &lines, &definition.symbol);
-            }
-        }
-        let count = found.definitions.len();
-        if count > MAX_LISTED {
-            let _ = writeln!(output, "... and {} more", count - MAX_LISTED);
-        }
-        Ok(output + &found.warning())
-    }
-
     /// A server that does not know all the files finds nothing in them, and does not say so.
     fn describe_doubt(&self, definition: &Definition) -> Result<String> {
         let files = self.other_files_with(&definition.symbol, &[definition.file.as_path()])?;
@@ -530,14 +349,6 @@ impl<'a> CodeReader<'a> {
         Ok(others.take(MAX_LISTED).map(|v| self.relative(v)).collect())
     }
 
-    fn describe_choice(&self, found: &Found) -> Result<String> {
-        Ok(format!(
-            "Several symbols have this name. Call again with the one you mean, as \
-             `Type::name`, or with its `file` and `line`:\n{}",
-            self.describe_definitions(found, false)?
-        ))
-    }
-
     fn trace_calls(&mut self, definition: &Definition, direction: Direction) -> Result<String> {
         let (file, limit) = (&definition.file, self.limit);
         let server = self.server_for(file)?;
@@ -556,7 +367,7 @@ impl<'a> CodeReader<'a> {
         }
         let (mut calls, outside) = server.calls(file, &definition.symbol, direction, limit)?;
         calls.retain(|v| !dotfiles::is_blacklisted(&self.root, &v.file));
-        let mut output = self.describe(definition, &read_lines(file)?);
+        let mut output = describe_definition(&self.root, definition, &read_lines(file)?);
         let _ = writeln!(
             output,
             "\n{}: {}",
@@ -594,7 +405,8 @@ impl<'a> CodeReader<'a> {
         let (mut places, outside) =
             server.references(&definition.file, &definition.symbol, limit)?;
         places.retain(|v| !dotfiles::is_blacklisted(&self.root, &v.file));
-        let mut output = self.describe(definition, &read_lines(&definition.file)?);
+        let mut output =
+            describe_definition(&self.root, definition, &read_lines(&definition.file)?);
 
         let count = places.len();
         let mut files: BTreeMap<PathBuf, Vec<Place>> = BTreeMap::new();
@@ -638,86 +450,9 @@ fn is_config_running(servers: &[LanguageServer], config: Option<&LanguageServerC
         .any(|v| v.is_running() && config == Some(&v.config))
 }
 
-fn append_symbol_code(output: &mut String, lines: &[String], symbol: &Symbol) {
-    let code = lines.iter().enumerate().take(symbol.end + 1);
-    for (i, line) in code.skip(symbol.start) {
-        let _ = writeln!(output, "{:>5}  {line}", i + 1);
-    }
-}
-
-fn write_reference_group(
-    output: &mut String,
-    around: Option<&Symbol>,
-    used: &[usize],
-    lines: &[String],
-    count: usize,
-) {
-    match around {
-        Some(v) => {
-            let _ = write!(output, "  in {} ({})", v.path(), line_range(v));
-        }
-        None => *output += "  at the top level",
-    }
-    if count > MAX_REFERENCES_WITH_CODE {
-        let used: Vec<String> = used.iter().map(|v| (v + 1).to_string()).collect();
-        let _ = writeln!(output, ": {}", used.join(", "));
-        return;
-    }
-    *output += "\n";
-    for line in used {
-        let _ = writeln!(output, "    {}: {}", line + 1, line_of(lines, *line));
-    }
-}
-
-struct Found {
-    definitions: Vec<Definition>,
-    /// Those that were looked into, out of `total`.
-    files: Vec<PathBuf>,
-    total: usize,
-    problem: Option<String>,
-}
-
-impl Found {
-    /// What makes the answer incomplete, if anything.
-    fn warning(&self) -> String {
-        let mut warning = String::new();
-        if self.total > self.files.len() {
-            let _ = write!(
-                warning,
-                "\nIncomplete: only {} of the {} files with this name were looked into. Give \
-                 `file` to choose.",
-                self.files.len(),
-                self.total
-            );
-        }
-        if let Some(problem) = &self.problem {
-            let _ = write!(warning, "\nIncomplete: {problem}");
-        }
-        warning
-    }
-}
-
-fn read_lines(path: &Path) -> Result<Vec<String>> {
-    let bytes = std::fs::read(path).with_context(|| format!("Unable to read {path:?}"))?;
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text.lines().map(str::to_string).collect())
-}
-
-fn line_range(symbol: &Symbol) -> String {
-    format!("{}-{}", symbol.start + 1, symbol.end + 1)
-}
-
-fn line_of(lines: &[String], index: usize) -> String {
-    let line = lines.get(index).map_or("", |v| v.trim());
-    match line.char_indices().nth(MAX_LINE_CHARS) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{describe_code_tools, is_code_tool};
+    use super::super::discovery::{describe_code_tools, is_code_tool};
     use crate::domain::client::{FunctionDeclaration, JsonSchema};
     use crate::domain::config::settings::{HarnessSettings, LanguageServerConfig};
 
