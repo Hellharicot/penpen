@@ -9,7 +9,9 @@
 models:
   chat: ''                        # Empty: the first active one
   code: null                      # For CODE mode. Unset: the one to chat
-  compress: null                  # To compress sessions. Unset: the one to chat
+  compress: null                  # Model used to summarize/merge sessions (CHAT and CODE).
+                                  # Unset: CHAT uses the active session/role model (defaulting to
+                                  # `models.chat`); CODE uses the active agent/pilot model.
   sync_on_startup: false          # true: at launch, ask the clients of clients.yaml for their
                                   # models, and offer to update clients.yaml when some changed.
                                   # Only read at launch. See docs/privacy.md
@@ -89,16 +91,35 @@ tools:
   enabled: true
   use: null                       # Outside of agents. Tools and toolkits, e.g. read,web_search
   max_output_chars: 12000         # What a tool gives beyond this is cut
-  keep_last_turns: 6              # Tool outputs of older turns are no longer sent
+  # Replaces tool outputs older than the last N `User` messages with a short placeholder
+  # before sending requests (without modifying stored session history). Applies to both
+  # CHAT and CODE modes. Note: counts `User` messages, not tool rounds, so it does not
+  # mask older rounds within a single multi-round tool loop. `0` disables masking.
+  keep_last_turns: 6
 
 # ---- What is kept of your conversations ----
 history:
   save_session: null              # true, false, or null to ask when leaving one
-  compress_threshold: 32000       # Compresses a session that has this many tokens
-  compress_keep_last: 6           # Messages kept as they are
-  compress_merge: true            # Merges each summary with the previous one
-  summarize_agent: null           # An agent whose prompt replaces the one that summarizes
-  merge_agent: null               # An agent whose prompt replaces the one that merges
+  # Auto-compression trigger in masked tokens (`0` disables auto-compression).
+  # In CHAT mode it runs asynchronously after a turn; in CODE mode it runs synchronously
+  # before each tool round and after each persistent turn.
+  # Auto-compression is skipped when `compress_keep_last` leaves nothing to evict, when
+  # the evictable slice is too small (< min(threshold / 4, 8000) tokens), or during an
+  # in-memory cooldown raised after a compression that barely shrank (or grew) the context.
+  # The cooldown clears when `compress_threshold` changes or is disabled, and is not saved
+  # across session reloads. Independent of the model's `max_input_tokens`.
+  compress_threshold: 32000
+  # Recent messages kept verbatim when compressing.
+  # At a turn boundary (CHAT / post-turn CODE), the cut snaps forward to a `User` message.
+  # During a CODE tool loop, the latest `User` message and at least `keep_last.max(1)` tail
+  # messages are preserved; compression requires >= 2 older rounds between them.
+  compress_keep_last: 6
+  # `true`: up to 2 LLM calls per compression (summarize the evicted slice, then merge with
+  # the prior `<session_state>` when one exists). `false`: 1 LLM call (passes prior
+  # `<session_state>` inline as `Prior state:` so earlier context is still preserved).
+  compress_merge: true
+  summarize_agent: null           # Agent whose prompt replaces the built-in summarize prompt
+  merge_agent: null               # Agent whose prompt replaces the built-in merge prompt
 
 # ---- Reading files, for --file, :file and web_fetch ----
 files:
@@ -129,7 +150,9 @@ code:
   #     reasoning: high                 # An effort, a budget, or the provider's API fields
   #     temperature: 0.2
   #     top_p: 0.9
-  #     compress_threshold: 32000       # 0 disables compression for this agent; null inherits history
+  #     # Per-agent compression overrides (`null` inherits `history.*`).
+  #     # `compress_threshold: 0` disables compression for this agent.
+  #     compress_threshold: 32000
   #     compress_keep_last: 6
   #     compress_merge: true
   # Whether `_auditor` runs on locked specs before `_planner`: `never` skips straight to

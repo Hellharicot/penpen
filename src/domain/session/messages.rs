@@ -126,6 +126,8 @@ impl Session {
         self.cost_is_estimated = false;
         self.context_tokens = None;
         self.prompt_date = None;
+        self.next_compress_threshold = None;
+        self.compress_gen = self.compress_gen.wrapping_add(1);
         self.dirty = true;
         self.update_tokens();
     }

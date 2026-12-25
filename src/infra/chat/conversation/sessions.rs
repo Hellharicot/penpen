@@ -1039,16 +1039,98 @@ mod tests {
         assert_eq!(seen, ORDER);
     }
 
+    #[derive(Debug)]
+    struct CaptureSummaryClient {
+        model: Model,
+        prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::domain::client::Client for CaptureSummaryClient {
+        fn model(&self) -> &Model {
+            &self.model
+        }
+        async fn chat_completions(
+            &self,
+            data: crate::domain::client::ChatCompletionsData,
+        ) -> anyhow::Result<crate::domain::client::ChatCompletionsOutput> {
+            let prompt = data
+                .messages
+                .iter()
+                .map(|m| m.content.to_text())
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.prompts.lock().unwrap().push(prompt.clone());
+            let reply = if prompt.contains("EARLY_SECRET_CONTEXT") {
+                "- FACTS: EARLY_SECRET_CONTEXT"
+            } else {
+                "- FACTS: condensed"
+            };
+            Ok(crate::domain::client::ChatCompletionsOutput::new(reply))
+        }
+        async fn chat_completions_streaming(
+            &self,
+            _handler: &mut dyn crate::domain::client::StreamSink,
+            _data: crate::domain::client::ChatCompletionsData,
+        ) -> anyhow::Result<()> {
+            anyhow::bail!("streaming unused")
+        }
+    }
+
+    #[derive(Debug)]
+    struct CaptureSummaryRuntime {
+        prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl crate::domain::client::ClientRuntime for CaptureSummaryRuntime {
+        fn list_models(
+            &self,
+            _config: &crate::domain::config::settings::ProviderSettings,
+        ) -> Vec<Model> {
+            vec![]
+        }
+        fn retrieve_model(
+            &self,
+            _config: &crate::domain::config::settings::ProviderSettings,
+            id: &str,
+        ) -> anyhow::Result<Model> {
+            let (c, m) = id.split_once(':').unwrap_or(("openai", id));
+            Ok(Model::new(c, m))
+        }
+        fn check_clients(
+            &self,
+            _config: &crate::domain::config::settings::ProviderSettings,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn init_client(
+            &self,
+            _settings: &crate::domain::config::settings::Shared<
+                crate::domain::config::settings::ProviderSettings,
+            >,
+            model: Model,
+        ) -> anyhow::Result<Box<dyn crate::domain::client::Client>> {
+            Ok(Box::new(CaptureSummaryClient {
+                model,
+                prompts: self.prompts.clone(),
+            }))
+        }
+        fn is_debug(&self) -> bool {
+            false
+        }
+    }
+
     #[tokio::test]
     async fn repeated_tool_loop_compression_without_merge_preserves_prior_context() {
         use crate::domain::client::{
             Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
         };
+        use std::sync::{Arc, Mutex};
 
-        let config = Conversation::default().with_client_runtime(std::sync::Arc::new(
-            crate::infra::client::InfraClientRuntime,
-        ));
-        config.settings.run.write().echo = true;
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let config = Conversation::default().with_client_runtime(Arc::new(CaptureSummaryRuntime {
+            prompts: prompts.clone(),
+        }));
         config.settings.sessions.write().compress_threshold = 1;
         config.settings.sessions.write().compress_keep_last = 1;
         config.settings.sessions.write().compress_merge = false;
@@ -1082,45 +1164,53 @@ mod tests {
             MessageRole::User,
             MessageContent::Text("audit auth module".into()),
         ));
-        session.push_message(tool_msg("read_specs", "EARLY_SECRET_CONTEXT"));
-        session.push_message(tool_msg("read_tasks", "SECOND_ROUND"));
+        session.push_message(tool_msg(
+            "read_specs",
+            &format!("EARLY_SECRET_CONTEXT {}", "x".repeat(400)),
+        ));
+        session.push_message(tool_msg("read_tasks", &"y".repeat(400)));
         session.push_message(tool_msg("read_audit", "ACTIVE_TAIL_ONE"));
 
-        // First tool-loop compression summarizes EARLY_SECRET_CONTEXT and moves it out of `messages`.
-        let (before, after) = compress_code_session(&ctx, "lead", &mut session, &model, true)
+        // First tool-loop compression summarizes only the evicted slice (not ACTIVE_TAIL_ONE),
+        // with the retained user request included for context and `turn 1` numbering.
+        let report = compress_code_session(&ctx, "lead", &mut session, &model, true, None)
             .await
             .unwrap()
             .expect("expected compression to run");
-        assert!(before > 0);
-        assert!(after > 0);
+        assert!(report.applied, "{report:?}");
+        assert!(report.before > report.after, "{report:?}");
+        assert_eq!(report.calls.len(), 1);
+        assert!(report.in_tool_loop);
+        let first_prompt = prompts.lock().unwrap()[0].clone();
+        assert!(first_prompt.contains("EARLY_SECRET_CONTEXT"), "{first_prompt}");
+        assert!(
+            first_prompt.contains("turn 1 USER: audit auth module"),
+            "{first_prompt}"
+        );
+        assert!(first_prompt.contains("turn 1 TOOL:"), "{first_prompt}");
+        assert!(!first_prompt.contains("ACTIVE_TAIL_ONE"), "{first_prompt}");
         let first_sys = session.messages()[0].content.to_text();
         assert!(first_sys.contains("EARLY_SECRET_CONTEXT"), "{first_sys}");
-        // In echo mode the echoed SUMMARIZE_PROMPT itself contains `<session_state>…</session_state>`,
-        // so simulate the clean non-nested block a real model emits before the second compression.
-        session.messages_mut()[0] = Message::new(
-            MessageRole::System,
-            MessageContent::Text(format!(
-                "system prompt\n\n{}",
-                wrap_session_state("- FACTS: EARLY_SECRET_CONTEXT")
-            )),
-        );
 
         // Continue the tool loop with new tool calls and compress a second time with compress_merge=false.
-        session.push_message(tool_msg("run_read", "THIRD_ROUND"));
-        session.push_message(tool_msg("run_oracle", "FOURTH_ROUND"));
+        session.push_message(tool_msg(
+            "run_read",
+            &format!("THIRD_ROUND {}", "z".repeat(400)),
+        ));
+        session.push_message(tool_msg("run_oracle", &"w".repeat(400)));
         session.push_message(tool_msg("find_symbol", "ACTIVE_TAIL_TWO"));
+        let report2 = compress_code_session(&ctx, "lead", &mut session, &model, true, None)
+            .await
+            .unwrap()
+            .expect("expected second compression to run");
+        assert!(report2.applied, "{report2:?}");
+        let second_prompt = prompts.lock().unwrap()[1].clone();
         assert!(
-            compress_code_session(&ctx, "lead", &mut session, &model, true)
-                .await
-                .unwrap()
-                .is_some()
+            second_prompt.contains("EARLY_SECRET_CONTEXT"),
+            "second compression with compress_merge=false must keep prior compressed state: {second_prompt}"
         );
-        let second_sys = session.messages()[0].content.to_text();
-        assert!(
-            second_sys.contains("EARLY_SECRET_CONTEXT"),
-            "second compression with compress_merge=false must keep prior compressed state: {second_sys}"
-        );
-        assert!(second_sys.contains("THIRD_ROUND"), "{second_sys}");
-        assert!(!second_sys.contains("<block_a>"), "{second_sys}");
+        assert!(second_prompt.contains("THIRD_ROUND"), "{second_prompt}");
+        assert!(!second_prompt.contains("ACTIVE_TAIL_TWO"), "{second_prompt}");
+        assert!(!second_prompt.contains("<block_a>"), "{second_prompt}");
     }
 }

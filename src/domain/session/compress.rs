@@ -14,7 +14,77 @@ pub(crate) fn extract_session_state_block(text: &str) -> Option<&str> {
     Some(&text[open..open + SESSION_STATE_OPEN_TAG.len() + end + SESSION_STATE_CLOSE_TAG.len()])
 }
 
+/// Exact ranges moved into `compressed_messages` by a compression step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompressionCut {
+    /// Everything in `0..prefix_end` moves into `compressed_messages`.
+    pub prefix_end: usize,
+    /// Optional extra range `mid_start..mid_end` (older tool rounds kept past `last_user`).
+    pub mid_start: usize,
+    pub mid_end: usize,
+}
+
+impl CompressionCut {
+    /// Total number of messages evicted (including a leading system message if present).
+    pub(crate) fn evicted_count(self) -> usize {
+        self.prefix_end + self.mid_end.saturating_sub(self.mid_start)
+    }
+
+    /// Number of non-system messages actually removed from the conversation.
+    pub(crate) fn evicted_non_system_count(self, messages: &[Message]) -> usize {
+        let prefix = messages
+            .iter()
+            .take(self.prefix_end)
+            .filter(|m| m.role != MessageRole::System)
+            .count();
+        let mid = messages
+            .get(self.mid_start..self.mid_end)
+            .map(|slice| {
+                slice
+                    .iter()
+                    .filter(|m| m.role != MessageRole::System)
+                    .count()
+            })
+            .unwrap_or(0);
+        prefix + mid
+    }
+
+    /// Extracts the evicted slice from `messages` (same length as `self.messages`).
+    pub(crate) fn slice_evicted(self, messages: &[Message]) -> Vec<Message> {
+        let mut out = Vec::with_capacity(self.evicted_count());
+        out.extend(messages.iter().take(self.prefix_end).cloned());
+        if self.mid_end > self.mid_start
+            && let Some(slice) = messages.get(self.mid_start..self.mid_end)
+        {
+            out.extend(slice.iter().cloned());
+        }
+        out
+    }
+
+    /// Builds the post-compression message list from a snapshot (e.g. masked messages)
+    /// without mutating the session, so token savings can be checked before committing.
+    pub(crate) fn preview_messages(self, messages: &[Message], system_prompt: String) -> Vec<Message> {
+        let mut out = Vec::with_capacity(messages.len().saturating_sub(self.evicted_count()) + 1);
+        out.push(Message::new(
+            MessageRole::System,
+            MessageContent::Text(system_prompt),
+        ));
+        if self.mid_end > self.mid_start {
+            if let Some(kept_user) = messages.get(self.prefix_end..self.mid_start) {
+                out.extend(kept_user.iter().cloned());
+            }
+            if let Some(tail) = messages.get(self.mid_end..) {
+                out.extend(tail.iter().cloned());
+            }
+        } else if let Some(tail) = messages.get(self.prefix_end..) {
+            out.extend(tail.iter().cloned());
+        }
+        out
+    }
+}
+
 impl Session {
+    #[cfg(test)]
     pub fn need_compress(&self, global_compress_threshold: usize) -> bool {
         if self.compressing {
             return false;
@@ -23,7 +93,55 @@ impl Session {
         if threshold < 1 {
             return false;
         }
-        self.tokens() > threshold
+        self.tokens() > self.effective_compress_threshold(threshold)
+    }
+
+    /// Returns the configured threshold raised by any active post-compression cooldown
+    /// matching `configured_threshold`.
+    pub fn effective_compress_threshold(&self, configured_threshold: usize) -> usize {
+        if configured_threshold < 1 {
+            return 0;
+        }
+        match self.next_compress_threshold {
+            Some((cfg, cooldown)) if cfg == configured_threshold => {
+                configured_threshold.max(cooldown)
+            }
+            _ => configured_threshold,
+        }
+    }
+
+    /// Updates cooldown state after a compression attempt.
+    ///
+    /// When a compression is skipped or barely shrinks the context (less than 20%
+    /// *and* less than half of `configured_threshold`), raises the next trigger
+    /// threshold so the session does not thrash every two tool rounds.
+    /// Bound to `configured_threshold`, so changing or disabling the threshold clears it.
+    /// Weak outcomes never lower an already active cooldown for the same threshold.
+    pub fn record_compress_outcome(
+        &mut self,
+        configured_threshold: usize,
+        before: usize,
+        after: usize,
+        applied: bool,
+    ) {
+        if configured_threshold < 1 {
+            self.next_compress_threshold = None;
+            return;
+        }
+        let saved = before.saturating_sub(after);
+        let effective_shrink =
+            applied && after < before && (saved >= before / 5 || saved >= configured_threshold / 2);
+        if effective_shrink {
+            self.next_compress_threshold = None;
+        } else {
+            let min_growth = (configured_threshold / 2).max(1);
+            let candidate = before.max(configured_threshold).saturating_add(min_growth);
+            let next = match self.next_compress_threshold {
+                Some((cfg, existing)) if cfg == configured_threshold => existing.max(candidate),
+                _ => candidate,
+            };
+            self.next_compress_threshold = Some((configured_threshold, next));
+        }
     }
 
     pub fn compressing(&self) -> bool {
@@ -34,52 +152,98 @@ impl Session {
         self.compressing = compressing;
     }
 
-    /// Whether compressing during a tool-call loop can free older messages.
-    pub fn can_compress_tool_loop(&self, keep_last: usize) -> bool {
-        let Some(last_user) = self.messages.iter().rposition(|m| m.role.is_user()) else {
-            return false;
-        };
+    /// Computes the exact cut for a normal (turn-boundary) compression.
+    pub(crate) fn turn_compression_cut(&self, keep_last: usize) -> CompressionCut {
         let len = self.messages.len();
+        let from = len - keep_last.min(len.saturating_sub(1));
+        let start = (from..len)
+            .find(|i| self.messages[*i].role.is_user())
+            .unwrap_or(len);
+        CompressionCut {
+            prefix_end: start,
+            mid_start: 0,
+            mid_end: 0,
+        }
+    }
+
+    /// Computes the exact cut for a compression in the requested mode, if automatic
+    /// compression is actually able to evict messages.
+    pub(crate) fn compression_cut(
+        &self,
+        keep_last: usize,
+        in_tool_loop: bool,
+    ) -> Option<CompressionCut> {
+        let len = self.messages.len();
+        if len == 0 || !self.has_user_messages() || keep_last >= len {
+            return None;
+        }
+        if !in_tool_loop {
+            let cut = self.turn_compression_cut(keep_last);
+            return (cut.evicted_non_system_count(&self.messages) > 0).then_some(cut);
+        }
+        let last_user = self.messages.iter().rposition(|m| m.role.is_user())?;
         // Keep at least the latest message (the active tool round) during a tool loop.
         let keep = keep_last.max(1);
         let tail_start = len - keep.min(len.saturating_sub(1));
         if tail_start <= last_user {
-            (tail_start..len)
-                .find(|i| self.messages[*i].role.is_user())
-                .is_some_and(|start| start > 1)
+            let start = (tail_start..len)
+                .find(|i| self.messages[*i].role.is_user())?;
+            let cut = CompressionCut {
+                prefix_end: start,
+                mid_start: 0,
+                mid_end: 0,
+            };
+            (cut.evicted_non_system_count(&self.messages) > 0).then_some(cut)
+        } else if tail_start.saturating_sub(last_user + 1) >= 2 {
+            Some(CompressionCut {
+                prefix_end: last_user,
+                mid_start: last_user + 1,
+                mid_end: tail_start,
+            })
         } else {
-            tail_start.saturating_sub(last_user + 1) >= 2
+            None
+        }
+    }
+
+    /// Whether automatic turn-boundary compression would actually evict at least one
+    /// non-system message. Returns `false` when `keep_last >= messages.len()`.
+    pub fn can_compress(&self, keep_last: usize) -> bool {
+        self.compression_cut(keep_last, false).is_some()
+    }
+
+    /// Whether compressing during a tool-call loop can free older messages.
+    #[cfg(test)]
+    pub fn can_compress_tool_loop(&self, keep_last: usize) -> bool {
+        self.compression_cut(keep_last, true).is_some()
+    }
+
+    /// Builds the system message text combining the original system prompt and `summary`.
+    pub(crate) fn merged_system_prompt(&self, summary: String) -> String {
+        match self.system_prompt() {
+            Some(system) => format!("{system}\n\n{summary}"),
+            None => summary,
         }
     }
 
     /// Compresses older messages while keeping at least the latest user message and the
     /// active tool round so a multi-round tool loop can continue seamlessly.
     pub fn compress_tool_loop(&mut self, summary: String, keep_last: usize) -> bool {
-        if !self.can_compress_tool_loop(keep_last) {
-            return false;
-        }
-        let Some(last_user) = self.messages.iter().rposition(|m| m.role.is_user()) else {
+        let Some(cut) = self.compression_cut(keep_last, true) else {
             return false;
         };
-        let len = self.messages.len();
-        let keep = keep_last.max(1);
-        let tail_start = len - keep.min(len.saturating_sub(1));
-        if tail_start <= last_user {
-            self.compress(summary, keep);
+        if cut.mid_end == 0 {
+            self.compress(summary, keep_last.max(1));
             return true;
         }
-        let prompt = match self.system_prompt() {
-            Some(system) => format!("{system}\n\n{summary}"),
-            None => summary,
-        };
+        let prompt = self.merged_system_prompt(summary);
         // Move everything before `last_user` and the older tool rounds between `last_user`
         // and `tail_start` into `compressed_messages`, keeping `last_user` active once.
         self.compressed_messages
-            .extend(self.messages.drain(..last_user));
-        let older_rounds = tail_start - (last_user + 1);
+            .extend(self.messages.drain(..cut.prefix_end));
+        let older_rounds = cut.mid_end - cut.mid_start;
         self.compressed_messages
             .extend(self.messages.drain(1..1 + older_rounds));
-        self.compressed_up_to += last_user + older_rounds;
+        self.compressed_up_to += cut.evicted_count();
         self.messages.insert(
             0,
             Message::new(MessageRole::System, MessageContent::Text(prompt)),
@@ -94,18 +258,11 @@ impl Session {
     /// messages follow, from a message of the user: the model would answer one that comes
     /// after them.
     pub fn compress(&mut self, summary: String, keep_last: usize) {
-        let prompt = match self.system_prompt() {
-            Some(system) => format!("{system}\n\n{summary}"),
-            None => summary,
-        };
-        let len = self.messages.len();
-        let from = len - keep_last.min(len.saturating_sub(1));
-        let start = (from..len)
-            .find(|i| self.messages[*i].role.is_user())
-            .unwrap_or(len);
+        let prompt = self.merged_system_prompt(summary);
+        let cut = self.turn_compression_cut(keep_last);
         self.compressed_messages
-            .extend(self.messages.drain(..start));
-        self.compressed_up_to += start;
+            .extend(self.messages.drain(..cut.prefix_end));
+        self.compressed_up_to += cut.prefix_end;
         self.messages.insert(
             0,
             Message::new(MessageRole::System, MessageContent::Text(prompt)),
@@ -392,5 +549,93 @@ mod tests {
             ]
         );
         assert_eq!(zero_session.session_rounds(), 1);
+    }
+
+    #[test]
+    fn can_compress_returns_false_when_keep_last_covers_conversation() {
+        let one_turn = session_with_system_and_turns(1);
+        assert!(!one_turn.can_compress(6));
+        assert!(!one_turn.can_compress(2));
+        assert!(!one_turn.can_compress(1));
+        assert!(one_turn.can_compress(0));
+
+        let mut two_turns = Session::default();
+        two_turns.messages.push(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system prompt".into()),
+        ));
+        for i in 1..=2 {
+            two_turns.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("u{i}")),
+            ));
+            two_turns.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("a{i}")),
+            ));
+        }
+        // len = 5: keep_last = 6 or 5 must not trigger auto-compress.
+        assert!(!two_turns.can_compress(6));
+        assert!(!two_turns.can_compress(5));
+        assert!(two_turns.can_compress(2));
+    }
+
+    #[test]
+    fn record_compress_outcome_raises_cooldown_on_weak_shrink_and_clears_on_strong_shrink() {
+        let mut session = Session::default();
+        assert_eq!(session.effective_compress_threshold(32_000), 32_000);
+
+        // Weak shrink: 91_645 -> 85_688 (5_957 saved: < 20% and < 16_000).
+        session.record_compress_outcome(32_000, 91_645, 85_688, true);
+        assert_eq!(session.effective_compress_threshold(32_000), 107_645);
+
+        // Rejected (did not shrink): also raises cooldown.
+        session.record_compress_outcome(32_000, 110_000, 112_000, false);
+        assert_eq!(session.effective_compress_threshold(32_000), 126_000);
+
+        // Strong shrink clears cooldown.
+        session.record_compress_outcome(32_000, 130_000, 50_000, true);
+        assert_eq!(session.effective_compress_threshold(32_000), 32_000);
+
+        // Cooldown is bound to the configured threshold and never lowered by a smaller weak outcome.
+        session.record_compress_outcome(32_000, 91_645, 85_688, true);
+        assert_eq!(session.effective_compress_threshold(32_000), 107_645);
+        session.record_compress_outcome(32_000, 50_000, 49_000, false);
+        assert_eq!(session.effective_compress_threshold(32_000), 107_645);
+        assert_eq!(session.effective_compress_threshold(1_000), 1_000);
+        assert_eq!(session.effective_compress_threshold(0), 0);
+
+        // No-system tool loop must also honor `keep_last >= len`.
+        let mut no_sys = Session::default();
+        for i in 1..=2 {
+            no_sys.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("u{i}")),
+            ));
+            no_sys.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("a{i}")),
+            ));
+        }
+        assert!(no_sys.compression_cut(4, true).is_none());
+        assert!(no_sys.compression_cut(4, false).is_none());
+    }
+
+    #[test]
+    fn compression_cut_slices_only_evicted_messages_in_tool_loop() {
+        let mut session = session_with_system_and_turns(1);
+        for i in 1..=4 {
+            session.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("round-{i}")),
+            ));
+        }
+        let cut = session.compression_cut(1, true).expect("cut expected");
+        let evicted: Vec<String> = cut
+            .slice_evicted(&session.messages)
+            .into_iter()
+            .map(|m| m.content.to_text())
+            .collect();
+        assert_eq!(evicted, ["system prompt", "round-1", "round-2", "round-3"]);
     }
 }

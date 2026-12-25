@@ -17,6 +17,30 @@ pub(super) async fn maybe_compress_code_session(
     if abort_signal.as_ref().is_some_and(is_aborted) {
         bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
     }
+    let attempted_model = config
+        .settings
+        .sessions
+        .read()
+        .compress_model
+        .clone()
+        .unwrap_or_else(|| model.id());
+    let log_call = |call: &crate::infra::chat::CompressCallStats| {
+        let detail = call.detail();
+        crate::infra::harness::logs::activity::log_event(
+            &config.settings.harness,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                role,
+                event: "llm_round",
+                detail: &detail,
+                model: &call.model,
+                input_tokens: call.input_tokens,
+                cached_tokens: call.cached_tokens,
+                output_tokens: call.output_tokens,
+                cost_usd: call.cost_usd,
+                ..Default::default()
+            },
+        );
+    };
     let is_design =
         crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Design;
     let outcome = tokio::select! {
@@ -30,27 +54,39 @@ pub(super) async fn maybe_compress_code_session(
             }
             bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
         }
-        ret = compress_code_session(config, role, session, model, in_tool_loop) => ret,
+        ret = compress_code_session(config, role, session, model, in_tool_loop, Some(&log_call)) => ret,
     };
     match outcome {
-        Ok(Some((before, after))) => {
-            let threshold = config.settings.compression_for_code_agent(role).threshold;
-            let delta = after as isize - before as isize;
+        Ok(Some(report)) => {
+            let detail = report.format_detail();
             crate::infra::harness::logs::activity::log_event(
                 &config.settings.harness,
                 &crate::infra::harness::logs::activity::HarnessEvent {
                     role,
-                    event: "compress",
-                    detail: &format!(
-                        "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
-                    ),
-                    model: &model.id(),
+                    event: if report.applied {
+                        "compress"
+                    } else {
+                        "compress_skipped"
+                    },
+                    detail: &detail,
+                    model: &report.model,
                     ..Default::default()
                 },
             );
         }
         Ok(None) => {}
         Err(err) => {
+            let detail = format!("compression failed: {err:#}");
+            crate::infra::harness::logs::activity::log_event(
+                &config.settings.harness,
+                &crate::infra::harness::logs::activity::HarnessEvent {
+                    role,
+                    event: "compress_error",
+                    detail: &detail,
+                    model: &attempted_model,
+                    ..Default::default()
+                },
+            );
             log::warn!("Failed to compress _{role}_ session: {err:#}");
         }
     }

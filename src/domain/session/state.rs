@@ -95,6 +95,14 @@ pub struct Session {
     pub(crate) compressing: bool,
     #[serde(skip)]
     pub(crate) tokens: usize,
+    /// Dynamic cooldown `(configured_threshold, next_trigger_threshold)` set after a
+    /// compression that barely shrank (or grew) the context. In-memory only.
+    #[serde(skip)]
+    pub(crate) next_compress_threshold: Option<(usize, usize)>,
+    /// Incremented on destructive resets (`clear_messages`) so in-flight async compressions
+    /// cannot commit stale state.
+    #[serde(skip)]
+    pub(crate) compress_gen: u64,
 }
 
 fn is_zero(v: &usize) -> bool {
@@ -206,6 +214,7 @@ impl Session {
         self.compress_merge
     }
 
+    #[cfg(test)]
     pub fn tokens(&self) -> usize {
         self.tokens
     }

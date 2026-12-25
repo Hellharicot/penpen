@@ -722,15 +722,87 @@ fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
     );
 }
 
+#[derive(Debug)]
+struct FixedSummaryClient {
+    model: Model,
+    reply: &'static str,
+}
+
+#[async_trait::async_trait]
+impl Client for FixedSummaryClient {
+    fn model(&self) -> &Model {
+        &self.model
+    }
+    async fn chat_completions(
+        &self,
+        _data: ChatCompletionsData,
+    ) -> Result<crate::domain::client::ChatCompletionsOutput> {
+        Ok(crate::domain::client::ChatCompletionsOutput::new(self.reply))
+    }
+    async fn chat_completions_streaming(
+        &self,
+        _handler: &mut dyn StreamSink,
+        _data: ChatCompletionsData,
+    ) -> Result<()> {
+        bail!("streaming unused")
+    }
+}
+
+#[derive(Debug)]
+struct FixedSummaryRuntime {
+    reply: &'static str,
+}
+
+impl crate::domain::client::ClientRuntime for FixedSummaryRuntime {
+    fn list_models(
+        &self,
+        _config: &crate::domain::config::settings::ProviderSettings,
+    ) -> Vec<Model> {
+        vec![]
+    }
+    fn retrieve_model(
+        &self,
+        _config: &crate::domain::config::settings::ProviderSettings,
+        id: &str,
+    ) -> Result<Model> {
+        let (c, m) = id.split_once(':').unwrap_or(("openai", id));
+        Ok(Model::new(c, m))
+    }
+    fn check_clients(
+        &self,
+        _config: &crate::domain::config::settings::ProviderSettings,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn init_client(
+        &self,
+        _settings: &crate::domain::config::settings::Shared<
+            crate::domain::config::settings::ProviderSettings,
+        >,
+        model: Model,
+    ) -> Result<Box<dyn Client>> {
+        Ok(Box::new(FixedSummaryClient {
+            model,
+            reply: self.reply,
+        }))
+    }
+    fn is_debug(&self) -> bool {
+        false
+    }
+}
+
 #[tokio::test]
 async fn code_agent_compression_respects_per_agent_threshold() {
     use crate::domain::config::providers::{ModelData, ProviderEntry};
     use crate::domain::config::settings::AgentSettings;
     use crate::domain::session::state::Session;
+    use crate::infra::chat::Conversation;
+    use std::sync::Arc;
 
-    let config = AppContext::default();
-    config.conversation.write().client_runtime =
-        std::sync::Arc::new(crate::infra::client::InfraClientRuntime);
+    let config = AppContext::new(
+        Conversation::default()
+            .with_client_runtime(Arc::new(FixedSummaryRuntime { reply: "- DONE: ok" })),
+    );
     config.settings.providers.write().clients =
         vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     {
@@ -738,7 +810,6 @@ async fn code_agent_compression_respects_per_agent_threshold() {
         conversation.working_mode = crate::domain::config::WorkingMode::Dev;
         conversation.code_model = Some("openai:gpt-4o".to_string());
     }
-    config.settings.run.write().echo = true;
     config.settings.sessions.write().compress_threshold = 1;
     config.settings.sessions.write().compress_keep_last = 1;
     config.settings.harness.write().agents.insert(
@@ -762,7 +833,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
         ));
         s.push_message(Message::new(
             MessageRole::Assistant,
-            MessageContent::Text("reply 1".into()),
+            MessageContent::Text("reply 1 ".repeat(60)),
         ));
         s.push_message(Message::new(
             MessageRole::User,
@@ -770,7 +841,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
         ));
         s.push_message(Message::new(
             MessageRole::Assistant,
-            MessageContent::Text("reply 2".into()),
+            MessageContent::Text("reply 2 ".repeat(60)),
         ));
         s
     };
@@ -778,7 +849,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
     // `dev` has compress_threshold: 0 -> never compresses despite global threshold 1.
     let mut dev_session = make_session();
     assert!(
-        compress_code_session(&config, "dev", &mut dev_session, &model, false)
+        compress_code_session(&config, "dev", &mut dev_session, &model, false, None)
             .await
             .unwrap()
             .is_none()
@@ -787,14 +858,35 @@ async fn code_agent_compression_respects_per_agent_threshold() {
 
     // `planner` has no override -> inherits global threshold 1 and compresses.
     let mut planner_session = make_session();
-    assert!(
-        compress_code_session(&config, "planner", &mut planner_session, &model, false)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    let report = compress_code_session(&config, "planner", &mut planner_session, &model, false, None)
+        .await
+        .unwrap()
+        .expect("planner should compress");
+    assert!(report.applied, "{report:?}");
+    assert!(report.after < report.before, "{report:?}");
     assert!(planner_session.compressed_up_to > 0);
     assert!(planner_session.has_compressed_messages());
+
+    // When the summary fails to shrink the context, commit is skipped and cooldown is set.
+    let bloated_config = AppContext::new(Conversation::default().with_client_runtime(Arc::new(
+        FixedSummaryRuntime {
+            reply: Box::leak("word ".repeat(2_000).into_boxed_str()),
+        },
+    )));
+    bloated_config.settings.providers.write().clients =
+        vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+    bloated_config.settings.sessions.write().compress_threshold = 1;
+    bloated_config.settings.sessions.write().compress_keep_last = 1;
+    let mut bloated_session = make_session();
+    let skipped =
+        compress_code_session(&bloated_config, "planner", &mut bloated_session, &model, false, None)
+        .await
+        .unwrap()
+        .expect("expected skipped report when summary does not shrink");
+    assert!(!skipped.applied, "{skipped:?}");
+    assert_eq!(skipped.skip_reason, Some("did_not_shrink"));
+    assert_eq!(bloated_session.compressed_up_to, 0);
+    assert!(bloated_session.next_compress_threshold.is_some());
 }
 
 #[tokio::test]

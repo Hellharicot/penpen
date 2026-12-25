@@ -52,7 +52,14 @@ impl Conversation {
 
     fn model_and_session_info_items(&self) -> Vec<(&'static str, String)> {
         let role = self.extract_role();
-        let (compress_threshold, compress_keep_last, compress_merge, compress_model) = {
+        let (
+            compress_threshold,
+            compress_keep_last,
+            compress_merge,
+            compress_model,
+            summarize_agent,
+            merge_agent,
+        ) = {
             let sessions = self.settings.sessions.read();
             let session = self.session.as_ref();
             (
@@ -66,8 +73,11 @@ impl Conversation {
                     .and_then(|s| s.compress_merge())
                     .unwrap_or(sessions.compress_merge),
                 sessions.compress_model.clone(),
+                sessions.summarize_agent.clone(),
+                sessions.merge_agent.clone(),
             )
         };
+        let keep_last_turns = self.settings.tools.read().tool_output_mask_keep_last;
         vec![
             ("model", role.model().id()),
             (
@@ -104,6 +114,9 @@ impl Conversation {
             ("compress_keep_last", compress_keep_last.to_string()),
             ("compress_model", format_option_value(&compress_model)),
             ("compress_merge", compress_merge.to_string()),
+            ("summarize_agent", format_option_value(&summarize_agent)),
+            ("merge_agent", format_option_value(&merge_agent)),
+            ("keep_last_turns", keep_last_turns.to_string()),
         ]
     }
 

@@ -87,9 +87,25 @@ pub fn clear(call: &Invocation) -> Result<Flow> {
 
 pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        let compress = crate::infra::chat::compress_session(&call.config);
-        abortable_run_with_spinner(compress, "Compressing", call.abort_signal.clone()).await?;
-        say!(Done, "Successfully compressed the session.");
+        let compress = crate::infra::chat::compress_session_with_stats(&call.config);
+        let report =
+            abortable_run_with_spinner(compress, "Compressing", call.abort_signal.clone()).await?;
+        let delta = report.delta();
+        if report.after >= report.before {
+            say!(
+                Warning,
+                "Compressed the session, but size did not shrink ({} -> {} tokens, {delta:+}).",
+                report.before,
+                report.after
+            );
+        } else {
+            say!(
+                Done,
+                "Successfully compressed the session ({} -> {} tokens, {delta:+}).",
+                report.before,
+                report.after
+            );
+        }
         Ok(Flow::Continue)
     })
 }

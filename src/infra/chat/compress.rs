@@ -113,13 +113,112 @@ fn prompt_of(
     }
 }
 
+/// Token/cost metrics for a single summarization or merge LLM call.
+#[derive(Debug, Clone)]
+pub(crate) struct CompressCallStats {
+    pub label: &'static str,
+    pub model: String,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+    pub has_usage: bool,
+    pub has_unknown_cost: bool,
+}
+
+impl CompressCallStats {
+    pub fn detail(&self) -> String {
+        if !self.has_usage {
+            return format!("compress ({}), usage unavailable", self.label);
+        }
+        let cache_pct = if self.input_tokens == 0 {
+            0.0
+        } else {
+            self.cached_tokens as f64 / self.input_tokens as f64 * 100.0
+        };
+        let mut detail = format!("compress ({}), cache {cache_pct:.0}%", self.label);
+        if self.has_unknown_cost {
+            detail.push_str(crate::base::activity::WITHOUT_PRICE);
+        }
+        detail
+    }
+}
+
+/// Result of a compression attempt (used for logging and UI reporting).
+#[derive(Debug, Clone)]
+pub struct CompressReport {
+    pub applied: bool,
+    pub skip_reason: Option<&'static str>,
+    pub model: String,
+    pub raw_before: usize,
+    pub before: usize,
+    pub after: usize,
+    pub evicted_count: usize,
+    pub kept_count: usize,
+    pub threshold: usize,
+    pub effective_threshold: usize,
+    pub in_tool_loop: bool,
+    pub merge: bool,
+    pub(crate) calls: Vec<CompressCallStats>,
+}
+
+impl CompressReport {
+    pub fn delta(&self) -> isize {
+        self.after as isize - self.before as isize
+    }
+
+    pub fn format_detail(&self) -> String {
+        let mode = if self.in_tool_loop {
+            "tool_loop"
+        } else {
+            "turn"
+        };
+        let calls = self.calls.len();
+        let delta = self.delta();
+        if self.applied {
+            format!(
+                "compressed session from {} to {} tokens ({delta:+} tokens, threshold {}/{}, raw {}, evicted {}, kept {}, {mode}, merge {}, {calls} call(s))",
+                self.before,
+                self.after,
+                self.threshold,
+                self.effective_threshold,
+                self.raw_before,
+                self.evicted_count,
+                self.kept_count,
+                self.merge,
+            )
+        } else {
+            let reason = self.skip_reason.unwrap_or("skipped");
+            format!(
+                "skipped compression ({reason}): {} -> {} tokens ({delta:+} tokens, threshold {}/{}, raw {}, evicted {}, kept {}, {mode}, merge {}, {calls} call(s))",
+                self.before,
+                self.after,
+                self.threshold,
+                self.effective_threshold,
+                self.raw_before,
+                self.evicted_count,
+                self.kept_count,
+                self.merge,
+            )
+        }
+    }
+}
+
+/// Minimum masked tokens in the evictable slice before auto-compression calls the LLM.
+fn min_evictable_tokens(threshold: usize) -> usize {
+    (threshold / 4).min(8_000)
+}
+
 /// Calls the compression model on `input`: with the dedicated `compress_model`
-/// when set, otherwise the default chat model.
+/// when set, otherwise `input`'s model (active session/role model in CHAT,
+/// agent/pilot model in CODE).
 async fn call_compress_model(
     config: &AppContext,
     compress_model: &Option<String>,
     input: &Input,
-) -> Result<String> {
+    label: &'static str,
+    on_call: Option<&(dyn Fn(&CompressCallStats) + Send + Sync)>,
+) -> Result<(String, CompressCallStats)> {
     let client = match compress_model.as_deref() {
         Some(model_id) => {
             let model = config
@@ -129,133 +228,387 @@ async fn call_compress_model(
         }
         None => input.create_client()?,
     };
+    let model_id = client.model().id();
     let output = chat_completions(&*client, input).await?;
     let spent =
         config
             .conversation
             .write()
             .record_request(Request::Compression, client.model(), &output);
-    if let Some(spent) = spent {
-        let cache_pct = if spent.input_tokens == 0 {
-            0.0
-        } else {
-            spent.cached_tokens as f64 / spent.input_tokens as f64 * 100.0
-        };
-        let mut detail = format!("compress, cache {cache_pct:.0}%");
-        if spent.has_unknown_cost {
-            detail.push_str(crate::base::activity::WITHOUT_PRICE);
-        }
+    let stats = match spent {
+        Some(ref spent) => CompressCallStats {
+            label,
+            model: model_id.clone(),
+            input_tokens: spent.input_tokens,
+            cached_tokens: spent.cached_tokens,
+            output_tokens: spent.output_tokens,
+            cost_usd: spent.cost_usd,
+            has_usage: true,
+            has_unknown_cost: spent.has_unknown_cost,
+        },
+        None => CompressCallStats {
+            label,
+            model: model_id.clone(),
+            input_tokens: 0,
+            cached_tokens: 0,
+            output_tokens: 0,
+            cost_usd: 0.0,
+            has_usage: false,
+            has_unknown_cost: false,
+        },
+    };
+    if let Some(cb) = on_call {
+        cb(&stats);
+    } else if stats.has_usage {
+        let detail = stats.detail();
         crate::infra::chat::activity_log::log_event(
             config,
             crate::infra::chat::activity_log::ChatEvent {
                 event: "llm_round",
                 detail: &detail,
-                model: &client.model().id(),
-                input_tokens: spent.input_tokens,
-                cached_tokens: spent.cached_tokens,
-                output_tokens: spent.output_tokens,
-                cost_usd: spent.cost_usd,
+                model: &stats.model,
+                input_tokens: stats.input_tokens,
+                cached_tokens: stats.cached_tokens,
+                output_tokens: stats.output_tokens,
+                cost_usd: stats.cost_usd,
                 ..Default::default()
             },
         );
     }
-    Ok(strip_think_tag(&output.text).to_string())
+    Ok((strip_think_tag(&output.text).to_string(), stats))
+}
+
+/// Snapshot identifying the exact session state that triggered an async compression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SessionSnapshot {
+    name: Option<String>,
+    compress_gen: u64,
+    compressed_up_to: usize,
+}
+
+impl SessionSnapshot {
+    fn of(session: &Session) -> Self {
+        Self {
+            name: session.name().map(str::to_string),
+            compress_gen: session.compress_gen,
+            compressed_up_to: session.compressed_up_to,
+        }
+    }
+
+    fn matches(&self, session: &Session) -> bool {
+        session.name() == self.name.as_deref()
+            && session.compress_gen == self.compress_gen
+            && session.compressed_up_to == self.compressed_up_to
+    }
+}
+
+fn should_auto_compress(
+    session: &Session,
+    threshold: usize,
+    keep_last: usize,
+    mask_keep: usize,
+) -> bool {
+    if session.compressing() || threshold < 1 {
+        return false;
+    }
+    let effective = session.effective_compress_threshold(threshold);
+    let mut masked = session.messages().to_vec();
+    mask_old_tool_outputs(&mut masked, mask_keep);
+    let tokens = Model::total_tokens(&masked);
+    if !session.can_compress(keep_last) {
+        if tokens > threshold {
+            log::debug!(
+                "skipping auto-compress: keep_last ({keep_last}) leaves nothing to evict ({} messages, {tokens} masked tokens)",
+                session.messages().len()
+            );
+        }
+        return false;
+    }
+    if tokens <= effective {
+        if tokens > threshold {
+            log::debug!(
+                "skipping auto-compress due to cooldown ({tokens} <= effective threshold {effective}, configured {threshold})"
+            );
+        }
+        return false;
+    }
+    let Some(cut) = session.compression_cut(keep_last, false) else {
+        return false;
+    };
+    let evicted_masked = cut.slice_evicted(&masked);
+    let evictable = Model::total_tokens(&evicted_masked);
+    let min_evictable = min_evictable_tokens(threshold);
+    if evictable < min_evictable {
+        log::debug!(
+            "skipping auto-compress: evictable slice ({evictable} tokens) below minimum ({min_evictable})"
+        );
+        return false;
+    }
+    true
 }
 
 pub fn maybe_compress_session(config: AppContext) {
-    let mut need_compress = false;
+    let mut snapshot = None;
     {
-        let mut config = config.conversation.write();
-        let compress_threshold = config.settings.sessions.read().compress_threshold;
-        if let Some(session) = config.session.as_mut()
-            && session.need_compress(compress_threshold)
-        {
-            session.set_compressing(true);
-            need_compress = true;
+        let mut config_guard = config.conversation.write();
+        let (compress_threshold, default_keep_last) = {
+            let sessions = config_guard.settings.sessions.read();
+            (sessions.compress_threshold, sessions.compress_keep_last)
+        };
+        let mask_keep = config_guard.settings.tools.read().tool_output_mask_keep_last;
+        if let Some(session) = config_guard.session.as_mut() {
+            let threshold = session.compress_threshold().unwrap_or(compress_threshold);
+            let keep_last = session.compress_keep_last().unwrap_or(default_keep_last);
+            if should_auto_compress(session, threshold, keep_last, mask_keep) {
+                session.set_compressing(true);
+                snapshot = Some(SessionSnapshot::of(session));
+            }
         }
     };
-    if !need_compress {
+    let Some(snapshot) = snapshot else {
         return;
-    }
+    };
     let text = format!("{WORKING} Compressing the session.");
     crate::domain::ui_port::show!();
     crate::domain::ui_port::note(crate::domain::ui_port::Kind::Dim, &text);
     tokio::spawn(async move {
-        if let Err(err) = compress_session(&config).await {
+        if let Err(err) = compress_session_inner(&config, Some(&snapshot)).await {
             warn!("Failed to compress the session: {err}");
         }
-        if let Some(session) = config.conversation.write().session.as_mut() {
+        if let Some(session) = config.conversation.write().session.as_mut()
+            && snapshot.matches(session)
+        {
             session.set_compressing(false);
         }
     });
 }
 
+#[cfg(test)]
 pub async fn compress_session(config: &AppContext) -> Result<()> {
-    let (messages, compressed_messages, session_keep_last, session_merge) = {
-        let conversation = config.conversation.read();
-        let session = match conversation.session.as_ref() {
-            Some(session) => {
-                if !session.has_user_messages() {
-                    bail!("No need to compress since there are no messages in the session")
-                }
-                session
-            }
-            None => bail!("No session"),
-        };
-        (
-            session.messages().to_vec(),
-            session.compressed_messages().to_vec(),
-            session.compress_keep_last(),
-            session.compress_merge(),
-        )
-    };
+    compress_session_inner(config, None).await?;
+    Ok(())
+}
 
-    let (default_keep_last, default_merge, threshold) = {
+/// Manual `:compress` entry point returning detailed token and call stats.
+pub async fn compress_session_with_stats(config: &AppContext) -> Result<CompressReport> {
+    compress_session_inner(config, None).await
+}
+
+struct CompressInput {
+    messages: Vec<crate::domain::client::Message>,
+    compressed_messages: Vec<crate::domain::client::Message>,
+    threshold: usize,
+    keep_last: usize,
+    compress_merge: bool,
+    cooldown_threshold: usize,
+    mask_keep: usize,
+    fallback_model: Model,
+    effective_model: String,
+    raw_before: usize,
+    before: usize,
+    masked: Vec<crate::domain::client::Message>,
+    cut: Option<crate::domain::session::compress::CompressionCut>,
+    summarize_slice: Vec<crate::domain::client::Message>,
+}
+
+fn prepare_compress_input(config: &AppContext) -> Result<CompressInput> {
+    let (default_keep_last, default_merge, default_threshold, compress_model_cfg) = {
         let sessions = config.settings.sessions.read();
         (
             sessions.compress_keep_last,
             sessions.compress_merge,
             sessions.compress_threshold,
+            sessions.compress_model.clone(),
         )
     };
+    let mask_keep = config.settings.tools.read().tool_output_mask_keep_last;
+    let (
+        messages,
+        compressed_messages,
+        session_threshold,
+        session_keep_last,
+        session_merge,
+        cooldown_threshold,
+        cut,
+        fallback_model,
+    ) = {
+        let conversation = config.conversation.read();
+        let session = match conversation.session.as_ref() {
+            Some(session) if !session.has_user_messages() => {
+                bail!("No need to compress since there are no messages in the session")
+            }
+            Some(session) => session,
+            None => bail!("No session"),
+        };
+        let threshold = session.compress_threshold().unwrap_or(default_threshold);
+        let keep_last = session.compress_keep_last().unwrap_or(default_keep_last);
+        (
+            session.messages().to_vec(),
+            session.compressed_messages().to_vec(),
+            session.compress_threshold(),
+            session.compress_keep_last(),
+            session.compress_merge(),
+            session.effective_compress_threshold(threshold),
+            session.compression_cut(keep_last, false),
+            conversation.extract_role().model().clone(),
+        )
+    };
+    let threshold = session_threshold.unwrap_or(default_threshold);
     let keep_last = session_keep_last.unwrap_or(default_keep_last);
     let compress_merge = session_merge.unwrap_or(default_merge);
-    let fallback_model = config.conversation.read().extract_role().model().clone();
-    let before = Model::total_tokens(&messages);
-
-    let merged_block = summarize_for_compression(
-        config,
-        &messages,
-        &compressed_messages,
-        &fallback_model,
+    let effective_model = compress_model_cfg.unwrap_or_else(|| fallback_model.id());
+    let raw_before = Model::total_tokens(&messages);
+    let mut masked = messages.clone();
+    mask_old_tool_outputs(&mut masked, mask_keep);
+    let before = Model::total_tokens(&masked);
+    // Summarize the UNMASKED evicted slice so facts inside masked tool outputs are preserved.
+    let summarize_slice = cut.map_or_else(|| messages.clone(), |c| c.slice_evicted(&messages));
+    Ok(CompressInput {
+        messages,
+        compressed_messages,
+        threshold,
+        keep_last,
         compress_merge,
+        cooldown_threshold,
+        mask_keep,
+        fallback_model,
+        effective_model,
+        raw_before,
+        before,
+        masked,
+        cut,
+        summarize_slice,
+    })
+}
+
+fn commit_chat_compression(
+    config: &AppContext,
+    auto_snapshot: Option<&SessionSnapshot>,
+    input: &CompressInput,
+    merged_block: String,
+    preview_after_tokens: usize,
+) -> (bool, Option<&'static str>, usize) {
+    if let Some(snapshot) = auto_snapshot {
+        let (live_threshold, live_keep_last) = {
+            let sessions = config.settings.sessions.read();
+            (sessions.compress_threshold, sessions.compress_keep_last)
+        };
+        let mut conv = config.conversation.write();
+        let Some(session) = conv.session.as_mut() else {
+            return (false, Some("session_changed"), preview_after_tokens);
+        };
+        if !snapshot.matches(session) {
+            return (false, Some("session_changed"), preview_after_tokens);
+        }
+        let eff_threshold = session.compress_threshold().unwrap_or(live_threshold);
+        let eff_keep_last = session.compress_keep_last().unwrap_or(live_keep_last);
+        if eff_threshold < 1 || !session.can_compress(eff_keep_last) {
+            return (false, Some("config_changed"), preview_after_tokens);
+        }
+        if preview_after_tokens >= input.before {
+            session.record_compress_outcome(
+                eff_threshold,
+                input.before,
+                preview_after_tokens,
+                false,
+            );
+            return (false, Some("did_not_shrink"), preview_after_tokens);
+        }
+        session.compress(merged_block, eff_keep_last);
+        let tokens_after = masked_tokens(session.messages(), input.mask_keep);
+        session.record_compress_outcome(eff_threshold, input.before, tokens_after, true);
+        conv.discontinuous_last_message();
+        (true, None, tokens_after)
+    } else {
+        let mut conv = config.conversation.write();
+        let after = if let Some(session) = conv.session.as_mut() {
+            session.compress(merged_block, input.keep_last);
+            let tokens_after = masked_tokens(session.messages(), input.mask_keep);
+            session.record_compress_outcome(input.threshold, input.before, tokens_after, true);
+            tokens_after
+        } else {
+            preview_after_tokens
+        };
+        conv.discontinuous_last_message();
+        (true, None, after)
+    }
+}
+
+fn masked_tokens(messages: &[crate::domain::client::Message], mask_keep: usize) -> usize {
+    let mut masked = messages.to_vec();
+    mask_old_tool_outputs(&mut masked, mask_keep);
+    Model::total_tokens(&masked)
+}
+
+async fn compress_session_inner(
+    config: &AppContext,
+    auto_snapshot: Option<&SessionSnapshot>,
+) -> Result<CompressReport> {
+    let input = prepare_compress_input(config)?;
+    let (merged_block, calls) = summarize_for_compression_with_stats(
+        config,
+        &input.summarize_slice,
+        &input.compressed_messages,
+        &input.messages,
+        None,
+        &input.fallback_model,
+        input.compress_merge,
+        None,
     )
     .await?;
 
-    let after = if let Some(session) = config.conversation.write().session.as_mut() {
-        session.compress(merged_block, keep_last);
-        Some(Model::total_tokens(session.messages()))
-    } else {
-        None
+    let preview_cut = input.cut.unwrap_or_else(|| {
+        let mut tmp = Session::default();
+        tmp.messages_mut().extend(input.messages.iter().cloned());
+        tmp.turn_compression_cut(input.keep_last)
+    });
+    let merged_system = {
+        let conv = config.conversation.read();
+        conv.session
+            .as_ref()
+            .map(|s| s.merged_system_prompt(merged_block.clone()))
+            .unwrap_or_else(|| merged_block.clone())
     };
-    if let Some(after) = after {
-        let delta = after as isize - before as isize;
-        crate::infra::chat::activity_log::log_event(
-            config,
-            crate::infra::chat::activity_log::ChatEvent {
-                event: "compress",
-                detail: &format!(
-                    "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
-                ),
-                model: &fallback_model.id(),
-                ..Default::default()
+    let preview_after = preview_cut.preview_messages(&input.masked, merged_system);
+    let preview_after_tokens = Model::total_tokens(&preview_after);
+    let evicted_count = preview_cut.evicted_count();
+    let kept_count = input.messages.len().saturating_sub(evicted_count) + 1;
+
+    let (applied, skip_reason, after) =
+        commit_chat_compression(config, auto_snapshot, &input, merged_block, preview_after_tokens);
+
+    let report = CompressReport {
+        applied,
+        skip_reason,
+        model: input.effective_model,
+        raw_before: input.raw_before,
+        before: input.before,
+        after,
+        evicted_count,
+        kept_count,
+        threshold: input.threshold,
+        effective_threshold: input.cooldown_threshold,
+        in_tool_loop: false,
+        merge: input.compress_merge,
+        calls,
+    };
+    crate::infra::chat::activity_log::log_event(
+        config,
+        crate::infra::chat::activity_log::ChatEvent {
+            event: if applied {
+                "compress"
+            } else {
+                "compress_skipped"
             },
-        );
-    }
-    config.conversation.write().discontinuous_last_message();
-    Ok(())
+            detail: &report.format_detail(),
+            model: &report.model,
+            ..Default::default()
+        },
+    );
+    Ok(report)
 }
 
+#[cfg(test)]
 pub(crate) async fn summarize_for_compression(
     config: &AppContext,
     messages: &[crate::domain::client::Message],
@@ -263,6 +616,34 @@ pub(crate) async fn summarize_for_compression(
     fallback_model: &Model,
     compress_merge: bool,
 ) -> Result<String> {
+    let (block, _) = summarize_for_compression_with_stats(
+        config,
+        messages,
+        compressed_messages,
+        messages,
+        None,
+        fallback_model,
+        compress_merge,
+        None,
+    )
+    .await?;
+    Ok(block)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal compression helper avoiding an extra config struct"
+)]
+pub(crate) async fn summarize_for_compression_with_stats(
+    config: &AppContext,
+    messages: &[crate::domain::client::Message],
+    compressed_messages: &[crate::domain::client::Message],
+    prior_search_messages: &[crate::domain::client::Message],
+    retained_user: Option<&crate::domain::client::Message>,
+    fallback_model: &Model,
+    compress_merge: bool,
+    on_call: Option<&(dyn Fn(&CompressCallStats) + Send + Sync)>,
+) -> Result<(String, Vec<CompressCallStats>)> {
     let summarize_role = config.settings.sessions.read().summarize_agent.clone();
     let (agent_store, system_env) = {
         let conv = config.conversation.read();
@@ -274,10 +655,31 @@ pub(crate) async fn summarize_for_compression(
         summarize_role.as_deref(),
         SUMMARIZE_PROMPT,
     )?;
-    let transcript = format_compress_transcript(messages);
+    // When mid-tool-loop eviction drops rounds without evicting `last_user`, prepend
+    // `last_user` for summarization context and accurate `turn 1` numbering.
+    let transcript_messages;
+    let transcript_slice = if let Some(user_msg) = retained_user {
+        let mut combined = Vec::with_capacity(messages.len() + 1);
+        let mut inserted = false;
+        for m in messages {
+            if !inserted && m.role != MessageRole::System {
+                combined.push(user_msg.clone());
+                inserted = true;
+            }
+            combined.push(m.clone());
+        }
+        if !inserted {
+            combined.push(user_msg.clone());
+        }
+        transcript_messages = combined;
+        &transcript_messages[..]
+    } else {
+        messages
+    };
+    let transcript = format_compress_transcript(transcript_slice);
     let previous_block = compressed_messages
         .iter()
-        .chain(messages)
+        .chain(prior_search_messages)
         .rev()
         .find_map(|m| {
             if m.role == MessageRole::System {
@@ -287,20 +689,20 @@ pub(crate) async fn summarize_for_compression(
                 None
             }
         });
-    // When `compress_merge` is disabled, still carry prior state (or compressed turns) into
-    // the single summarization prompt so repeated compressions do not drop earlier context.
-    let transcript = if !compress_merge {
-        if let Some(ref block) = previous_block {
+    // Preserve prior context when no `<session_state>` block exists yet (legacy raw
+    // `compressed_messages`), or when `compress_merge` is disabled and a prior block exists.
+    let transcript = if let Some(ref block) = previous_block {
+        if !compress_merge {
             format!("Prior state:\n{block}\n\n{transcript}")
-        } else if !compressed_messages.is_empty() {
-            let older = format_compress_transcript(compressed_messages);
-            if older.is_empty() {
-                transcript
-            } else {
-                format!("{older}\n{transcript}")
-            }
         } else {
             transcript
+        }
+    } else if !compressed_messages.is_empty() {
+        let older = format_compress_transcript(compressed_messages);
+        if older.is_empty() {
+            transcript
+        } else {
+            format!("{older}\n{transcript}")
         }
     } else {
         transcript
@@ -313,7 +715,10 @@ pub(crate) async fn summarize_for_compression(
     };
     let input = alone(&format!("{prompt}\n{transcript}"));
     let compress_model = config.settings.sessions.read().compress_model.clone();
-    let summary = call_compress_model(config, &compress_model, &input).await?;
+    let mut calls = Vec::new();
+    let (summary, sum_stats) =
+        call_compress_model(config, &compress_model, &input, "summarize", on_call).await?;
+    calls.push(sum_stats);
     if summary.trim().is_empty() {
         bail!("The model gave an empty summary: the session is as it was");
     }
@@ -330,65 +735,161 @@ pub(crate) async fn summarize_for_compression(
             let merge_input = alone(&format!(
                 "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
             ));
-            let merged = call_compress_model(config, &compress_model, &merge_input).await?;
+            let (merged, merge_stats) =
+                call_compress_model(config, &compress_model, &merge_input, "merge", on_call)
+                    .await?;
+            calls.push(merge_stats);
             if merged.trim().is_empty() {
                 bail!("The model gave an empty summary: the session is as it was");
             }
-            Ok(wrap_session_state(&merged))
+            Ok((wrap_session_state(&merged), calls))
         }
-        None => Ok(new_block),
+        None => Ok((new_block, calls)),
     }
+}
+
+struct CodeCompressPlan {
+    cut: crate::domain::session::compress::CompressionCut,
+    raw_before: usize,
+    masked: Vec<crate::domain::client::Message>,
+    before: usize,
+    effective_threshold: usize,
+    mask_keep: usize,
+}
+
+fn plan_code_compress(
+    config: &AppContext,
+    role: &str,
+    session: &Session,
+    threshold: usize,
+    keep_last: usize,
+    in_tool_loop: bool,
+) -> Option<CodeCompressPlan> {
+    if threshold < 1 {
+        return None;
+    }
+    let cut = session.compression_cut(keep_last, in_tool_loop)?;
+    let raw_before = Model::total_tokens(session.messages());
+    let mut masked = session.messages().to_vec();
+    let mask_keep = config.settings.tools.read().tool_output_mask_keep_last;
+    mask_old_tool_outputs(&mut masked, mask_keep);
+    let before = Model::total_tokens(&masked);
+    let effective_threshold = session.effective_compress_threshold(threshold);
+    if before <= effective_threshold {
+        if before > threshold {
+            log::debug!(
+                "skipping _{role}_ compress due to cooldown ({before} <= effective threshold {effective_threshold}, configured {threshold})"
+            );
+        }
+        return None;
+    }
+    let evictable = Model::total_tokens(&cut.slice_evicted(&masked));
+    let min_evictable = min_evictable_tokens(threshold);
+    if evictable < min_evictable {
+        log::debug!(
+            "skipping _{role}_ compress: evictable slice ({evictable} tokens) below minimum ({min_evictable})"
+        );
+        return None;
+    }
+    Some(CodeCompressPlan {
+        cut,
+        raw_before,
+        masked,
+        before,
+        effective_threshold,
+        mask_keep,
+    })
 }
 
 /// Compresses a CODE-mode session (pilot or sub-agent) when it exceeds the role's
 /// `compress_threshold` (falling back to `history.compress_threshold`).
-/// Returns `Some((tokens_before, tokens_after))` when compression ran.
+/// Calls `on_call` immediately after each completed LLM call so usage is never lost
+/// if a subsequent merge call fails.
 pub(crate) async fn compress_code_session(
     config: &AppContext,
     role: &str,
     session: &mut Session,
     model: &Model,
     in_tool_loop: bool,
-) -> Result<Option<(usize, usize)>> {
+    on_call: Option<&(dyn Fn(&CompressCallStats) + Send + Sync)>,
+) -> Result<Option<CompressReport>> {
     let settings = config.settings.compression_for_code_agent(role);
-    if settings.threshold < 1 {
-        return Ok(None);
-    }
-    if in_tool_loop {
-        if !session.can_compress_tool_loop(settings.keep_last) {
-            return Ok(None);
-        }
-    } else if !session.has_user_messages() {
-        return Ok(None);
-    }
-    let mut masked = session.messages().to_vec();
-    let mask_keep = config.settings.tools.read().tool_output_mask_keep_last;
-    mask_old_tool_outputs(&mut masked, mask_keep);
-    let tokens = Model::total_tokens(&masked);
-    if tokens <= settings.threshold {
-        return Ok(None);
-    }
-    let block = summarize_for_compression(
+    let Some(plan) = plan_code_compress(
         config,
-        session.messages(),
+        role,
+        session,
+        settings.threshold,
+        settings.keep_last,
+        in_tool_loop,
+    ) else {
+        return Ok(None);
+    };
+    // Summarize the UNMASKED evicted slice so facts inside masked tool outputs are preserved.
+    let evicted_raw = plan.cut.slice_evicted(session.messages());
+    let retained_user = (plan.cut.mid_end > 0)
+        .then(|| session.messages().get(plan.cut.prefix_end))
+        .flatten();
+    let effective_model = config
+        .settings
+        .sessions
+        .read()
+        .compress_model
+        .clone()
+        .unwrap_or_else(|| model.id());
+    let (block, calls) = summarize_for_compression_with_stats(
+        config,
+        &evicted_raw,
         session.compressed_messages(),
+        session.messages(),
+        retained_user,
         model,
         settings.merge,
+        on_call,
     )
     .await?;
-    let compressed = if in_tool_loop {
-        session.compress_tool_loop(block, settings.keep_last)
+    let merged_system = session.merged_system_prompt(block.clone());
+    let preview_after = plan.cut.preview_messages(&plan.masked, merged_system);
+    let preview_after_tokens = Model::total_tokens(&preview_after);
+    let evicted_count = plan.cut.evicted_count();
+    let kept_count = session.messages().len().saturating_sub(evicted_count) + 1;
+
+    let (applied, skip_reason, after) = if preview_after_tokens >= plan.before {
+        session.record_compress_outcome(
+            settings.threshold,
+            plan.before,
+            preview_after_tokens,
+            false,
+        );
+        (false, Some("did_not_shrink"), preview_after_tokens)
     } else {
-        session.compress(block, settings.keep_last);
-        true
+        let compressed = if in_tool_loop {
+            session.compress_tool_loop(block, settings.keep_last)
+        } else {
+            session.compress(block, settings.keep_last);
+            true
+        };
+        if !compressed {
+            return Ok(None);
+        }
+        let tokens_after = masked_tokens(session.messages(), plan.mask_keep);
+        session.record_compress_outcome(settings.threshold, plan.before, tokens_after, true);
+        (true, None, tokens_after)
     };
-    if !compressed {
-        return Ok(None);
-    }
-    let mut masked_after = session.messages().to_vec();
-    mask_old_tool_outputs(&mut masked_after, mask_keep);
-    let tokens_after = Model::total_tokens(&masked_after);
-    Ok(Some((tokens, tokens_after)))
+    Ok(Some(CompressReport {
+        applied,
+        skip_reason,
+        model: effective_model,
+        raw_before: plan.raw_before,
+        before: plan.before,
+        after,
+        evicted_count,
+        kept_count,
+        threshold: settings.threshold,
+        effective_threshold: plan.effective_threshold,
+        in_tool_loop,
+        merge: settings.merge,
+        calls,
+    }))
 }
 
 #[cfg(test)]

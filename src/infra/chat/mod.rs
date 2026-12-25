@@ -15,8 +15,10 @@ mod turn;
 mod tests;
 
 pub use self::attach::{attach, load_attachments};
-pub(crate) use self::compress::compress_code_session;
-pub use self::compress::{compress_session, maybe_compress_session};
+pub(crate) use self::compress::{CompressCallStats, compress_code_session};
+#[cfg(test)]
+pub use self::compress::compress_session;
+pub use self::compress::{compress_session_with_stats, maybe_compress_session};
 #[cfg(test)]
 pub use self::context::drain_stream;
 pub use self::context::{AppContext, NativeToolkit, NativeTools, ReplyRenderer};

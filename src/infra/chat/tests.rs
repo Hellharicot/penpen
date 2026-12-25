@@ -284,7 +284,8 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
         crate::infra::storage::session::InfraSessionStore,
     ));
     config.working_mode = WorkingMode::Dev;
-    // A threshold of 1 guarantees need_compress() is true for any non-empty message.
+    // A threshold of 1 guarantees need_compress() is true for any non-empty message,
+    // and compress_keep_last = 0 lets automatic compression evict the message.
     config.settings.sessions.write().compress_threshold = 1;
     let mut session = config.new_session(Some("pilot"));
     session
@@ -300,9 +301,23 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
     );
     config.session = Some(session);
 
+    // When `compress_keep_last >= messages.len()`, auto-compression must NOT trigger.
     let global = AppContext::new(config);
     crate::infra::chat::maybe_compress_session(global.clone());
+    assert!(
+        !global
+            .conversation
+            .read()
+            .session
+            .as_ref()
+            .expect("session must still be present")
+            .compressing(),
+        "auto-compression must skip when keep_last covers the entire conversation"
+    );
 
+    // With `compress_keep_last = 0`, auto-compression triggers in CODE mode too.
+    global.settings.sessions.write().compress_keep_last = 0;
+    crate::infra::chat::maybe_compress_session(global.clone());
     assert!(
         global
             .conversation
