@@ -69,8 +69,146 @@ fn edit_copy(copy: &TesterCopy, call: &ToolCall) -> Result<Value> {
              with a test that fails if possible"
         );
     }
+    let warning = tester_rust_harness_warning(copy, &edit);
     print_diff(&edit.describe()?, MAX_DIFF_LINES);
-    Ok(json!({"output": edit.apply()?}))
+    let mut output = json!({"output": edit.apply()?});
+    if let Some(warning) = warning {
+        output["warning"] = warning.into();
+    }
+    Ok(output)
+}
+
+fn tester_rust_harness_warning(copy: &TesterCopy, edit: &Edit) -> Option<String> {
+    let (name, after) = edit.proposed_text()?;
+    if !name.ends_with(".rs") {
+        return None;
+    }
+    let before = copy.original().read(name).ok().flatten().unwrap_or_default();
+    rust_harness_warning_for(copy.root(), name, &before, after)
+}
+
+fn rust_harness_warning_for(root: &Path, name: &str, before: &str, after: &str) -> Option<String> {
+    let existing: std::collections::HashSet<&str> = before.lines().map(str::trim).collect();
+    let mut has_path_shim = false;
+    let mut has_unsafe = false;
+    for line in after.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("//") || existing.contains(line) {
+            continue;
+        }
+        if is_path_attribute(line) {
+            has_path_shim = true;
+        }
+        if contains_unsafe_keyword(line) {
+            has_unsafe = true;
+        }
+    }
+    let mut notes = Vec::new();
+    if has_path_shim {
+        notes.push(
+            "avoid `#[path = \"../src/...\"]` shims; prefer normal unit/integration tests using the crate's own API",
+        );
+    }
+    if has_unsafe && cargo_denies_unsafe(root, name) {
+        notes.push(
+            "`Cargo.toml` denies `unsafe_code`; avoid `unsafe` test harnesses (e.g. `forkpty`) and report terminal-only checks as manual verification",
+        );
+    }
+    (!notes.is_empty()).then(|| notes.join("; "))
+}
+
+fn is_path_attribute(line: &str) -> bool {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("#[path=") || compact.contains("#![path=")
+}
+
+fn contains_unsafe_keyword(line: &str) -> bool {
+    line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| word == "unsafe")
+}
+
+fn cargo_denies_unsafe(root: &Path, rel_file: &str) -> bool {
+    let start = root.join(rel_file);
+    let mut dir = start.parent();
+    while let Some(current) = dir {
+        if !current.starts_with(root) {
+            break;
+        }
+        if manifest_denies_unsafe(&current.join("Cargo.toml")) {
+            return true;
+        }
+        if current == root {
+            break;
+        }
+        dir = current.parent();
+    }
+    false
+}
+
+fn manifest_denies_unsafe(path: &Path) -> bool {
+    let Ok(toml) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    toml.lines().any(|line| {
+        let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+        compact.starts_with("unsafe_code=\"deny\"")
+            || compact.starts_with("unsafe_code=\"forbid\"")
+            || compact.starts_with("unsafe_code='deny'")
+            || compact.starts_with("unsafe_code='forbid'")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rust_harness_warning_for;
+    use std::fs;
+
+    #[test]
+    fn warns_on_new_path_shim_and_denied_unsafe_only() {
+        let dir = std::env::temp_dir().join(format!("penpen-tester-warn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("member/tests")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[lints.rust]\nunsafe_code = \"deny\"\n").unwrap();
+
+        let warn = rust_harness_warning_for(
+            &dir,
+            "tests/review.rs",
+            "",
+            "#[ path = \"../src/foo.rs\"]\nmod foo;\nunsafe { fork(); }\n",
+        )
+        .unwrap();
+        assert!(warn.contains("#[path"), "{warn}");
+        assert!(warn.contains("unsafe_code"), "{warn}");
+
+        assert!(
+            rust_harness_warning_for(
+                &dir,
+                "tests/review.rs",
+                "unsafe { existing(); }\n",
+                "unsafe { existing(); }\n"
+            )
+            .is_none()
+        );
+        assert!(
+            rust_harness_warning_for(&dir, "tests/review.rs", "", "// unsafe comment\nfn ok() {}\n")
+                .is_none()
+        );
+
+        fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = [\"member\"]\n").unwrap();
+        assert!(
+            rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { allowed(); }\n")
+                .is_none()
+        );
+        fs::write(
+            dir.join("member/Cargo.toml"),
+            "[lints.rust]\nunsafe_code = \"forbid\"\n",
+        )
+        .unwrap();
+        let member_warn =
+            rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { denied(); }\n")
+                .unwrap();
+        assert!(member_warn.contains("unsafe_code"), "{member_warn}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// Shows a change. Asks too if the user wants to check each of them, or if Git could not undo

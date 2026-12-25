@@ -71,8 +71,10 @@ pub async fn eval_delegate_tool(
         return output.map(Some);
     };
     if output.is_ok() && crate::infra::harness::runtime::routing::is_caller_asked() {
+        let mut output = output?;
+        turn.bound_output(&mut output);
         crate::infra::harness::agents::tester_turn::wait(&session_name, turn);
-        return output.map(Some);
+        return Ok(Some(output));
     }
     // Its conversation is not kept: the next question starts afresh.
     dev_state_mut(&mut config.conversation.write())

@@ -1,4 +1,5 @@
 //! The turn of `_tester`: the copy it works in, and the tester that waits for the reviewer.
+use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
@@ -34,9 +35,15 @@ impl TesterTurn {
         })
     }
 
+    pub fn bound_output(&self, output: &mut Value) {
+        let max_chars = self.config.settings.tools.read().max_tool_output_chars;
+        bound_response(output, max_chars);
+    }
+
     /// Adds to the output of `ask_tester` what the harness saw.
     pub fn report(&self, output: &mut Value) -> Result<()> {
         let max_chars = self.config.settings.tools.read().max_tool_output_chars;
+        bound_response(output, max_chars);
         let (runs, tests) = self.copy.evidence(max_chars)?;
         output["tests_run"] = runs;
         output["tests_added"] = tests.into();
@@ -108,4 +115,32 @@ pub fn current_copy(config: &AppContext) -> Result<Option<Arc<TesterCopy>>> {
     let copy = state.tester_copy.clone();
     copy.map(Some)
         .context("_tester has no copy of the branch to work in, so nothing was done")
+}
+
+fn bound_response(output: &mut Value, max_chars: usize) {
+    if let Some(response) = output.get("response").and_then(Value::as_str)
+        && response.chars().count() > max_chars
+    {
+        output["response"] = truncate_tool_output_with(response.to_string(), max_chars).into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bound_response;
+    use serde_json::json;
+
+    #[test]
+    fn oversized_tester_response_is_truncated_and_short_response_is_kept() {
+        let mut short = json!({"response": "ok"});
+        bound_response(&mut short, 100);
+        assert_eq!(short["response"], "ok");
+
+        let long_text = "x".repeat(500);
+        let mut long = json!({"response": long_text});
+        bound_response(&mut long, 100);
+        let bounded = long["response"].as_str().unwrap();
+        assert!(bounded.len() < 500);
+        assert!(bounded.contains("[TRUNCATED:"), "{bounded}");
+    }
 }

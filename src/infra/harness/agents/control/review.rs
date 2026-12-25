@@ -234,7 +234,8 @@ pub fn finish_deliverable_review(
     if !crate::infra::harness::board::state::load_state(dir)?.tester_ran_tests {
         bail!(
             "no verdict yet: the tester has run no test in this review. Ask it with \
-             `ask_tester` to try what the existing tests do not, objective by objective"
+             `ask_tester` to verify the key observable behaviors and main risks not already \
+             covered by existing tests"
         );
     }
     let gap_ids = crate::infra::harness::board::inbox::add_gaps(dir, id, gaps)?;
