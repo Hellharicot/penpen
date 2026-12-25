@@ -110,13 +110,14 @@ fn resolve_cmd_path<T: AsRef<Path>>(cmd_name: &str, bin_dirs: &[T]) -> String {
 #[cfg(windows)]
 fn polyfill_cmd_name<T: AsRef<Path>>(cmd_name: &str, bin_dir: &[T]) -> String {
     let cmd_name = cmd_name.to_string();
-    if let Ok(exts) = std::env::var("PATHEXT") {
-        for name in exts.split(';').map(|ext| format!("{cmd_name}{ext}")) {
-            for dir in bin_dir {
-                let path = dir.as_ref().join(&name);
-                if path.exists() {
-                    return name.to_string();
-                }
+    let Ok(exts) = std::env::var("PATHEXT") else {
+        return cmd_name;
+    };
+    for name in exts.split(';').map(|ext| format!("{cmd_name}{ext}")) {
+        for dir in bin_dir {
+            let path = dir.as_ref().join(&name);
+            if path.exists() {
+                return name.to_string();
             }
         }
     }

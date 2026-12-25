@@ -356,14 +356,14 @@ impl Runner<'_> {
             }
             if Instant::now() >= self.deadline || self.cancelled.load(Ordering::SeqCst) {
                 self.stopped = true;
-                self.kill(&mut children);
+                Self::kill(self.is_approved, &mut children);
                 break;
             }
             thread::sleep(POLL_INTERVAL);
         }
         // What tests leave running would hold its ports, and could write once they are checked.
         if !self.stopped && self.plan.has_oracle() {
-            self.kill(&mut children);
+            Self::kill(self.is_approved, &mut children);
         }
         children
             .iter_mut()
@@ -381,9 +381,9 @@ impl Runner<'_> {
             reason = "kills detached child process group via libc::kill"
         )
     )]
-    fn kill(&self, children: &mut [Option<Child>]) {
+    fn kill(_is_approved: bool, children: &mut [Option<Child>]) {
         #[cfg(unix)]
-        if !self.is_approved {
+        if !_is_approved {
             for child in children.iter().flatten() {
                 // SAFETY: only sends a signal. The child has not been waited for, so its id
                 // still names the group that `detach` created.
