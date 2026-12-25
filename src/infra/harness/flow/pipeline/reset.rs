@@ -51,13 +51,14 @@ pub(super) fn purge_ram(config: &AppContext) -> Result<()> {
 /// Applies a pending feature close signaled by the build lane so the design lane and REPL
 /// status bar reset immediately (pilot, sessions, usage) instead of waiting for the next message.
 pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
-    if !crate::infra::harness::runtime::build::take_new_feature() {
+    if !crate::infra::harness::runtime::build::new_feature_pending() {
         return Ok(false);
     }
     reset_deferred_work();
     purge_ram(config)?;
     crate::infra::harness::runtime::routing::set_next_prompted(false);
-    crate::infra::harness::runtime::pilot::start_afresh(config);
+    crate::infra::harness::runtime::pilot::start_afresh(config)?;
+    crate::infra::harness::runtime::build::clear_new_feature();
     crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
     Ok(true)
 }

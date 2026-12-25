@@ -1,6 +1,7 @@
 //! Which agent of CODE mode is in charge, and what entering its turn changes.
 use crate::infra::chat::AppContext;
 use crate::infra::harness::runtime::dev_state::dev_state_mut;
+use anyhow::Result;
 
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     select_dev_pilot(config, pilot);
@@ -55,13 +56,20 @@ pub(crate) fn force_stream_in_dev(config: &AppContext) {
 }
 
 /// For a new blackboard. Not when resuming, or the total would be lost on every `:dev`.
-pub(in crate::infra::harness) fn start_afresh(config: &AppContext) {
+pub(in crate::infra::harness) fn start_afresh(config: &AppContext) -> Result<()> {
     force_stream_in_dev(config);
     clear_role_for_dev(config);
     // Last, as the functions above take the same lock.
+    let usage_dir = crate::infra::harness::workspace::project::project_harness_dir()?;
     let mut conversation = config.conversation.write();
-    dev_state_mut(&mut conversation).reset_usage();
+    let state = dev_state_mut(&mut conversation);
+    let previous_usage_dir = state.usage_dir.replace(usage_dir);
+    if let Err(err) = state.reset_usage() {
+        state.usage_dir = previous_usage_dir;
+        return Err(err);
+    }
     conversation.forget_turn();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -125,7 +133,7 @@ mod tests {
         let (done, is_done) = std::sync::mpsc::channel();
         let shared = config.clone();
         std::thread::spawn(move || {
-            crate::infra::harness::runtime::pilot::start_afresh(&shared);
+            crate::infra::harness::runtime::pilot::start_afresh(&shared).unwrap();
             let _ = done.send(());
         });
         let result = is_done.recv_timeout(std::time::Duration::from_secs(5));

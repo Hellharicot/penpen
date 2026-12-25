@@ -227,7 +227,7 @@ pub(super) async fn run_close_action_locked(
     if let Some(config) = stamp_config {
         crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
     }
-    let outcome = apply_close_action(dir, action, history, final_review);
+    let outcome = apply_close_action(dir, action, history, final_review, stamp_config);
     if outcome.is_ok() {
         reset_deferred_work();
     }

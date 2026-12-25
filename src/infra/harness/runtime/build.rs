@@ -90,8 +90,12 @@ pub fn request_new_feature() {
     NEW_FEATURE.store(true, Ordering::SeqCst);
 }
 
-pub fn take_new_feature() -> bool {
-    NEW_FEATURE.swap(false, Ordering::SeqCst)
+pub fn new_feature_pending() -> bool {
+    NEW_FEATURE.load(Ordering::SeqCst)
+}
+
+pub fn clear_new_feature() {
+    NEW_FEATURE.store(false, Ordering::SeqCst);
 }
 
 /// The user stopped the work on `id`: the build asks them how the lead goes on.

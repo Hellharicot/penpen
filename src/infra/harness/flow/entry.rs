@@ -43,12 +43,12 @@ pub fn enter_dev_mode(config: &AppContext) -> Result<()> {
     }
     match outcome {
         BootstrapOutcome::Initialized => {
+            // Persistence must be ready before DEV mode is committed, so an error leaves CHAT intact.
+            start_afresh(config)?;
             config.set_working_mode(WorkingMode::Dev)?;
             // Only pilot sessions, which live in RAM, may exist in DEV mode.
             config.conversation.write().exit_session()?;
-            start_afresh(config);
-            let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
-            let _ = dir;
+            force_stream_in_dev(config);
             // The Design lane always talks to `_specifier`; Plan and Build run in their own lanes.
             set_dev_pilot(config, "_specifier");
             say!(Done, "CODE mode active. Phase 1 (Spec) started.");
@@ -57,12 +57,12 @@ pub fn enter_dev_mode(config: &AppContext) -> Result<()> {
             }
         }
         BootstrapOutcome::Resumed => {
+            let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
+            restore_usage(config, &dir)?;
             config.set_working_mode(WorkingMode::Dev)?;
             config.conversation.write().exit_session()?;
             force_stream_in_dev(config);
             clear_role_for_dev(config);
-            let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
-            restore_usage(config, &dir);
             set_dev_pilot(config, "_specifier");
             say!(Done, "CODE mode active. Design lane ready (_specifier).");
             if let Some(msg) = config.settings.harness.read().merge_review_warning() {
@@ -310,22 +310,51 @@ fn resume_changed_repo(harness_dir: &Path) -> Result<()> {
 }
 
 /// The total of the session goes on after a restart.
-fn restore_usage(config: &AppContext, dir: &Path) {
-    let logged = crate::infra::harness::logs::activity::total_usage(dir);
+fn restore_usage(config: &AppContext, dir: &Path) -> Result<()> {
+    // A saved aggregate already includes the requests in the log: never add the two together.
+    // Logs are only a fallback for sessions created before `usage.yaml`: after rotation they may
+    // be incomplete, so their request count cannot say whether they are newer than the aggregate.
+    let restored = match crate::infra::harness::workspace::usage::load(dir)? {
+        Some(saved) => saved,
+        None => crate::infra::harness::logs::activity::total_usage(dir),
+    };
     let mut conversation = config.conversation.write();
     let dev = dev_state_mut(&mut conversation);
+    dev.usage_dir = Some(dir.to_path_buf());
     let mut usage = dev.usage.lock();
-    // The log may be disabled, or know less than this process.
-    if logged.input_tokens > usage.input_tokens {
-        *usage = logged;
+    // The saved total may know less than this process.
+    if restored.requests > usage.requests || restored.input_tokens > usage.input_tokens {
+        *usage = restored;
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::apply_orphan_session_choice;
+    use super::{apply_orphan_session_choice, restore_usage};
+    use crate::domain::conversation::usage::TokenUsage;
+    use crate::infra::chat::AppContext;
+    use crate::infra::harness::runtime::dev_state::dev_state;
     use std::env;
     use std::fs::{create_dir_all, write};
+    use std::path::PathBuf;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!(
+            "penpen-entry-{tag}-{}-{}",
+            std::process::id(),
+            crate::base::timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn restored(dir: &std::path::Path) -> TokenUsage {
+        let config = AppContext::default();
+        restore_usage(&config, dir).unwrap();
+        dev_state(&config.conversation.read()).usage_snapshot()
+    }
 
     #[test]
     fn an_orphan_session_is_archived_deleted_or_left_alone() {
@@ -351,5 +380,81 @@ mod tests {
             );
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn usage_is_restored_without_an_activity_log() {
+        let dir = temp_dir("saved");
+        let expected = TokenUsage {
+            input_tokens: 100,
+            output_tokens: 20,
+            cached_tokens: 40,
+            cost_usd: 0.125,
+            requests: 2,
+            has_unknown_cost: true,
+        };
+        crate::infra::harness::workspace::usage::save(&dir, &expected).unwrap();
+        assert_eq!(restored(&dir), expected);
+        assert!(!dir.join("logs.csv").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_logs_are_a_fallback_and_are_never_added_to_the_saved_total() {
+        let dir = temp_dir("legacy");
+        let log = |input, output, cost| {
+            crate::infra::harness::logs::activity::append_activity(
+                &dir,
+                100,
+                "p",
+                input + output,
+                &crate::infra::harness::logs::activity::HarnessEvent {
+                    role: "dev",
+                    event: "llm_round",
+                    input_tokens: input,
+                    output_tokens: output,
+                    cost_usd: cost,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        };
+        log(100, 10, 0.5);
+        let from_log = restored(&dir);
+        assert_eq!((from_log.input_tokens, from_log.requests), (100, 1));
+
+        crate::infra::harness::workspace::usage::save(&dir, &from_log).unwrap();
+        assert_eq!(
+            restored(&dir),
+            from_log,
+            "the same request is not counted twice"
+        );
+
+        log(200, 20, 0.25);
+        assert_eq!(
+            restored(&dir),
+            from_log,
+            "a readable aggregate stays authoritative even when the log has more rows"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_malformed_saved_total_is_not_silently_replaced() {
+        let dir = temp_dir("malformed");
+        write(
+            dir.join(crate::infra::harness::workspace::usage::USAGE_FILE),
+            "requests: nope\n",
+        )
+        .unwrap();
+        let config = AppContext::default();
+        assert!(restore_usage(&config, &dir).is_err());
+        let conversation = config.conversation.read();
+        assert!(dev_state(&conversation).usage_dir.is_none());
+        assert_eq!(
+            dev_state(&conversation).usage_snapshot(),
+            Default::default()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

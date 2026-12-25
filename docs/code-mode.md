@@ -134,7 +134,7 @@ Once a plan is approved, the **Build** lane (`Alt+3`) starts in the background a
 - When a deliverable starts, the files that the build changed since it was planned are shown as one step, and `_outliner` checks its tasks against the code as it is now.
 - `_explorer` reads what the lane that called it sees: live specs in Design, the locked increment's specs in Plan, and the deliverable's increment in Build.
 
-The rest of what the agents of the build say is in the activity log, and in their conversations.
+The rest of what the agents of the build say is in their conversations and, when `code.activity_log: true` is set, in the activity log.
 
 ## Each Deliverable
 
@@ -225,18 +225,20 @@ With `merge_after: deliverable`, each deliverable is already merged when the las
 
 ## Where CODE Mode Keeps Its Work
 
-The documents, approvals, agent conversations and archives of a project are in `.penpen/harness/`, at its root, so two projects with the same name never mix. Start CODE mode from that root. Each worktree has its own folder.
+The documents, approvals, agent conversations, cumulative usage and archives of a project are in `.penpen/harness/`, at its root, so two projects with the same name never mix. Start CODE mode from that root. Each worktree has its own folder.
 
 - Only you can read the folder.
 - `.penpen/` holds a `.gitignore` that ignores all of it, so your own `.gitignore` is left as it is and the folder is ignored on every branch. It goes away with `git clean -x`.
 - The agents cannot edit it, read it with their commands, or find it when they search, but a program that your `test_commands` run could.
 - PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
 
-Each run that is merged or abandoned is archived there, with its documents, its conversations and its activity log: a record of what happened, to read or to diagnose. When a feature is closed, the commits of its tasks that your branch does not have are kept with its archive, in `workbench.bundle`: never a branch or a tag of your repository, so never pushed, and deleted with the archive. `git fetch <archive>/workbench.bundle penpen/main:penpen-old` brings them back to look at them. `:archive delete` deletes them.
+Each run that is merged or abandoned is archived there, with its documents, its conversations, its cumulative usage and its activity log when enabled: a record of what happened, to read or to diagnose. When a feature is closed, the commits of its tasks that your branch does not have are kept with its archive, in `workbench.bundle`: never a branch or a tag of your repository, so never pushed, and deleted with the archive. `git fetch <archive>/workbench.bundle penpen/main:penpen-old` brings them back to look at them. `:archive delete` deletes them.
 
 ## Reading What Happened
 
-Each run keeps an activity log, `logs.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. `code.activity_log` turns it off, and `code.activity_log_max_lines` bounds it.
+Each run keeps `usage.yaml`, with only its cumulative input, cached and output tokens, cost and request count. This total survives a restart even when activity logging is off; the file holds no prompts, tool events or debug details. It is archived or deleted with the run. For a run created by an older version, PenPen can still restore the total from `logs.csv`.
+
+When `code.activity_log: true` is set, each run keeps an activity log, `logs.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. Logging is off by default, and `code.activity_log_max_lines` bounds the log.
 
 | Column | What it holds |
 | --- | --- |

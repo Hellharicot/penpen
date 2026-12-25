@@ -1,10 +1,12 @@
 //! What requests spend: token counts, cost formatting, context window size, and request kinds.
 use crate::domain::client::{ChatCompletionsOutput, Model};
 
+use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 /// Tokens and cost added up over several calls.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TokenUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,

@@ -139,7 +139,7 @@ fn start_new_feature(config: &AppContext) -> Result<Option<(&'static str, &'stat
     }
     purge_ram(config)?;
     crate::infra::harness::runtime::routing::set_next_prompted(false);
-    crate::infra::harness::runtime::pilot::start_afresh(config);
+    crate::infra::harness::runtime::pilot::start_afresh(config)?;
     let start = crate::infra::harness::flow::phases::start_phase_pilot("specs")?;
     crate::infra::harness::runtime::pilot::set_dev_pilot(config, start.pilot);
     say!(Next, "A new feature — `:chat` to leave CODE mode.");

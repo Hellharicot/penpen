@@ -273,7 +273,29 @@ fn environment_variables_win_over_the_file() {
     assert!(models.sync_on_startup);
 }
 
-/// The examples show the default of each setting: they must stay valid, and true.
+#[test]
+fn activity_logs_are_opt_in() {
+    for (config, chat_expected, code_expected) in [
+        ("", false, false),
+        ("chat:\n  activity_log: true\n", true, false),
+        ("code:\n  activity_log: true\n", false, true),
+        (
+            "chat:\n  activity_log: true\ncode:\n  activity_log: true\n",
+            true,
+            true,
+        ),
+    ] {
+        let (settings, _) = load(config);
+        assert_eq!(settings.chat.read().activity_log, chat_expected, "{config}");
+        assert_eq!(
+            settings.harness.read().activity_log,
+            code_expected,
+            "{config}"
+        );
+    }
+}
+
+/// The examples show the default of each setting: they must stay valid and match the defaults.
 #[test]
 fn examples_are_valid() {
     let example = load(EXAMPLE);

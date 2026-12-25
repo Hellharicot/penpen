@@ -3,6 +3,7 @@
 
 use crate::base::timestamp;
 use crate::domain::config::settings::History;
+use crate::infra::chat::AppContext;
 use crate::infra::harness::board::state::{Verdict, simple_state, spec_state};
 use crate::infra::harness::board::transitions::update_state_typed;
 use crate::infra::harness::workspace::archive::archive_session;
@@ -83,6 +84,7 @@ pub fn apply_close_action(
     action: CloseAction,
     history: History,
     final_review: Option<bool>,
+    usage_config: Option<&AppContext>,
 ) -> Result<CloseOutcome> {
     if action == CloseAction::BackToSpecs {
         update_state_typed(
@@ -125,14 +127,26 @@ pub fn apply_close_action(
             run(&["checkout", &parent])?;
         }
     }
-    let archive = archive_session(dir, &timestamp())?;
-    keep_workbench(&archive, &parent);
-    // Merged, or given up.
-    run(&["branch", "-D", &workbench_branch(&parent)])?;
-    create_workbench(&parent)?;
-    init_blackboard(dir, &parent)?;
-    remember_repo(dir)?;
-    Ok(CloseOutcome::NewFeature { archive })
+    // Wait for any in-flight save, then stop old lane clones before the archive moves `usage.yaml`
+    // and a new blackboard takes its place. This also covers closing and quitting from Build.
+    let retirement = usage_config.map(crate::infra::harness::runtime::dev_state::retire_usage);
+    let result = (|| -> Result<CloseOutcome> {
+        let archive = archive_session(dir, &timestamp())?;
+        keep_workbench(&archive, &parent);
+        // Merged, or given up.
+        run(&["branch", "-D", &workbench_branch(&parent)])?;
+        create_workbench(&parent)?;
+        init_blackboard(dir, &parent)?;
+        remember_repo(dir)?;
+        Ok(CloseOutcome::NewFeature { archive })
+    })();
+    if result.is_ok()
+        && let Some(retirement) = retirement
+    {
+        retirement.commit();
+    }
+    // On error, the retirement guard restores the previous generation as it drops.
+    result
 }
 
 /// The file of an archive that keeps the commits of its tasks.
@@ -565,8 +579,14 @@ mod tests {
                 &[("verdict", verdict)],
             )
             .unwrap();
-            let out = apply_close_action(&dir, CloseAction::BackToSpecs, History::default(), None)
-                .unwrap();
+            let out = apply_close_action(
+                &dir,
+                CloseAction::BackToSpecs,
+                History::default(),
+                None,
+                None,
+            )
+            .unwrap();
             assert_eq!(out, CloseOutcome::BackToPhase1);
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec, "{verdict}");
             for (file, key, value) in [
@@ -584,6 +604,94 @@ mod tests {
             assert!(dir.join("review.md").exists());
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn closing_retires_usage_before_archiving() {
+        use crate::domain::conversation::dev_mode::DevMode;
+        use crate::domain::conversation::usage::TokenUsage;
+        use crate::infra::chat::AppContext;
+        use crate::infra::harness::runtime::dev_state::dev_state_mut;
+
+        let (repo, dir) = feature("retire-usage", "main");
+        let config = AppContext::default();
+        let spent = TokenUsage {
+            input_tokens: 10,
+            requests: 1,
+            ..Default::default()
+        };
+        dev_state_mut(&mut config.conversation.write()).usage_dir = Some(dir.clone());
+        dev_state_mut(&mut config.conversation.write()).record_usage(&spent);
+        let late = crate::infra::harness::runtime::lanes::lane_context(&config);
+
+        let outcome = with_cwd(&repo, || {
+            apply_close_action(
+                &dir,
+                CloseAction::Abandon,
+                History::default(),
+                None,
+                Some(&config),
+            )
+        })
+        .unwrap();
+        let CloseOutcome::NewFeature { archive } = outcome else {
+            panic!("expected a new feature");
+        };
+        dev_state_mut(&mut late.conversation.write()).record_usage(&TokenUsage {
+            input_tokens: 999,
+            requests: 1,
+            ..Default::default()
+        });
+
+        assert!(
+            !dir.join(crate::infra::harness::workspace::usage::USAGE_FILE)
+                .exists()
+        );
+        let archived = crate::infra::harness::workspace::usage::load(&archive)
+            .unwrap()
+            .unwrap();
+        assert_eq!((archived.input_tokens, archived.requests), (10, 1));
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_close_reactivates_usage_without_losing_the_total() {
+        use crate::domain::conversation::dev_mode::DevMode;
+        use crate::domain::conversation::usage::TokenUsage;
+        use crate::infra::chat::AppContext;
+        use crate::infra::harness::runtime::dev_state::dev_state_mut;
+
+        let (repo, dir) = feature("retire-usage-error", "main");
+        let config = AppContext::default();
+        let spent = TokenUsage {
+            input_tokens: 10,
+            requests: 1,
+            ..Default::default()
+        };
+        dev_state_mut(&mut config.conversation.write()).usage_dir = Some(dir.clone());
+        dev_state_mut(&mut config.conversation.write()).record_usage(&spent);
+        fs::write(dir.join("archive"), "not a directory").unwrap();
+
+        let result = with_cwd(&repo, || {
+            apply_close_action(
+                &dir,
+                CloseAction::Abandon,
+                History::default(),
+                None,
+                Some(&config),
+            )
+        });
+        assert!(result.is_err());
+        dev_state_mut(&mut config.conversation.write()).record_usage(&spent);
+
+        let saved = crate::infra::harness::workspace::usage::load(&dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!((saved.input_tokens, saved.requests), (20, 2));
+        assert!(dir.join("specs.yaml").exists());
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A feature made from `parent`, with one commit.
@@ -623,7 +731,7 @@ mod tests {
 
     fn close(repo: &Path, dir: &Path, action: CloseAction) -> anyhow::Result<CloseOutcome> {
         with_cwd(repo, || {
-            apply_close_action(dir, action, History::default(), Some(true))
+            apply_close_action(dir, action, History::default(), Some(true), None)
         })
     }
 

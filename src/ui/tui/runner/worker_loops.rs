@@ -63,8 +63,11 @@ async fn run_code_submit(
 ) {
     worker_abort.reset();
     mascot::set_mood(mascot::Eye::Open);
-    if config.is_dev() {
-        let _ = config.sync_new_feature();
+    if config.is_dev()
+        && let Err(err) = config.sync_new_feature()
+    {
+        render_error(err);
+        return;
     }
     worker_busy.store(true, Ordering::SeqCst);
     handle.set_busy(CircuitId::Design, true);

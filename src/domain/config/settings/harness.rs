@@ -8,7 +8,8 @@ pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS: u64 = 120;
 /// `-1` means unlimited: CTRL+C remains the only stop.
 pub const DEFAULT_MAX_ROUNDS_BEFORE_NUDGE: i64 = -1;
-pub const DEFAULT_ACTIVITY_LOG: bool = true;
+/// Activity logs are opt-in for debugging.
+pub const DEFAULT_ACTIVITY_LOG: bool = false;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const DEFAULT_MAX_COMMAND_LENGTH: usize = 500;
 

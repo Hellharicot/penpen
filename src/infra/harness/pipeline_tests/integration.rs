@@ -254,6 +254,7 @@ mod tests {
                 CloseAction::Merge,
                 crate::domain::config::settings::History::Tasks,
                 Some(true),
+                None,
             )
         })
         .unwrap();

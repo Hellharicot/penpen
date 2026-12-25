@@ -329,7 +329,7 @@ pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         }
         let harness = call.harness.clone();
         tokio::task::spawn_blocking(move || harness.answer_waiting()).await?;
-        let _ = call.harness.sync_new_feature(&call.config);
+        call.harness.sync_new_feature(&call.config)?;
         Ok(Flow::Continue)
     })
 }

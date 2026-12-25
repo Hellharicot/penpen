@@ -147,7 +147,7 @@ fn an_editor_chats_is_asked_and_cancels() {
          m:\n        supports_function_calling: true\n"
     );
     fs::write(config.join("clients.yaml"), clients).unwrap();
-    let settings = "models: {chat: 'fake:m'}\ntools: {use: 'run_read,write_file,move_file'}\n";
+    let settings = "models: {chat: 'fake:m'}\ntools: {use: 'run_read,write_file,move_file'}\nchat: {activity_log: true}\n";
     fs::write(config.join("config.yaml"), settings).unwrap();
 
     let mut penpen = Command::new(env!("CARGO_BIN_EXE_penpen"))
