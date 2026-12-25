@@ -199,6 +199,7 @@ fn query_osc11_unix() -> Option<(u8, u8, u8)> {
 }
 
 /// Parses an OSC 11 reply (`\x1b]11;rgb:RRRR/GGGG/BBBB\x07` or ST-terminated) into 8-bit RGB.
+#[cfg(any(unix, test))]
 pub(crate) fn parse_osc11_response(bytes: &[u8]) -> Option<(u8, u8, u8)> {
     let text = std::str::from_utf8(bytes).ok()?;
     let idx = text.find("11;rgb:")?;
@@ -212,6 +213,7 @@ pub(crate) fn parse_osc11_response(bytes: &[u8]) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
+#[cfg(any(unix, test))]
 fn parse_osc_channel(hex: &str) -> Option<u8> {
     if hex.is_empty() || hex.len() > 4 {
         return None;
