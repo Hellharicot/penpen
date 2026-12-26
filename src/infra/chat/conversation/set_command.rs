@@ -9,7 +9,7 @@ pub(super) const SETTABLE: [&str; 5] = [
     "top_p",
     "max_output_tokens",
     "reasoning",
-    "use_tools",
+    "tools",
 ];
 
 impl Conversation {

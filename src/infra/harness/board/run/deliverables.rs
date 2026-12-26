@@ -322,6 +322,10 @@ pub fn final_rejections(dir: &Path) -> Result<usize> {
     Ok(load(dir)?.final_rejections)
 }
 
+pub fn final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
+    Ok(load(dir)?.final_defects)
+}
+
 pub fn set_final_defects(dir: &Path, defects: &[(String, String)]) -> Result<()> {
     let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
     let mut run = load(dir)?;

@@ -36,7 +36,7 @@ pub fn update_setting(config: &AppContext, data: &str) -> Result<()> {
             let value = parse_value(token)?;
             config.conversation.write().set_top_p(value);
         }
-        "use_tools" => {
+        "tools" => {
             let value = parse_value(token)?;
             config.conversation.write().set_use_tools(value);
         }
@@ -61,9 +61,10 @@ mod tests {
     fn only_the_model_is_tuned_here() {
         let global = AppContext::default();
         update_setting(&global, "temperature 0.2").unwrap();
-        for key in ["ask_before", "stream", "compress_model", "debug"] {
+        for key in ["ask_before", "stream", "compress_model", "debug", "use_tools"] {
             let err = update_setting(&global, &format!("{key} x")).unwrap_err();
             assert!(err.to_string().contains("Unknown key"), "{key}: {err}");
         }
+        update_setting(&global, "tools null").unwrap();
     }
 }

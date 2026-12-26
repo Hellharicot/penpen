@@ -1,7 +1,7 @@
 name: run_read
 description: >-
   Reads non-hidden files inside the project tree at the project root. Chains with |, &&, ||, `;`, or leading `cd <dir> &&` (max 500 chars).
-  Supported commands: ls, cat, head, tail, nl, wc, du, stat, file, grep (-r), rg, find (read-only flags), sort, uniq, which, echo, printf, test, pwd, git (status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list, tag/branch list, rev-parse).
+  Supported commands: ls, cat, head, tail, nl, wc, du, stat, file, grep (-r), rg, sed -n 'START,ENDp', find (read-only flags), sort, uniq, which, echo, printf, test, pwd, git (status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list, tag/branch list, rev-parse).
   Line range recipe: `nl -ba <file> | tail -n +START | head -n COUNT`.
   Use literal arguments inside the project tree (no shell variables, substitutions, or file redirections; dotfiles and `.penpen/` are excluded by default); returns each command's exit code.
 parameters:

@@ -88,7 +88,7 @@ impl Conversation {
                 "top_p",
                 format_option_value(&role.top_p().or(role.model().data().top_p)),
             ),
-            ("use_tools", format_option_value(&role.use_tools())),
+            ("tools", format_option_value(&role.use_tools())),
             (
                 "search",
                 self.tool_runtime

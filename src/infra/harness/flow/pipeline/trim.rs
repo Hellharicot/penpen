@@ -108,7 +108,7 @@ pub(super) fn build_trim_prompt(
     }
     lines.push(String::new());
     lines.push(
-        "Trim `characterization` tests (unless a critical path lacks other coverage), leftover `one_off` checks, and obvious duplication within test files. Keep `spec_or_bugfix` and `architecture` tests intact. Leave production files untouched. If you change any file, run the acceptance command with `run_oracle` before answering.".to_string(),
+        "First inspect the actual `git diff` hunks for every changed test file (do not stop at `git diff --stat`). Trim `characterization` tests (including guards for unchanged behavior misclassified as `spec_or_bugfix`), leftover `one_off` checks, and cross-layer duplicates. Preserve `architecture` invariants and the behavioral coverage of `spec_or_bugfix` tests, but consolidate fragmented micro-tests for the same contract into compact table-driven tests when it shrinks boilerplate without dropping asserted cases. Leave production files untouched. If you change any file, run the acceptance command with `run_oracle` before answering.".to_string(),
     );
     lines.join("\n")
 }

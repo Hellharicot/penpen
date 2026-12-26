@@ -7,7 +7,7 @@ use std::collections::HashMap;
 pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS: u64 = 120;
 /// `-1` means unlimited: CTRL+C remains the only stop.
-pub const DEFAULT_MAX_ROUNDS_BEFORE_NUDGE: i64 = -1;
+pub const DEFAULT_MAX_ROUNDS_BEFORE_NUDGE: usize = 0;
 /// Activity logs are opt-in for debugging.
 pub const DEFAULT_ACTIVITY_LOG: bool = false;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
@@ -181,7 +181,7 @@ pub struct AgentSettings {
     pub compress_threshold: Option<usize>,
     pub compress_keep_last: Option<usize>,
     pub compress_merge: Option<bool>,
-    pub max_rounds_before_nudge: Option<i64>,
+    pub max_rounds_before_nudge: Option<usize>,
 }
 
 /// Limits and pipeline options of the DEV orchestration harness.
@@ -228,8 +228,8 @@ pub struct HarnessSettings {
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
     pub language_servers: Vec<LanguageServerConfig>,
     pub language_server_timeout_secs: u64,
-    /// Rounds per invocation before sending a wrap-up nudge (`-1` disables the nudge).
-    pub max_rounds_before_nudge: i64,
+    /// Rounds per invocation before sending a wrap-up nudge (`0` disables the nudge).
+    pub max_rounds_before_nudge: usize,
     pub activity_log: bool,
     pub activity_log_max_lines: usize,
     /// Longest command line the harness accepts, in characters.
@@ -268,7 +268,7 @@ impl HarnessSettings {
     }
 
     /// Rounds before nudging an internal CODE agent to wrap up (`code.agents.<role>.max_rounds_before_nudge`, else `code.max_rounds_before_nudge`).
-    pub fn max_rounds_before_nudge_for(&self, role: &str) -> i64 {
+    pub fn max_rounds_before_nudge_for(&self, role: &str) -> usize {
         self.agents
             .get(role)
             .and_then(|v| v.max_rounds_before_nudge)

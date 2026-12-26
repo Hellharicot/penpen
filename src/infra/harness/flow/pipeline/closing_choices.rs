@@ -101,7 +101,7 @@ pub(super) fn closing_choices_merged(
     }
     choices.push((
         Closing::Continue,
-        format!("{COMMENT} Continue without merging"),
+        format!("{COMMENT} Back to specs (keep branch as-is)"),
     ));
     choices
 }
@@ -117,11 +117,19 @@ pub(super) fn closing_choices(
 ) -> Vec<(Closing, String)> {
     let mut choices = Vec::new();
     if has_review {
-        choices.push((Closing::ReadReview, format!("{READ} Read the review")));
+        let label = if global_verdict.is_some_and(|v| v != Verdict::Approved) {
+            format!("{READ} Inspect review.md")
+        } else {
+            format!("{READ} Read the review")
+        };
+        choices.push((Closing::ReadReview, label));
     }
     let changes_requested = global_verdict.is_some_and(|v| v != Verdict::Approved);
     if changes_requested {
-        choices.push((Closing::ShowDiff, format!("{DIFF} Show diff")));
+        choices.push((
+            Closing::ShowDiff,
+            format!("{DIFF} Inspect diff vs {parent}"),
+        ));
         if merge_and_continue {
             choices.push((
                 Closing::MergeAndContinue,
@@ -146,10 +154,12 @@ pub(super) fn closing_choices(
         ));
         choices.push((Closing::ShowDiff, format!("{DIFF} Show diff")));
     }
-    choices.push((
-        Closing::Continue,
-        format!("{COMMENT} Continue without merging"),
-    ));
+    let continue_label = if changes_requested {
+        format!("{COMMENT} Back to specs to address defects (keep branch as-is)")
+    } else {
+        format!("{COMMENT} Back to specs (keep branch as-is)")
+    };
+    choices.push((Closing::Continue, continue_label));
     if changes_requested {
         let close = if merge_and_continue {
             " & close feature"
@@ -161,7 +171,7 @@ pub(super) fn closing_choices(
             format!("{MERGE} Merge into {parent} anyway{close}"),
         ));
     }
-    choices.push((Closing::Quit, format!("{DELETE} Discard and quit")));
+    choices.push((Closing::Quit, format!("{DELETE} Discard branch and quit")));
     choices
 }
 
@@ -202,8 +212,8 @@ mod tests {
         );
         assert!(choices[0].1.contains("Read the review"));
         assert!(choices[1].1.contains("Merge into work/login"));
-        assert!(choices[3].1.contains("Continue without merging"));
-        assert!(choices[4].1.contains("Discard and quit"));
+        assert!(choices[3].1.contains("Back to specs (keep branch as-is)"));
+        assert!(choices[4].1.contains("Discard branch and quit"));
 
         let choices = closing_choices(true, Some(Verdict::ChangesRequested), "work/login", false);
         assert_eq!(
@@ -216,6 +226,9 @@ mod tests {
                 Closing::Quit,
             ]
         );
+        assert!(choices[0].1.contains("Inspect review.md"));
+        assert!(choices[1].1.contains("Inspect diff vs work/login"));
+        assert!(choices[2].1.contains("Back to specs to address defects"));
         assert!(choices[3].1.contains("Merge into work/login anyway"));
 
         // Deliverable reviews only (no global verdict): ReadReview is still offered, Merge is first after it.

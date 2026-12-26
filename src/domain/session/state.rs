@@ -30,7 +30,7 @@ pub struct Session {
     pub(crate) temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) top_p: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "tools", alias = "use_tools", skip_serializing_if = "Option::is_none")]
     pub(crate) use_tools: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) save_session: Option<bool>,
@@ -251,7 +251,7 @@ impl Session {
             data["top_p"] = top_p.into();
         }
         if let Some(use_tools) = self.use_tools() {
-            data["use_tools"] = use_tools.into();
+            data["tools"] = use_tools.into();
         }
         if let Some(save_session) = self.save_session() {
             data["save_session"] = save_session.into();

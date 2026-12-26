@@ -586,3 +586,15 @@ fn default_auto_mode_supports_scalar_map_and_defaults_to_normal() {
     let err = ConfigFile::parse("tui:\n  default_auto_mode:\n    other: test\n").unwrap_err();
     assert!(err.to_string().contains("other"), "{err}");
 }
+
+#[test]
+fn rejects_negative_max_rounds_before_nudge() {
+    let err = ConfigFile::parse("code:\n  max_rounds_before_nudge: -1\n").unwrap_err();
+    assert!(err.to_string().contains("max_rounds_before_nudge"), "{err}");
+
+    let err = ConfigFile::parse(
+        "code:\n  agents:\n    PenDev:\n      max_rounds_before_nudge: -1\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("max_rounds_before_nudge"), "{err}");
+}

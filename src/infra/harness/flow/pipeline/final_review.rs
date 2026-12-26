@@ -1,6 +1,12 @@
 //! The review of the whole branch.
+use super::close_menu::show_review_doc;
+use super::closing_choices::collect_review_text;
+use super::journal::about;
+use super::journal::note;
+use super::turn::run_pilot_turn;
 use crate::base::AbortSignal;
-use crate::domain::ui_port::{confirm, edit_text, say, show};
+use crate::base::icons::{COMMENT, NEXT, READ};
+use crate::domain::ui_port::{choose, edit_text, say, show};
 use crate::infra::chat::AppContext;
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::state::Verdict;
@@ -9,10 +15,18 @@ use crate::infra::harness::flow::close::current_review_verdict;
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;
 
-use super::journal::about;
-use super::journal::note;
-use super::turn::run_pilot_turn;
 use std::path::Path;
+
+fn defect_count_label(count: usize) -> String {
+    match count {
+        1 => "1 defect".to_string(),
+        _ => format!("{count} defects"),
+    }
+}
+
+fn final_review_settled(dir: &Path) -> Result<bool> {
+    Ok(current_review_verdict(dir)? != Verdict::Pending || !run::final_defects(dir)?.is_empty())
+}
 
 /// Makes what the final review found into a deliverable, unless the user, when asked,
 /// declines: the closing menu then lets them decide. Returns the deliverable, if any.
@@ -43,10 +57,34 @@ pub(super) async fn correct_final_review(
             for (objective, finding) in &pending {
                 show!("  {objective}: {finding}");
             }
-            let question =
-                "The final review found these defects. Correct them in a new deliverable?";
-            let answer = spawn_blocking(move || confirm(question, true)).await?;
-            make = answer == Some(true);
+            let count_label = defect_count_label(pending.len());
+            let prompt = format!(
+                "Review finished: {count_label} found (CHANGES_REQUESTED) · Esc: skip to closing menu"
+            );
+            let options = vec![
+                format!("{READ} Inspect review.md ({count_label})"),
+                format!("{NEXT} Fix the {count_label} now (Phase 4 {NEXT} final review)"),
+                format!("{COMMENT} Skip to closing menu"),
+            ];
+            loop {
+                let p = prompt.clone();
+                let opts = options.clone();
+                match spawn_blocking(move || choose(&p, &opts)).await? {
+                    Some(0) => {
+                        let doc = collect_review_text(dir, true);
+                        show_review_doc(doc).await;
+                    }
+                    Some(1) => {
+                        make = true;
+                        break;
+                    }
+                    Some(2) | None => {
+                        make = false;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
             let choice = match make {
                 true => "corrective deliverable",
                 false => "no corrective deliverable",
@@ -105,7 +143,7 @@ pub(super) async fn final_review(
         let Some(reply) = reply else {
             bail!("interrupted (CTRL+C)");
         };
-        if current_review_verdict(dir)? != Verdict::Pending {
+        if final_review_settled(dir)? {
             return Ok(true);
         }
         let question = format!(
@@ -133,4 +171,31 @@ pub(super) fn finish_deliverables(config: &AppContext) -> Result<()> {
     }
     crate::infra::harness::runtime::routing::set_next_prompted(false);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{defect_count_label, final_review_settled};
+    use crate::infra::harness::board::run;
+    use crate::infra::harness::board::setup::ensure_blackboard_file;
+
+    #[test]
+    fn final_review_settles_when_pending_defects_are_recorded() {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-final-review-settled-{}-{}",
+            std::process::id(),
+            crate::base::timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        ensure_blackboard_file(&dir, "review.md").unwrap();
+
+        assert!(!final_review_settled(&dir).unwrap());
+        run::set_final_defects(&dir, &[("OBJ-15".into(), "till repeat bug".into())]).unwrap();
+        assert!(final_review_settled(&dir).unwrap());
+
+        assert_eq!(defect_count_label(1), "1 defect");
+        assert_eq!(defect_count_label(2), "2 defects");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

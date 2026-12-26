@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub type Shared<T> = Arc<RwLock<T>>;
 
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
-pub const DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST: usize = 6;
+pub const DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST: usize = 0;
 pub const DEFAULT_COMPRESS_THRESHOLD: usize = 32_000;
 pub const DEFAULT_COMPRESS_KEEP_LAST: usize = 6;
 pub const DEFAULT_COMPRESS_MERGE: bool = true;
@@ -224,7 +224,7 @@ pub struct ToolSettings {
     pub use_tools: Option<String>,
     #[serde(rename = "max_output_chars")]
     pub max_tool_output_chars: usize,
-    /// Outputs older than this many turns are no longer sent.
+    /// Outputs older than this many turns are no longer sent (`0` disables masking).
     #[serde(rename = "keep_last_turns")]
     pub tool_output_mask_keep_last: usize,
 }

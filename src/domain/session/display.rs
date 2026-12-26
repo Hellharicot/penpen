@@ -64,7 +64,7 @@ impl Session {
         }
 
         if let Some(use_tools) = self.use_tools() {
-            items.push(("use_tools", use_tools));
+            items.push(("tools", use_tools));
         }
 
         if let Some(save_session) = self.save_session() {

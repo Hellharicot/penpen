@@ -928,6 +928,7 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
     config.session = Some(session);
 
     let global = AppContext::new(config);
+    global.settings.tools.write().tool_output_mask_keep_last = 6;
     let model = Model::new("openai", "gpt-4o");
     let input = Input::from_str(&global, "final question", None);
     let data = input.prepare_completion_data(&model, false).unwrap();
@@ -948,10 +949,9 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
         .collect();
     assert_eq!(tool_outputs.len(), turns, "got: {tool_outputs:?}");
 
-    // DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST = 6 user turns are kept; the new question is
+    // Explicitly set keep_last_turns = 6 user turns; the new question is
     // the 9th user message, so the 3 oldest tool outputs (turns 0..2) are masked.
-    let masked_count =
-        turns + 1 - crate::domain::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
+    let masked_count = turns + 1 - 6;
     assert_eq!(masked_count, 3);
     for (i, output) in tool_outputs.iter().enumerate() {
         if i < masked_count {

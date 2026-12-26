@@ -71,7 +71,7 @@ impl Conversation {
                 .max_output_tokens()
                 .map(|v| vec![v.to_string()])
                 .unwrap_or_default(),
-            "use_tools" => self.complete_use_tools(typed),
+            "tools" => self.complete_use_tools(typed),
             // Common reasoning levels; arbitrary provider values remain accepted.
             "reasoning" => vec![
                 "none".to_string(),
@@ -130,7 +130,7 @@ fn settable_key_options() -> Vec<(String, Option<String>)> {
                 "top_p" => Some("nucleus sampling (0.0..1.0 or null)"),
                 "max_output_tokens" => Some("max tokens per reply (or null)"),
                 "reasoning" => Some("reasoning effort (none, low, medium, high)"),
-                "use_tools" => Some("enabled tools/toolkits (all or comma list)"),
+                "tools" => Some("enabled tools/toolkits (all or comma list)"),
                 _ => None,
             };
             (format!("{v} "), desc.map(str::to_string))

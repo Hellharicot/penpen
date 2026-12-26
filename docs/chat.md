@@ -118,7 +118,7 @@ An agent that lists others in `delegates` gets the `delegate` tool. The agent it
 
 - `temperature`, `top_p`, `max_output_tokens`: sampling
 - `reasoning`: an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. The provider decides which efforts a model accepts.
-- `use_tools`: the tools of the conversation, `all`, or a list of toolkits and tools
+- `tools`: the tools of the conversation, `all`, or a list of toolkits and tools
 
 Everything else is in `config.yaml`: `:config` opens it, and PenPen applies what you change as soon as you save it.
 

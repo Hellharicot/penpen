@@ -334,14 +334,26 @@ async fn max_rounds_before_nudge_sends_single_nudge_without_truncating() {
 }
 
 #[test]
-fn round_nudge_zero_merges_into_trailing_user_message() {
+fn round_nudge_zero_is_disabled_and_positive_limit_merges_into_trailing_user_message() {
     let config = AppContext::default();
     let mut messages = vec![Message::new(
         MessageRole::User,
         MessageContent::Text("initial prompt".to_string()),
     )];
-    let mut nudge = RoundNudge::new(0);
-    let pushed = nudge.apply(&config, "PenSearch", "mock:m", 0, (0, 0, 0), &mut messages);
+    let mut disabled = RoundNudge::new(0);
+    assert!(
+        disabled
+            .apply(&config, "PenSearch", "mock:m", 0, (0, 0, 0), &mut messages)
+            .is_none()
+    );
+    assert_eq!(messages.len(), 1);
+    match &messages[0].content {
+        MessageContent::Text(t) => assert_eq!(t, "initial prompt"),
+        other => panic!("expected text message, got {other:?}"),
+    }
+
+    let mut nudge = RoundNudge::new(1);
+    let pushed = nudge.apply(&config, "PenSearch", "mock:m", 1, (0, 0, 0), &mut messages);
     assert!(pushed.is_none());
     assert_eq!(messages.len(), 1);
     match &messages[0].content {
@@ -357,7 +369,7 @@ async fn run_inner_with_mock(
     config: &AppContext,
     role: &str,
     messages: &mut Vec<Message>,
-    max_rounds_before_nudge: i64,
+    max_rounds_before_nudge: usize,
     abort_signal: Option<AbortSignal>,
     current_date: &str,
     client: &dyn Client,
@@ -378,7 +390,7 @@ async fn run_inner_with_mock(
     let mut total_out = 0u64;
     let final_text;
     let _pilot_guard = SubagentPilotGuard::new(config, role);
-    let mut round: i64 = 0;
+    let mut round: usize = 0;
     let mut nudge = RoundNudge::new(max_rounds_before_nudge);
     loop {
         if let Some(ref signal) = abort_signal
@@ -668,6 +680,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
 fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
     use crate::domain::client::{MessageContentToolCalls, ToolCall, ToolResult};
     use crate::domain::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
+    assert_eq!(DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST, 0);
 
     let turns = 8;
     let mut messages: Vec<Message> = Vec::new();
@@ -688,6 +701,7 @@ fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
     let source_before = messages.clone();
 
     let config = AppContext::default();
+    config.settings.tools.write().tool_output_mask_keep_last = 6;
     let data = build_subagent_completion_data(&config, &messages, &[]);
 
     let tool_messages: Vec<&Message> = data
@@ -696,7 +710,7 @@ fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
         .filter(|m| m.role == MessageRole::Tool)
         .collect();
     assert_eq!(tool_messages.len(), turns);
-    let masked_count = turns - DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
+    let masked_count = turns - 6;
     for (i, m) in tool_messages.iter().enumerate() {
         let MessageContent::ToolCalls(tc) = &m.content else {
             panic!("expected ToolCalls content");

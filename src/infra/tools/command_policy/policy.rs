@@ -1,6 +1,6 @@
 use super::allowlist::{
     FILE, HARMLESS, IGNORES_PATHS, ONLY_NAMES, RG, Reason, SORT, UNIQ, check_find, check_git,
-    check_grep, refused_program_message,
+    check_grep, check_sed, refused_program_message,
 };
 use super::parse::{Joint, Pipeline, RawCommand, Stream, parse_entries, parse_line};
 use crate::base::is_private;
@@ -190,6 +190,11 @@ impl CommandPolicy {
             "git" => check_git(args)?,
             "grep" => check_grep(args)?,
             "rg" => RG.check("rg", args)?,
+            "sed" => {
+                let files = check_sed(args)?;
+                self.check_program_paths("sed", &files, cwd)?;
+                return Ok(());
+            }
             "sort" => SORT.check("sort", args)?,
             "uniq" => {
                 UNIQ.check("uniq", args)?;

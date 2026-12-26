@@ -274,13 +274,13 @@ fn is_built_in_program(program: &str) -> bool {
     HARMLESS.contains(&program)
         || matches!(
             program,
-            "file" | "find" | "git" | "grep" | "rg" | "sort" | "uniq"
+            "file" | "find" | "git" | "grep" | "rg" | "sed" | "sort" | "uniq"
         )
 }
 
 pub(super) fn refused_program_message(program: &str) -> Reason {
     match program {
-        "sed" => "`sed` is not allowed here. To read lines START..END with line numbers, use `nl -ba <file> | tail -n +START | head -n COUNT` (or `head`, `tail`, `grep`, `rg`).".into(),
+        "sed" => "Only read-only line-range `sed -n 'START,ENDp' <file>` is allowed here (or use `nl -ba <file> | tail -n +START | head -n COUNT`).".into(),
         "awk" => "`awk` is not allowed here. Use `grep`, `rg`, `head`, `tail`, `sort`, or `uniq` instead.".into(),
         _ => match program.strip_suffix(':') {
             Some(base) if is_built_in_program(base) => format!(
@@ -418,6 +418,86 @@ pub(super) fn check_git(args: &[String]) -> Result<(), Reason> {
         }
     };
     options.check(&format!("git {subcommand}"), args)
+}
+
+fn is_sed_addr(addr: &str) -> bool {
+    addr == "$" || (!addr.is_empty() && !addr.starts_with('0') && addr.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_read_only_sed_script(script: &str) -> bool {
+    if script.is_empty() || script.contains(['\n', '\r']) {
+        return false;
+    }
+    script.split(';').all(|raw| {
+        let part = raw.trim_matches([' ', '\t']);
+        let Some(addr) = part.strip_suffix('p') else {
+            return false;
+        };
+        match addr.split_once(',') {
+            Some((start, end)) => is_sed_addr(start) && is_sed_addr(end),
+            None => is_sed_addr(addr),
+        }
+    })
+}
+
+/// Validates a strictly read-only `sed -n` invocation (GNU and POSIX safe) and returns only
+/// its input file arguments for path checking.
+pub(super) fn check_sed(args: &[String]) -> Result<Vec<String>, Reason> {
+    const USAGE: &str = "Only read-only line-range `sed -n 'START,ENDp' <file>` is allowed here (no `-i`, `-f`, writes, reads, or shell commands). To read with line numbers, use `nl -ba <file> | tail -n +START | head -n COUNT`.";
+    let mut quiet = false;
+    let mut has_expr = false;
+    let mut end_of_opts = false;
+    let mut scripts: Vec<&str> = Vec::new();
+    let mut positionals: Vec<String> = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if !end_of_opts && arg == "--" {
+            end_of_opts = true;
+            continue;
+        }
+        if !end_of_opts {
+            match arg.as_str() {
+                "-n" | "--quiet" | "--silent" => {
+                    quiet = true;
+                    continue;
+                }
+                "-e" | "--expression" => {
+                    let Some(expr) = iter.next() else {
+                        return Err(format!("`{arg}` needs a script expression. {USAGE}"));
+                    };
+                    has_expr = true;
+                    scripts.push(expr.as_str());
+                    continue;
+                }
+                _ if arg.starts_with("--expression=") => {
+                    has_expr = true;
+                    scripts.push(&arg["--expression=".len()..]);
+                    continue;
+                }
+                _ if arg.starts_with('-') && arg != "-" => {
+                    return Err(format!("`{arg}` is not an allowed option of `sed`. {USAGE}"));
+                }
+                _ => {}
+            }
+        }
+        positionals.push(arg.clone());
+    }
+    if !quiet {
+        return Err(USAGE.into());
+    }
+    let files = if has_expr {
+        positionals
+    } else {
+        let Some((script, rest)) = positionals.split_first() else {
+            return Err(USAGE.into());
+        };
+        scripts.push(script.as_str());
+        rest.to_vec()
+    };
+    if scripts.is_empty() || !scripts.iter().all(|s| is_read_only_sed_script(s)) {
+        return Err(USAGE.into());
+    }
+    Ok(files)
 }
 
 pub(super) fn check_find(args: &[String]) -> Result<(), Reason> {

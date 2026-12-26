@@ -33,7 +33,7 @@ pub(crate) fn run_subagent_session_with_abort<'a>(
     session_name: &'a str,
     persistent: bool,
     user_message: &'a str,
-    max_rounds_before_nudge: i64,
+    max_rounds_before_nudge: usize,
     abort_signal: Option<AbortSignal>,
 ) -> SubagentFuture<'a> {
     Box::pin(async move {
@@ -172,27 +172,27 @@ pub(super) async fn finish_subagent_session(
 }
 
 pub(super) struct RoundNudge {
-    limit: i64,
+    limit: usize,
     sent: bool,
 }
 
 impl RoundNudge {
-    pub(super) fn new(limit: i64) -> Self {
+    pub(super) fn new(limit: usize) -> Self {
         Self { limit, sent: false }
     }
 
-    /// Injects a single wrap-up nudge per invocation once `round >= limit` (when `limit >= 0`),
+    /// Injects a single wrap-up nudge per invocation once `round >= limit` (when `limit > 0`),
     /// without cutting off the session.
     pub(super) fn apply(
         &mut self,
         config: &AppContext,
         role: &str,
         model_id: &str,
-        round: i64,
+        round: usize,
         usage: (u64, u64, u64),
         messages: &mut Vec<Message>,
     ) -> Option<Message> {
-        if self.sent || self.limit < 0 || round < self.limit {
+        if self.sent || self.limit == 0 || round < self.limit {
             return None;
         }
         self.sent = true;
@@ -259,7 +259,7 @@ fn record_subagent_round(
     role: &str,
     model: &Model,
     output: &crate::domain::client::ChatCompletionsOutput,
-    round: i64,
+    round: usize,
 ) -> Option<(u64, u64, u64, f64)> {
     let spent = {
         let mut conversation = config.conversation.write();
@@ -377,7 +377,7 @@ pub(crate) async fn run_subagent_session_inner(
     config: &AppContext,
     role: &str,
     session: &mut Session,
-    max_rounds_before_nudge: i64,
+    max_rounds_before_nudge: usize,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
     let _pilot_guard = SubagentPilotGuard::new(config, role);
@@ -390,7 +390,7 @@ pub(crate) async fn run_subagent_session_inner(
     let (mut total_in, mut total_cached, mut total_out, mut total_cost) =
         (0u64, 0u64, 0u64, 0.0f64);
     let mut final_text;
-    let mut round: i64 = 0;
+    let mut round: usize = 0;
     let mut nudge = RoundNudge::new(max_rounds_before_nudge);
     loop {
         if let Some(ref signal) = abort_signal
