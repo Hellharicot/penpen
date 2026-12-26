@@ -109,12 +109,12 @@ fn state_of(project: &Path) -> Result<String> {
 pub fn current_copy(config: &AppContext) -> Result<Option<Arc<TesterCopy>>> {
     let conversation = config.conversation.read();
     let state = dev_state(&conversation);
-    if state.pilot.as_deref() != Some("_tester") {
+    if state.pilot.as_deref() != Some("PenTest") {
         return Ok(None);
     }
     let copy = state.tester_copy.clone();
     copy.map(Some)
-        .context("_tester has no copy of the branch to work in, so nothing was done")
+        .context("PenTest has no copy of the branch to work in, so nothing was done")
 }
 
 fn bound_response(output: &mut Value, max_chars: usize) {

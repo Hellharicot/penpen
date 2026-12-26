@@ -328,7 +328,7 @@ fn undo_tester_copy_changes(
     if let Some(files) = &undone {
         say!(
             Warning,
-            "_tester may only add tests. Put back in its copy: {files}"
+            "PenTest may only add tests. Put back in its copy: {files}"
         );
         log_tool_event(context, "outside_tests", call, files);
     }

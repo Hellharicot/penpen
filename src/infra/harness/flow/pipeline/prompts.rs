@@ -25,7 +25,7 @@ fn stale_deliverables_notice(dir: &std::path::Path) -> Option<String> {
     }
     Some(format!(
         "Priority: these deliverables are currently `stale` and must be handled first \
-         (replan each with `update_deliverable` -> `dispatch_backlogger` -> \
+         (replan each with `update_deliverable` -> `dispatch_penship` -> \
          `release_deliverable`, or supersede it immediately with `remove_deliverable` \
          before adding any replacement): {}.",
         stale.join(", ")

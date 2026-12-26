@@ -24,7 +24,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         }
         ui::clear_history();
         // Design always talks to `_specifier`; Plan and Build resume in their own lanes.
-        harness.set_dev_pilot(config, "_specifier");
+        harness.set_dev_pilot(config, "PenSpecs");
         let plan_resumed = harness.resume_plan_if_needed(config)?;
         harness.resume_build_if_needed(config)?;
         if plan_resumed || harness.build_is_running() {
@@ -33,7 +33,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         let kickoff = harness.phase_kickoff("specs");
         let abort_signal = call.abort_signal.clone();
         harness
-            .start_pilot_session(config.clone(), abort_signal, "_specifier".into(), kickoff)
+            .start_pilot_session(config.clone(), abort_signal, "PenSpecs".into(), kickoff)
             .await?;
         Ok(Flow::Continue)
     })

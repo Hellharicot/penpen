@@ -117,11 +117,11 @@ fn current_phase_with_pilot_prefers_earlier_pilot_phase() {
     save_state(&dir, &state).unwrap();
     assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
     assert_eq!(
-        current_phase_with_pilot(&dir, Some("_specifier")).unwrap(),
+        current_phase_with_pilot(&dir, Some("PenSpecs")).unwrap(),
         Phase::Phase1Spec
     );
     assert_eq!(
-        current_phase_with_pilot(&dir, Some("_planner")).unwrap(),
+        current_phase_with_pilot(&dir, Some("PenPlan")).unwrap(),
         Phase::Phase3Plan
     );
     assert_eq!(

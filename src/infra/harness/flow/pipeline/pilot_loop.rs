@@ -81,11 +81,11 @@ pub async fn start_pilot_session(
     // A pilot whose files have not changed since its last run has nothing to do.
     if let Ok(dir) = project_harness_dir() {
         let phase_name = match pilot {
-            "_specifier" => "specs",
-            "_auditor" => "audit",
-            "_planner" => "plan",
-            "_lead" => "exec",
-            "_reviewer" => "review",
+            "PenSpecs" => "specs",
+            "PenCheck" => "audit",
+            "PenPlan" => "plan",
+            "PenBuild" => "exec",
+            "PenCare" => "review",
             _ => "",
         };
         if !phase_name.is_empty() && resume_files_unchanged(&dir, phase_name, pilot)? {
@@ -122,7 +122,7 @@ async fn handle_reviewer_reply(
         Ok(true) => start_build(config, None),
         Ok(false) => Ok(()),
         Err(_) if is_aborted(abort_signal) => {
-            say!(Paused, "_reviewer interrupted — type a message to go on.");
+            say!(Paused, "PenCare interrupted — type a message to go on.");
             Ok(())
         }
         Err(err) => Err(err),
@@ -140,11 +140,11 @@ async fn run_pilot_message(
     // What the build left to the design: a feature closed, or sent back to the specs.
     let mut pilot = pilot.to_string();
     if sync_new_feature(config)? {
-        pilot = "_specifier".to_string();
+        pilot = "PenSpecs".to_string();
     }
     let pilot = pilot.as_str();
     // Only the build has a deliverable or a task to be about.
-    if !matches!(pilot, "_lead" | "_reviewer") {
+    if !matches!(pilot, "PenBuild" | "PenCare") {
         about("");
     }
     log_new_increment(config)?;
@@ -156,7 +156,7 @@ async fn run_pilot_message(
         );
     }
     // The build asks through `:answer`, while the user talks to the design.
-    if crate::infra::harness::runtime::build::is_running() && matches!(pilot, "_lead" | "_reviewer")
+    if crate::infra::harness::runtime::build::is_running() && matches!(pilot, "PenBuild" | "PenCare")
     {
         say!(
             Next,
@@ -166,14 +166,14 @@ async fn run_pilot_message(
         return Ok(());
     }
     // During the review of a deliverable, the reviewer has the user's answer.
-    if pilot == "_lead" {
+    if pilot == "PenBuild" {
         let dir = project_harness_dir()?;
         if let Some(id) = run::reviewing_deliverable(&dir)? {
             return handle_reviewer_reply(config, &dir, &id, message, &abort_signal).await;
         }
     }
     let subject = match pilot {
-        "_lead" => lead::current_subject(&project_harness_dir()?)?,
+        "PenBuild" => lead::current_subject(&project_harness_dir()?)?,
         _ => None,
     };
     let signal = abort_signal.clone();
@@ -189,7 +189,7 @@ async fn run_pilot_message(
         return start_build(config, Some(route));
     }
     // The final review asked for corrections: they are built at once.
-    if pilot == "_reviewer"
+    if pilot == "PenCare"
         && let Some(id) = correct_final_review(config, &project_harness_dir()?).await?
     {
         say!(Next, "{id} corrects what the final review found");

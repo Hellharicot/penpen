@@ -37,7 +37,7 @@ fn every_role_is_offered_exactly_its_tools() {
     // Never an agent that another one calls, or they could call each other for ever.
     assert_eq!(
         delegating,
-        ["auditor", "lead", "planner", "reviewer", "specifier"]
+        ["PenBuild", "PenCare", "PenCheck", "PenPlan", "PenSpecs"]
     );
 }
 
@@ -51,7 +51,7 @@ fn subagent_functions_respect_role_cap() {
         "report_task",
         "fs_write",
     ];
-    let fns = build_subagent_functions("dev", &requested, &[]);
+    let fns = build_subagent_functions("PenDev", &requested, &[]);
     let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
     assert!(names.contains(&"run_read"));
     assert!(names.contains(&"run_write"));
@@ -121,7 +121,7 @@ async fn llm_call_retries_twice_on_transient_then_success() {
         functions: None,
         stream: false,
     };
-    let out = subagent_chat_completions(&client, &config, "explorer", data, None)
+    let out = subagent_chat_completions(&client, &config, "PenSearch", data, None)
         .await
         .expect("the 3rd call must succeed");
     assert_eq!(out.text, "ok after retry");
@@ -179,7 +179,7 @@ async fn llm_call_does_not_retry_on_4xx() {
         functions: None,
         stream: false,
     };
-    let err = subagent_chat_completions(&client, &config, "explorer", data, None)
+    let err = subagent_chat_completions(&client, &config, "PenSearch", data, None)
         .await
         .expect_err("400 must not be retried");
     let full = format!("{err:#}");
@@ -208,7 +208,7 @@ fn subagent_system_prompt_pushed_only_once_on_reload() {
     if session.messages_mut().is_empty() {
         session.push_message(Message::new(
             MessageRole::System,
-            MessageContent::Text(build_subagent_system_prompt("explorer").unwrap()),
+            MessageContent::Text(build_subagent_system_prompt("PenSearch").unwrap()),
         ));
     }
     assert_eq!(
@@ -320,7 +320,7 @@ async fn max_rounds_before_nudge_sends_single_nudge_without_truncating() {
     let client = NudgeThenFinishClient::new(3);
     let (text, _in, _cached, _out, _new) = run_inner_with_mock(
         &config,
-        "explorer",
+        "PenSearch",
         &mut messages,
         1,
         None,
@@ -341,7 +341,7 @@ fn round_nudge_zero_merges_into_trailing_user_message() {
         MessageContent::Text("initial prompt".to_string()),
     )];
     let mut nudge = RoundNudge::new(0);
-    let pushed = nudge.apply(&config, "explorer", "mock:m", 0, (0, 0, 0), &mut messages);
+    let pushed = nudge.apply(&config, "PenSearch", "mock:m", 0, (0, 0, 0), &mut messages);
     assert!(pushed.is_none());
     assert_eq!(messages.len(), 1);
     match &messages[0].content {
@@ -518,7 +518,7 @@ fn code_agent_reasoning_overrides_the_model_and_empty_settings_use_client_defaul
     let config = agent_model_config();
     let reasoning = json!({ "reasoning_effort": "high", "prompt_mode": "reasoning" });
     config.settings.harness.write().agents.insert(
-        "reviewer".to_string(),
+        "PenCare".to_string(),
         AgentSettings {
             model: Some("mock:other".to_string()),
             reasoning: Some(reasoning.clone()),
@@ -532,9 +532,9 @@ fn code_agent_reasoning_overrides_the_model_and_empty_settings_use_client_defaul
         .harness
         .write()
         .agents
-        .insert("specifier".to_string(), AgentSettings::default());
+        .insert("PenSpecs".to_string(), AgentSettings::default());
 
-    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenCare");
     let model = resolve_subagent_model(&config).unwrap();
     assert_eq!(model.id(), "mock:other");
     assert_eq!(model.reasoning(), Some(&reasoning));
@@ -542,7 +542,7 @@ fn code_agent_reasoning_overrides_the_model_and_empty_settings_use_client_defaul
     assert_eq!(data.temperature, Some(0.2));
     assert_eq!(data.top_p, Some(0.8));
 
-    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_specifier");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenSpecs");
     let inherited = resolve_subagent_model(&config).unwrap();
     assert_eq!(inherited.id(), "mock:base");
     assert_eq!(inherited.reasoning(), Some(&json!("low")));
@@ -573,13 +573,13 @@ fn empty_agent_reasoning_uses_the_client_model_default() {
     }
     for model_id in [None, Some("mock:base".to_string())] {
         config.settings.harness.write().agents.insert(
-            "specifier".to_string(),
+            "PenSpecs".to_string(),
             AgentSettings {
                 model: model_id,
                 ..Default::default()
             },
         );
-        crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_specifier");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenSpecs");
         let model = resolve_subagent_model(&config).unwrap();
         assert_eq!(model.id(), "mock:base");
         assert_eq!(model.reasoning(), Some(&json!("low")));
@@ -593,7 +593,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
 
     let config = agent_model_config();
     config.settings.harness.write().agents.insert(
-        "reviewer".to_string(),
+        "PenCare".to_string(),
         AgentSettings {
             model: Some("mock:base".to_string()),
             reasoning: Some(json!("high")),
@@ -603,7 +603,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
         },
     );
     config.settings.harness.write().agents.insert(
-        "dev".to_string(),
+        "PenDev".to_string(),
         AgentSettings {
             model: Some("mock:other".to_string()),
             reasoning: Some(json!("medium")),
@@ -612,16 +612,16 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
             ..Default::default()
         },
     );
-    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenCare");
     {
-        let guard = SubagentPilotGuard::new(&config, "dev");
+        let guard = SubagentPilotGuard::new(&config, "PenDev");
         assert_eq!(
             resolve_subagent_model(&config).unwrap().reasoning(),
             Some(&json!("medium"))
         );
         // A reload during the child turn must not change the parent turn being restored.
         config.settings.harness.write().agents.insert(
-            "reviewer".to_string(),
+            "PenCare".to_string(),
             AgentSettings {
                 model: Some("mock:other".to_string()),
                 reasoning: Some(json!("low")),
@@ -635,7 +635,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
     {
         let conversation = config.conversation.read();
         let state = dev_state(&conversation);
-        assert_eq!(state.pilot.as_deref(), Some("_reviewer"));
+        assert_eq!(state.pilot.as_deref(), Some("PenCare"));
         assert_eq!(state.pilot_model.as_deref(), Some("mock:base"));
         assert_eq!(state.pilot_reasoning, Some(json!("high")));
         assert_eq!(state.pilot_temperature, Some(0.1));
@@ -643,7 +643,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
     }
 
     // The next complete parent turn loads the reloaded YAML.
-    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenCare");
     let next_turn = resolve_subagent_model(&config).unwrap();
     assert_eq!(next_turn.id(), "mock:other");
     assert_eq!(next_turn.reasoning(), Some(&json!("low")));
@@ -653,7 +653,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
 
     dev_state_mut(&mut config.conversation.write()).clear_pilot();
     {
-        let _guard = SubagentPilotGuard::new(&config, "dev");
+        let _guard = SubagentPilotGuard::new(&config, "PenDev");
     }
     let conversation = config.conversation.read();
     let state = dev_state(&conversation);
@@ -813,7 +813,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
     config.settings.sessions.write().compress_threshold = 1;
     config.settings.sessions.write().compress_keep_last = 1;
     config.settings.harness.write().agents.insert(
-        "dev".to_string(),
+        "PenDev".to_string(),
         AgentSettings {
             compress_threshold: Some(0),
             ..Default::default()
@@ -849,7 +849,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
     // `dev` has compress_threshold: 0 -> never compresses despite global threshold 1.
     let mut dev_session = make_session();
     assert!(
-        compress_code_session(&config, "dev", &mut dev_session, &model, false, None)
+        compress_code_session(&config, "PenDev", &mut dev_session, &model, false, None)
             .await
             .unwrap()
             .is_none()
@@ -858,7 +858,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
 
     // `planner` has no override -> inherits global threshold 1 and compresses.
     let mut planner_session = make_session();
-    let report = compress_code_session(&config, "planner", &mut planner_session, &model, false, None)
+    let report = compress_code_session(&config, "PenPlan", &mut planner_session, &model, false, None)
         .await
         .unwrap()
         .expect("planner should compress");
@@ -879,7 +879,7 @@ async fn code_agent_compression_respects_per_agent_threshold() {
     bloated_config.settings.sessions.write().compress_keep_last = 1;
     let mut bloated_session = make_session();
     let skipped =
-        compress_code_session(&bloated_config, "planner", &mut bloated_session, &model, false, None)
+        compress_code_session(&bloated_config, "PenPlan", &mut bloated_session, &model, false, None)
         .await
         .unwrap()
         .expect("expected skipped report when summary does not shrink");
@@ -929,7 +929,7 @@ async fn interrupted_post_turn_compression_still_persists_subagent_session() {
     let err = finish_subagent_session(
         &config,
         SubagentFinishCtx {
-            role: "dev",
+            role: "PenDev",
             session_name: "dev-T-1",
             persistent: true,
             harness_dir: Some(&dir),
@@ -1010,7 +1010,7 @@ fn dispatch_backlogger_is_scoped_to_current_deliverable_for_lead_only() {
     std::env::set_current_dir(&root).unwrap();
 
     let args_d2 = json!({"deliverable": d2, "question": "split task"});
-    let err = build_delegate_user_message_for_role("dispatch_backlogger", &args_d2, Some("_lead"))
+    let err = build_delegate_user_message_for_role("dispatch_penship", &args_d2, Some("PenBuild"))
         .unwrap_err()
         .to_string();
     assert!(err.contains(&d1) && err.contains(&d2), "{err}");
@@ -1018,14 +1018,14 @@ fn dispatch_backlogger_is_scoped_to_current_deliverable_for_lead_only() {
     // `_lead` CAN dispatch for the active deliverable D-1, and `_planner` CAN dispatch for D-2.
     assert!(
         build_delegate_user_message_for_role(
-            "dispatch_backlogger",
+            "dispatch_penship",
             &json!({"deliverable": d1, "question": "refine"}),
-            Some("_lead"),
+            Some("PenBuild"),
         )
         .is_ok()
     );
     assert!(
-        build_delegate_user_message_for_role("dispatch_backlogger", &args_d2, Some("_planner"))
+        build_delegate_user_message_for_role("dispatch_penship", &args_d2, Some("PenPlan"))
             .is_ok()
     );
 

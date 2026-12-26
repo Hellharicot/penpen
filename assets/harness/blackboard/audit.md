@@ -8,7 +8,7 @@
 
 ## 2. Actual Anchor Points (Codebase Map)
 
-Strictly factual map provided by `explorer` (`file:line`):
+Strictly factual map provided by `PenSearch` (`file:line`):
 
 - **Modules / Files involved**:
   - `src/path/file.rs:42` — [Exact current role of this symbol/block]

@@ -75,11 +75,11 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
 /// `None` for `_dev`, which has no phase of its own.
 pub fn pilot_phase(pilot: &str) -> Option<Phase> {
     match pilot {
-        "_specifier" => Some(Phase::Phase1Spec),
-        "_auditor" => Some(Phase::Phase2Audit),
-        "_planner" => Some(Phase::Phase3Plan),
-        "_lead" => Some(Phase::Phase4Exec),
-        "_reviewer" => Some(Phase::Phase5Review),
+        "PenSpecs" => Some(Phase::Phase1Spec),
+        "PenCheck" => Some(Phase::Phase2Audit),
+        "PenPlan" => Some(Phase::Phase3Plan),
+        "PenBuild" => Some(Phase::Phase4Exec),
+        "PenCare" => Some(Phase::Phase5Review),
         _ => None,
     }
 }

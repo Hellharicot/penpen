@@ -215,7 +215,7 @@ mod tests {
         state.usage.lock().requests = 3;
         let variables = state.prompt_variables();
         assert!(variables.contains(&("round", "3".to_string())));
-        state.pilot = Some("_lead".to_string());
+        state.pilot = Some("PenBuild".to_string());
         let variables = state.prompt_variables();
         assert!(variables.contains(&("session", "exec".to_string())));
     }
@@ -224,7 +224,7 @@ mod tests {
     fn a_chat_after_code_mode_has_no_pilot() {
         let mut conversation = crate::infra::chat::Conversation::default();
         conversation.working_mode = crate::domain::config::WorkingMode::Dev;
-        super::dev_state_mut(&mut conversation).pilot = Some("_specifier".to_string());
+        super::dev_state_mut(&mut conversation).pilot = Some("PenSpecs".to_string());
         conversation
             .set_working_mode(crate::domain::config::WorkingMode::Repl)
             .unwrap();
@@ -234,11 +234,11 @@ mod tests {
     #[test]
     fn a_pilot_never_takes_over_the_session_of_another() {
         let mut state = DevState::default();
-        state.forget_session_of_other_pilots("_reviewer");
+        state.forget_session_of_other_pilots("PenCare");
         state.pilot_session = Some(Session::default());
-        state.forget_session_of_other_pilots("_reviewer");
+        state.forget_session_of_other_pilots("PenCare");
         assert!(state.pilot_session.is_some());
-        state.forget_session_of_other_pilots("_specifier");
+        state.forget_session_of_other_pilots("PenSpecs");
         assert!(state.pilot_session.is_none());
     }
 

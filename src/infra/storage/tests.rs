@@ -173,7 +173,7 @@ history:
 code:
   max_rounds_before_nudge: 12
   agents:
-    reviewer:
+    PenCare:
       model: a:review
       reasoning: { effort: high }
       temperature: 0.25
@@ -182,7 +182,7 @@ code:
       compress_keep_last: 2
       compress_merge: false
       max_rounds_before_nudge: 5
-    specifier:
+    PenSpecs:
       model: null
       reasoning: null
       temperature: null
@@ -194,7 +194,7 @@ code:
 "#,
     );
     let code = settings.harness.read();
-    let reviewer = &code.agents["reviewer"];
+    let reviewer = &code.agents["PenCare"];
     assert_eq!(reviewer.model.as_deref(), Some("a:review"));
     assert_eq!(
         reviewer.reasoning,
@@ -206,24 +206,23 @@ code:
     assert_eq!(reviewer.compress_keep_last, Some(2));
     assert_eq!(reviewer.compress_merge, Some(false));
     assert_eq!(reviewer.max_rounds_before_nudge, Some(5));
-    assert_eq!(code.max_rounds_before_nudge_for("reviewer"), 5);
-    assert_eq!(code.max_rounds_before_nudge_for("_reviewer"), 5);
-    assert_eq!(code.max_rounds_before_nudge_for("specifier"), 12);
-    assert_eq!(code.max_rounds_before_nudge_for("dev"), 12);
-    assert_eq!(code.agents["specifier"], AgentSettings::default());
+    assert_eq!(code.max_rounds_before_nudge_for("PenCare"), 5);
+    assert_eq!(code.max_rounds_before_nudge_for("PenSpecs"), 12);
+    assert_eq!(code.max_rounds_before_nudge_for("PenDev"), 12);
+    assert_eq!(code.agents["PenSpecs"], AgentSettings::default());
     drop(code);
 
-    let rev_comp = settings.compression_for_code_agent("_reviewer");
+    let rev_comp = settings.compression_for_code_agent("PenCare");
     assert_eq!(
         (rev_comp.threshold, rev_comp.keep_last, rev_comp.merge),
         (0, 2, false)
     );
-    let spec_comp = settings.compression_for_code_agent("specifier");
+    let spec_comp = settings.compression_for_code_agent("PenSpecs");
     assert_eq!(
         (spec_comp.threshold, spec_comp.keep_last, spec_comp.merge),
         (32000, 6, true)
     );
-    let dev_comp = settings.compression_for_code_agent("dev");
+    let dev_comp = settings.compression_for_code_agent("PenDev");
     assert_eq!(
         (dev_comp.threshold, dev_comp.keep_last, dev_comp.merge),
         (32000, 6, true)
@@ -233,11 +232,11 @@ code:
         ("code:\n  agents:\n    unknown: {}\n", "unknown"),
         ("code:\n  agents:\n    _reviewer: {}\n", "_reviewer"),
         (
-            "code:\n  agents:\n    reviewer:\n      prompt: nope\n",
+            "code:\n  agents:\n    PenCare:\n      prompt: nope\n",
             "prompt",
         ),
         (
-            "code:\n  agents:\n    reviewer:\n      temperature: hot\n",
+            "code:\n  agents:\n    PenCare:\n      temperature: hot\n",
             "temperature",
         ),
     ] {

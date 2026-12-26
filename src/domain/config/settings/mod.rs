@@ -21,8 +21,8 @@ pub use self::display::{
     TuiSettings,
 };
 #[cfg(test)]
-pub use self::harness::{AgentSettings, HARNESS_AGENT_ROLES, MergeAfter};
+pub use self::harness::{AgentSettings, MergeAfter};
 pub use self::harness::{
-    AskBefore, AuditMode, CodePane, CommitSignature, HarnessLimits, HarnessSettings, History,
-    LanguageServerConfig,
+    AskBefore, AuditMode, CodePane, CommitSignature, HARNESS_AGENT_ROLES, HarnessLimits,
+    HarnessSettings, History, LanguageServerConfig,
 };

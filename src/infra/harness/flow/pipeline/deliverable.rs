@@ -69,7 +69,7 @@ async fn run_single_deliverable(
                     note(config, "changed_since_plan", &changed.join(" "));
                     say!(
                         Warning,
-                        "{id}: {} file(s) changed since its plan, which _outliner checks",
+                        "{id}: {} file(s) changed since its plan, which PenTrace checks",
                         changed.len()
                     );
                 }
@@ -132,7 +132,7 @@ pub async fn run_deliverables(
     abort_signal: AbortSignal,
     mut route: Option<Route>,
 ) -> Result<bool> {
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_lead");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;
@@ -404,10 +404,10 @@ async fn summarize_deliverable(
     let commits = commits_since(&base);
     let max_chars = config.settings.tools.read().max_tool_output_chars;
     let request = lead::build_summary_request(dir, id, &commits, max_chars)?;
-    say!(Next, "_lead sums up {id}");
+    say!(Next, "PenBuild sums up {id}");
     // Interrupted, it may still have written it.
     let signal = abort_signal.clone();
-    run_pilot_turn(config, signal, "_lead", Some(subject), &request, false).await?;
+    run_pilot_turn(config, signal, "PenBuild", Some(subject), &request, false).await?;
     if dir.join(&file).exists() {
         note(config, "summary_written", &file);
         return Ok(());
@@ -415,7 +415,7 @@ async fn summarize_deliverable(
     note(config, "summary_plain", "the lead wrote none");
     say!(
         Warning,
-        "_lead wrote no summary: `{file}` only has the facts."
+        "PenBuild wrote no summary: `{file}` only has the facts."
     );
     let plain = lead::plain_summary(dir, id, accepted, &commits)?;
     crate::infra::harness::agents::control::finish_execution(dir, &plain).map(|_| ())

@@ -303,7 +303,6 @@ pub struct Settings {
 impl Settings {
     /// Compression settings for an internal CODE agent, overriding `history.*` where set.
     pub fn compression_for_code_agent(&self, role: &str) -> CompressionSettings {
-        let role = role.strip_prefix('_').unwrap_or(role);
         let sessions = self.sessions.read();
         let harness = self.harness.read();
         let agent = harness.agents.get(role);

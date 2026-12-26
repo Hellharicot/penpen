@@ -1,5 +1,5 @@
 name: add_task
-description: Adds an atomic task to a deliverable of the backlog (backlog.yaml), with an automatic T-N id unique across deliverables. Locked until architecture.md is APPROVED (finish_architecture). Reserved for _backlogger.
+description: Adds an atomic task to a deliverable of the backlog (backlog.yaml), with an automatic T-N id unique across deliverables. Locked until architecture.md is APPROVED (finish_architecture). Reserved for PenShip.
 parameters:
   type: object
   properties:
@@ -25,7 +25,7 @@ parameters:
       description: Free-form notes for the implementer.
     validation_only:
       type: boolean
-      description: Set to true when the task only checks existing behavior via its oracle and needs no code edits unless the oracle fails (skips _outliner and _dev when the oracle already passes on a clean tree).
+      description: Set to true when the task only checks existing behavior via its oracle and needs no code edits unless the oracle fails (skips PenTrace and PenDev when the oracle already passes on a clean tree).
     covers:
       type: array
       items:

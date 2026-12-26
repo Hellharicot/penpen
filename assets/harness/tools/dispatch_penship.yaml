@@ -1,0 +1,14 @@
+name: dispatch_penship
+description: "Asks PenShip to write the tasks of one deliverable of backlog.yaml from `architecture.md`, or to correct one of its tasks, such as a wrong success command. It gets the deliverable with your request."
+parameters:
+  type: object
+  properties:
+    deliverable:
+      type: string
+      description: Id of the deliverable to work on (e.g. D-1).
+    question:
+      type: string
+      description: What to do in that deliverable (the delta to cover and how it splits, or the task to correct, what is wrong and why).
+  required:
+    - deliverable
+    - question

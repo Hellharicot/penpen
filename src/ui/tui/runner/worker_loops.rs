@@ -25,7 +25,7 @@ async fn run_code_enter_dev(
             registry.write().is_dev = true;
             handle.clear(CircuitId::Design);
             handle.select_circuit(CircuitId::Design);
-            config.set_dev_pilot("_specifier");
+            config.set_dev_pilot("PenSpecs");
             let plan_resumed = config.resume_plan_if_needed().unwrap_or_else(|err| {
                 render_error(err);
                 false
@@ -36,7 +36,7 @@ async fn run_code_enter_dev(
             if !plan_resumed && !harness.build_is_running() {
                 let kickoff = harness.phase_kickoff("specs");
                 if let Err(err) = config
-                    .start_pilot_session(worker_abort.clone(), "_specifier", kickoff.to_string())
+                    .start_pilot_session(worker_abort.clone(), "PenSpecs", kickoff.to_string())
                     .await
                 {
                     render_error(err);

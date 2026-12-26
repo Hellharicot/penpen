@@ -238,13 +238,13 @@ fn tui_ui_routes_build_lane_between_exec_and_review_by_pilot() {
     let thread = crate::infra::harness::runtime::lanes::spawn_build(
         &AppContext::default(),
         move |ctx| async move {
-            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_lead");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "PenBuild");
             ui_clone.show(Message::Text("from exec".into()));
-            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_reviewer");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "PenCare");
             ui_clone.show(Message::Text("from review".into()));
-            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_tester");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "PenTest");
             ui_clone.step("testing E2E");
-            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "_lead");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&ctx, "PenBuild");
             ui_clone.cancel_build_prompts();
         },
     )

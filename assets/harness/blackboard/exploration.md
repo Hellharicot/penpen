@@ -1,6 +1,6 @@
 # Exploration: [Subject explored]
 
-Produced by `_explorer`.
+Produced by `PenSearch`.
 
 ## 1. Scope explored
 

@@ -47,30 +47,30 @@ shows how things went: `^` when work is done, `@` when you are asked something,
 **CHAT mode** is an interactive TUI. Ask a question, attach files, URLs or the
 output of a command, and talk with the model alone or with an agent. An agent is
 a model with a system prompt and, if you give them, tools and other agents to
-call. PenPen comes with `coder`, which changes your code and runs your tests,
-`researcher`, which searches the web, and `reviewer`, which reviews a change.
+call. PenPen comes with `PenCode`, which changes your code and runs your tests,
+`PenWeb`, which searches the web, and `PenLens`, which reviews a change.
 Your own agents are Markdown files. It suits questions and small tasks.
 
 ```sh
 penpen -f src/parser.rs why does this panic on empty input
-penpen -a coder add a --verbose flag to the CLI
-git diff | penpen -a reviewer
+penpen -a PenCode add a --verbose flag to the CLI
+git diff | penpen -a PenLens
 ```
 
 **CODE mode** is for features. Instead of one agent that does everything, it
 runs a pipeline:
 
-1. **Specs**: you describe what you want, and `_specifier` asks questions until
+1. **Specs**: you describe what you want, and `PenSpecs` asks questions until
    it is clear and testable.
-2. **Audit**, optional: `_auditor` checks that the specs can be built on your
+2. **Audit**, optional: `PenCheck` checks that the specs can be built on your
    code.
-3. **Plan**: `_planner` designs the change, and `_backlogger` breaks it into
+3. **Plan**: `PenPlan` designs the change, and `PenShip` breaks it into
    small tasks.
-4. **Exec**: each task is scoped by `_outliner`, built by `_dev`, checked by
-   its success command, and committed. When one fails, `_lead` chooses who
+4. **Exec**: each task is scoped by `PenTrace`, built by `PenDev`, checked by
+   its success command, and committed. When one fails, `PenBuild` chooses who
    helps.
-5. **Review**: `_reviewer` checks the whole branch against the specs, with
-   `_tester` trying the cases the tests miss. Then you merge, ask for changes,
+5. **Review**: `PenCare` checks the whole branch against the specs, with
+   `PenTest` trying the cases the tests miss. Then you merge, ask for changes,
    or abandon.
 
 Each agent knows only its mission and has only the tools it needs, and they

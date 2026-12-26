@@ -184,11 +184,11 @@ impl Phase {
 
     pub fn pilot(&self) -> &'static str {
         match self {
-            Phase::Phase1Spec => "_specifier",
-            Phase::Phase2Audit => "_auditor",
-            Phase::Phase3Plan => "_planner",
-            Phase::Phase4Exec => "_lead",
-            Phase::Phase5Review => "_reviewer",
+            Phase::Phase1Spec => "PenSpecs",
+            Phase::Phase2Audit => "PenCheck",
+            Phase::Phase3Plan => "PenPlan",
+            Phase::Phase4Exec => "PenBuild",
+            Phase::Phase5Review => "PenCare",
             Phase::EndOfPipeline => "",
         }
     }

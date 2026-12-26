@@ -22,7 +22,7 @@ use std::path::Path;
 /// Starts the review of a built deliverable. Returns whether to go on.
 pub(super) async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::start_review(dir, id)?;
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCare");
     let round = run::deliverable_run(dir, id)?.rejections + 1;
     note(config, "review_start", &format!("round {round}"));
     // Each review has its own tests, and its own conversation.
@@ -93,7 +93,7 @@ pub(super) async fn review_deliverable(
     abort_signal: &AbortSignal,
 ) -> Result<bool> {
     let subject = review_subject(dir, id)?;
-    say!(Next, "_reviewer reviews {id}");
+    say!(Next, "PenCare reviews {id}");
     let message = format!(
         "Review the deliverable {id}, from the context above. Have the tester run one \
          end-to-end scenario per objective against the real deliverable. \
@@ -118,11 +118,11 @@ pub(super) async fn run_reviewer_turn(
     let id = &subject.id;
     let mut message = message.to_string();
     loop {
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCare");
         let signal = abort_signal.clone();
         let reply =
-            run_pilot_turn(config, signal, "_reviewer", Some(subject), &message, false).await;
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_lead");
+            run_pilot_turn(config, signal, "PenCare", Some(subject), &message, false).await;
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
         let Some(reply) = reply? else {
             bail!("interrupted (CTRL+C)");
         };
@@ -139,7 +139,7 @@ pub(super) async fn run_reviewer_turn(
             "no verdict: the reviewer asks the user",
         );
         let question = format!(
-            "_reviewer asks, on {id}:\n\n{}\n\nYour answer:",
+            "PenCare asks, on {id}:\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, "")).await?;
@@ -155,7 +155,7 @@ pub(super) async fn run_reviewer_turn(
                 "review_waiting",
                 "no verdict: the reviewer waits for the user",
             );
-            say!(Paused, "_reviewer waits for you on {id}: type your answer.");
+            say!(Paused, "PenCare waits for you on {id}: type your answer.");
             Ok(false)
         }
         DeliverableStatus::Reviewed => {
@@ -253,7 +253,7 @@ pub(super) async fn correct_defects(
             }
         }
     }
-    say!(Next, "_backlogger writes corrective tasks for {id}");
+    say!(Next, "PenShip writes corrective tasks for {id}");
     let question = format!(
         "The review of {id} found these defects, each against one of its objectives:\n\n\
          {defects}\n\nAdd to {id} the corrective tasks that fix them, each with a success \
@@ -268,7 +268,7 @@ pub(super) async fn correct_defects(
             .count())
     };
     let before = count(dir)?;
-    ask_agent(config, "dispatch_backlogger", &args, abort_signal).await?;
+    ask_agent(config, "dispatch_penship", &args, abort_signal).await?;
     let added = count(dir)?.saturating_sub(before);
     note(config, "corrective_tasks", &format!("{added} added"));
     run::clear_defects(dir, id)?;

@@ -51,7 +51,7 @@ pub fn report_task(
         }
         TaskStatus::Blocked => {
             let failures = record_failure(task_id, summary);
-            let event = format!("_dev reported {task_id} as blocked:\n\n{summary}");
+            let event = format!("PenDev reported {task_id} as blocked:\n\n{summary}");
             crate::infra::harness::agents::lead::tell(dir, task_id, &event);
             Ok(TaskReport {
                 task_id: task_id.to_string(),

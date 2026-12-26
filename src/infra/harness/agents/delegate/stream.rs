@@ -199,7 +199,7 @@ pub(super) struct SubagentPilotGuard {
 impl SubagentPilotGuard {
     pub(super) fn new(config: &AppContext, role: &str) -> Self {
         let saved_pilot = SavedPilot::capture(config);
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, &format!("_{role}"));
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, role);
         Self {
             config: config.clone(),
             saved_pilot,

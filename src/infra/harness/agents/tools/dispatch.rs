@@ -92,7 +92,7 @@ impl NativeTools for HarnessTools {
         }
         // Now, as the user may change the documents while the next tools run.
         // The backlogger may have written before it failed.
-        let has_written = output.get("error").is_none() || call.name == "dispatch_backlogger";
+        let has_written = output.get("error").is_none() || call.name == "dispatch_penship";
         if has_written && let Err(err) = record_seen(context, call) {
             say!(Warning, "{err:#}");
         }
@@ -128,7 +128,7 @@ async fn eval_tool(
     if let Some(refusal) = refuse_scope(context, call) {
         return Some(refusal);
     }
-    if call.name == "dispatch_backlogger"
+    if call.name == "dispatch_penship"
         && let Some(deliverable) = call.arguments["deliverable"]
             .as_str()
             .filter(|s| !s.trim().is_empty())

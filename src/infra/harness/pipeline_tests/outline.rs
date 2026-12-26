@@ -85,18 +85,18 @@ fn script() -> Vec<Step> {
     });
     vec![
         // The outline misses a file, then is completed. Nobody looks for a cause.
-        step("outliner", "T-1", &[], outline("T-1", &["a.txt"], "first")),
-        step("dev", "first", &[], Some(("report_task", missing))),
-        step("dev", "outline is completed", &[], None),
+        step("PenTrace", "T-1", &[], outline("T-1", &["a.txt"], "first")),
+        step("PenDev", "first", &[], Some(("report_task", missing))),
+        step("PenDev", "outline is completed", &[], None),
         step(
-            "outliner",
+            "PenTrace",
             "b.txt must change too",
             &[],
             outline("T-1", &["a.txt", "b.txt"], "second"),
         ),
         // The scope is kept, whatever the developer says. Lock files are not its doing.
         step(
-            "dev",
+            "PenDev",
             "second",
             &[
                 ("a.txt", "new"),
@@ -108,40 +108,40 @@ fn script() -> Vec<Step> {
             done("T-1"),
         ),
         step(
-            "dev",
+            "PenDev",
             r#""outside_outline":["c.txt"]"#,
             &[("c.txt", "old")],
             done("T-1"),
         ),
-        step("dev", "committed", &[], None),
+        step("PenDev", "committed", &[], None),
         // Already done, which its command confirms: no developer.
-        step("outliner", "T-2", &[], outline("T-2", &[], "by T-1")),
+        step("PenTrace", "T-2", &[], outline("T-2", &[], "by T-1")),
         // Not done, whatever the outline says.
-        step("outliner", "T-3", &[], outline("T-3", &[], "wrong")),
+        step("PenTrace", "T-3", &[], outline("T-3", &[], "wrong")),
         step(
-            "outliner",
+            "PenTrace",
             "its success command `git grep later b.txt` fails",
             &[],
             outline("T-3", &["b.txt"], "right"),
         ),
-        step("dev", "right", &[("b.txt", "later")], done("T-3")),
-        step("dev", "committed", &[], None),
+        step("PenDev", "right", &[("b.txt", "later")], done("T-3")),
+        step("PenDev", "committed", &[], None),
         // Built, the deliverable is reviewed at once, with the evidence of the tester.
         step(
-            "reviewer",
+            "PenCare",
             "Review the deliverable D-1",
             &[],
-            Some(("ask_tester", json!({"question": "try D-1"}))),
+            Some(("ask_pentest", json!({"question": "try D-1"}))),
         ),
         step(
-            "tester",
+            "PenTest",
             "try D-1",
             &[],
             Some(("run_oracle", json!({"command": "git grep later b.txt"}))),
         ),
-        step("tester", "exit_code", &[], None),
+        step("PenTest", "exit_code", &[], None),
         step(
-            "reviewer",
+            "PenCare",
             "tests_run",
             &[],
             Some((
@@ -149,10 +149,10 @@ fn script() -> Vec<Step> {
                 json!({"verdict": "APPROVED", "spec_gaps": ["Which word, when there is none?"]}),
             )),
         ),
-        step("reviewer", "End your turn", &[], None),
+        step("PenCare", "End your turn", &[], None),
         // The final review: what the tester writes is never on the branch.
         step(
-            "tester",
+            "PenTest",
             "try T-3",
             &[],
             Some((
@@ -162,13 +162,13 @@ fn script() -> Vec<Step> {
         ),
         // It asks the reviewer, and keeps its copy until the answer.
         step(
-            "tester",
+            "PenTest",
             "written: tests/extra.txt",
             &[],
             Some(("request_info", json!({"question": "Which word?"}))),
         ),
         step(
-            "tester",
+            "PenTest",
             "Answer to your question:\n\nlater",
             &[],
             Some((
@@ -176,7 +176,7 @@ fn script() -> Vec<Step> {
                 json!({"command": "git grep --untracked later tests/extra.txt"}),
             )),
         ),
-        step("tester", "exit_code", &[], None),
+        step("PenTest", "exit_code", &[], None),
     ]
 }
 
@@ -282,7 +282,7 @@ async fn in_its_own_process() {
 /// allowlist, not a gate.
 async fn check_approval(config: &AppContext, dir: &Path) {
     let call = |name: &str, args: Value| ToolCall::new(name.into(), args, Some("id".into()));
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("_reviewer".into());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenCare".into());
     let approve = async |commands: &[&str]| {
         config.settings.harness.write().test_commands =
             commands.iter().map(|v| v.to_string()).collect();
@@ -297,7 +297,7 @@ async fn check_approval(config: &AppContext, dir: &Path) {
 
     config.settings.harness.write().test_commands = vec!["git grep".into()];
     let ask = async |arguments: Value| {
-        let calls = vec![call("ask_tester", arguments)];
+        let calls = vec![call("ask_pentest", arguments)];
         let results = eval_tool_calls(config, calls, None).await.unwrap();
         results[0].output.clone()
     };
@@ -382,10 +382,10 @@ fn play(step: Step, body: &Value) -> Result<Value, String> {
         tools.any(|v| v["function"]["name"] == name)
     };
     let agent = match (has_tool("write_outline"), has_tool("report_task")) {
-        (true, false) => "outliner",
-        (false, true) => "dev",
-        (false, false) if has_tool("edit_file") && has_tool("run_oracle") => "tester",
-        (false, false) if has_tool("ask_tester") => "reviewer",
+        (true, false) => "PenTrace",
+        (false, true) => "PenDev",
+        (false, false) if has_tool("edit_file") && has_tool("run_oracle") => "PenTest",
+        (false, false) if has_tool("ask_pentest") => "PenCare",
         _ => "another agent",
     };
     let messages = body["messages"].as_array().unwrap();

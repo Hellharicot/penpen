@@ -143,15 +143,15 @@ impl Next {
     pub fn parse(v: &str) -> Result<Self> {
         match v {
             "retry" => Ok(Self::Retry),
-            "explorer" => Ok(Self::Explorer),
-            "fixer" => Ok(Self::Fixer),
+            "PenSearch" => Ok(Self::Explorer),
+            "PenFix" => Ok(Self::Fixer),
             "user" => Ok(Self::User),
-            other => bail!("`next` is `{other}`: give `retry`, `explorer`, `fixer` or `user`"),
+            other => bail!("`next` is `{other}`: give `retry`, `PenSearch`, `PenFix` or `user`"),
         }
     }
 
-    /// When the lead chose no one: the explorer, then the fixer, then the user.
-    /// The fixer comes just before the user, and the explorer before it.
+    /// When PenBuild chose no one: PenSearch, then PenFix, then the user.
+    /// PenFix comes just before the user, and PenSearch before it.
     pub fn by_default(failures: usize, task_failures: usize) -> Self {
         match failures {
             v if v >= task_failures => Self::User,
@@ -163,8 +163,8 @@ impl Next {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Retry => "retry",
-            Self::Explorer => "explorer",
-            Self::Fixer => "fixer",
+            Self::Explorer => "PenSearch",
+            Self::Fixer => "PenFix",
             Self::User => "user",
         }
     }
@@ -203,7 +203,7 @@ pub fn choose(dir: &Path, next: &str, instructions: &str) -> Result<Route> {
         instructions: instructions.to_string(),
     };
     *route() = Some(chosen.clone());
-    let event = format!("_lead chose `{}`:\n\n{instructions}", next.as_str());
+    let event = format!("PenBuild chose `{}`:\n\n{instructions}", next.as_str());
     remember(dir, &subject.id, &event);
     Ok(chosen)
 }
@@ -278,7 +278,7 @@ pub fn tell(dir: &Path, task_id: &str, event: &str) {
         write_unread(dir, task_id, &events)
     });
     if let Err(err) = kept {
-        say!(Warning, "_lead will not know of this on {task_id}: {err:#}");
+        say!(Warning, "PenBuild will not know of this on {task_id}: {err:#}");
     }
     remember(dir, task_id, event);
 }

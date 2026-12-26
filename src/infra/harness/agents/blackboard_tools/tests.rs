@@ -447,17 +447,17 @@ fn each_agent_reads_the_version_it_works_on() {
             out["increment"].clone(),
         )
     };
-    assert_eq!(count("_specifier"), (2, serde_json::Value::Null));
-    assert_eq!(count("_planner"), (2, json!("I-2")));
-    assert_eq!(count("_dev"), (1, json!("I-1")));
+    assert_eq!(count("PenSpecs"), (2, serde_json::Value::Null));
+    assert_eq!(count("PenPlan"), (2, json!("I-2")));
+    assert_eq!(count("PenDev"), (1, json!("I-1")));
     let design = |role: &str| {
         let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some(role)).unwrap();
         out["content"].as_str().unwrap_or_default().to_string()
     };
-    assert_eq!(design("_planner"), "second design");
-    assert_eq!(design("_lead"), "first design");
+    assert_eq!(design("PenPlan"), "second design");
+    assert_eq!(design("PenBuild"), "first design");
     // The explorer answers its caller: the design here, the build on its thread.
-    assert_eq!(design("_explorer"), "second design");
+    assert_eq!(design("PenSearch"), "second design");
     let (sender, receiver) = std::sync::mpsc::channel();
     let build_dir = dir.clone();
     let config = crate::infra::chat::AppContext::default();
@@ -466,7 +466,7 @@ fn each_agent_reads_the_version_it_works_on() {
             &build_dir,
             "read_architecture",
             &json!({}),
-            Some("_explorer"),
+            Some("PenSearch"),
         );
         let out = out.unwrap()["content"]
             .as_str()
@@ -547,11 +547,11 @@ fn build_backlogger_reads_the_active_deliverable_not_the_newest_lock() {
     let _reset = Reset;
 
     assert_eq!(
-        version_read_by(&dir, "read_specs", Some("_backlogger")).unwrap(),
+        version_read_by(&dir, "read_specs", Some("PenShip")).unwrap(),
         Some("I-1".to_string())
     );
     assert_eq!(
-        version_read_by(&dir, "read_architecture", Some("_backlogger")).unwrap(),
+        version_read_by(&dir, "read_architecture", Some("PenShip")).unwrap(),
         Some("I-1".to_string())
     );
     let _ = fs::remove_dir_all(&dir);
@@ -570,7 +570,7 @@ fn explorer_in_plan_lane_reads_locked_increment_specs_and_draft_architecture() {
 
     // In Design, explorer reads live specs (`None`).
     assert_eq!(
-        version_read_by(&dir, "read_specs", Some("_explorer")).unwrap(),
+        version_read_by(&dir, "read_specs", Some("PenSearch")).unwrap(),
         None
     );
 
@@ -580,9 +580,9 @@ fn explorer_in_plan_lane_reads_locked_increment_specs_and_draft_architecture() {
     let handle = crate::infra::harness::runtime::lanes::spawn_plan(
         &crate::infra::chat::AppContext::default(),
         move |_| async move {
-            let specs_ver = version_read_by(&dir_plan, "read_specs", Some("_explorer")).unwrap();
+            let specs_ver = version_read_by(&dir_plan, "read_specs", Some("PenSearch")).unwrap();
             let arch_ver =
-                version_read_by(&dir_plan, "read_architecture", Some("_explorer")).unwrap();
+                version_read_by(&dir_plan, "read_architecture", Some("PenSearch")).unwrap();
             tx.send((specs_ver, arch_ver)).unwrap();
         },
     )
@@ -658,7 +658,7 @@ fn lead_reads_only_current_deliverable_not_full_backlog() {
     run::start_deliverable(&dir, &d1, "base").unwrap();
 
     let out =
-        eval_blackboard_tool_in_with_role(&dir, "read_deliverable", &json!({}), Some("_lead"))
+        eval_blackboard_tool_in_with_role(&dir, "read_deliverable", &json!({}), Some("PenBuild"))
             .unwrap();
     assert_eq!(out["deliverable"], d1);
     let content = out["content"].as_str().unwrap();
@@ -675,7 +675,7 @@ fn lead_reads_only_current_deliverable_not_full_backlog() {
             &dir,
             "read_task",
             &json!({"task_id": t1}),
-            Some("_lead")
+            Some("PenBuild")
         )
         .is_ok()
     );
@@ -683,7 +683,7 @@ fn lead_reads_only_current_deliverable_not_full_backlog() {
         &dir,
         "read_task",
         &json!({"task_id": t2}),
-        Some("_lead"),
+        Some("PenBuild"),
     )
     .unwrap_err()
     .to_string();
@@ -695,7 +695,7 @@ fn lead_reads_only_current_deliverable_not_full_backlog() {
             &dir,
             "note_task",
             &json!({"task_id": t1, "notes": "ok"}),
-            Some("_lead")
+            Some("PenBuild")
         )
         .is_ok()
     );
@@ -703,7 +703,7 @@ fn lead_reads_only_current_deliverable_not_full_backlog() {
         &dir,
         "note_task",
         &json!({"task_id": t2, "notes": "nope"}),
-        Some("_lead"),
+        Some("PenBuild"),
     )
     .unwrap_err()
     .to_string();
@@ -866,7 +866,7 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
     crate::infra::harness::board::increments::ensure_increment_architecture(&dir, "I-1").unwrap();
 
     // Untouched template in the active draft increment is reported as template.
-    let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
+    let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("PenPlan")).unwrap();
     assert_eq!(out["increment"], "I-1");
     assert_eq!(out["status"], "template");
     assert!(out["content"].is_null(), "{out}");
@@ -879,7 +879,7 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
         &[("status", "APPROVED")],
     )
     .unwrap();
-    let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
+    let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("PenPlan")).unwrap();
     assert_eq!(out["increment"], "I-1");
     assert!(out["status"].is_null(), "{out}");
     assert!(out["content"].as_str().unwrap().contains("# Architecture:"));
@@ -912,12 +912,12 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
     .unwrap();
     crate::infra::harness::board::increments::ensure_increment_architecture(&dir, "I-2").unwrap();
 
-    let i1 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_dev")).unwrap();
+    let i1 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("PenDev")).unwrap();
     assert_eq!(i1["increment"], "I-1");
     assert!(i1["status"].is_null(), "{i1}");
     assert!(i1["content"].as_str().unwrap().contains("# Architecture:"));
 
-    let i2 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
+    let i2 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("PenPlan")).unwrap();
     assert_eq!(i2["increment"], "I-2");
     assert_eq!(i2["status"], "template");
 
@@ -926,7 +926,7 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
         .join("architecture.md");
     fs::write(&i2_arch, "# Architecture: Real\n").unwrap();
     let i2_written =
-        eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
+        eval_versioned_in(&dir, "read_architecture", &json!({}), Some("PenPlan")).unwrap();
     assert_eq!(i2_written["increment"], "I-2");
     assert!(i2_written["status"].is_null(), "{i2_written}");
     assert_eq!(i2_written["content"], "# Architecture: Real\n");

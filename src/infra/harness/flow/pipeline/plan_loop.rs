@@ -194,7 +194,7 @@ pub(super) fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) ->
         crate::infra::harness::board::increments::ensure_increment_architecture(&dir, increment)?;
     }
     crate::infra::harness::runtime::routing::reset_design_prompt_state();
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenSpecs");
     let phase_owned = start_phase.to_string();
     let started = crate::infra::harness::runtime::plan::start(
         config,
@@ -209,7 +209,7 @@ pub(super) fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) ->
         say!(
             Next,
             "Increment {label} sent to the Plan lane ({start_phase}). You can keep working with \
-             _specifier here — `Alt+2` to watch Plan, `Alt+A` / `:answer` for its questions, \
+             PenSpecs here — `Alt+2` to watch Plan, `Alt+A` / `:answer` for its questions, \
              `:stop plan` to stop."
         );
     }
@@ -299,7 +299,7 @@ fn begin_build(config: &AppContext) -> Result<()> {
     crate::infra::harness::flow::phases::open_next_increment(&dir)?;
     if crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Design {
         crate::infra::harness::runtime::routing::reset_design_prompt_state();
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenSpecs");
         say!(
             Done,
             "The plan of {increment} is approved, and the build starts on it. The specs are yours \

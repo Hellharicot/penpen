@@ -32,11 +32,11 @@ pub fn pilot_after_phase_sync(phase: Phase) -> Option<&'static str> {
 
 fn pilot_phase_name(pilot: &str) -> &'static str {
     match pilot {
-        "_specifier" => "specs",
-        "_auditor" => "audit",
-        "_planner" => "plan",
-        "_lead" => "exec",
-        "_reviewer" => "review",
+        "PenSpecs" => "specs",
+        "PenCheck" => "audit",
+        "PenPlan" => "plan",
+        "PenBuild" => "exec",
+        "PenCare" => "review",
         _ => "",
     }
 }
@@ -128,12 +128,12 @@ fn save_pilot_turn_session(
     match subject {
         Some(subject) if subject.kind == lead::SubjectKind::Review => {
             if let Err(err) = lead::save_review_session(dir, &subject.id, session) {
-                say!(Warning, "_reviewer will forget this turn: {err:#}");
+                say!(Warning, "PenCare will forget this turn: {err:#}");
             }
         }
         Some(subject) => {
             if let Err(err) = lead::save_session(dir, &subject.id, session, read_events) {
-                say!(Warning, "_lead will forget this turn: {err:#}");
+                say!(Warning, "PenBuild will forget this turn: {err:#}");
             }
         }
         None => {
@@ -247,7 +247,7 @@ pub(super) async fn run_pilot_turn(
         let mut conversation = config.conversation.write();
         let state = dev_state_mut(&mut conversation);
         state.forget_session_of_other_pilots(pilot);
-        if pilot == "_lead" {
+        if pilot == "PenBuild" {
             // It has one for each task: the one in RAM may be of another.
             state.pilot_session = None;
             // Only a choice made in this turn is followed.

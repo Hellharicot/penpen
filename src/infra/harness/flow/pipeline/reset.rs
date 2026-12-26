@@ -59,7 +59,7 @@ pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
     crate::infra::harness::runtime::routing::set_next_prompted(false);
     crate::infra::harness::runtime::pilot::start_afresh(config)?;
     crate::infra::harness::runtime::build::clear_new_feature();
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenSpecs");
     Ok(true)
 }
 

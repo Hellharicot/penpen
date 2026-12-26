@@ -187,27 +187,25 @@ pub(super) fn version_read_by(
     // - in Plan, the snapshotted increment specs for `_auditor`/`_planner`, and live `architecture.md`;
     // - in Build, the deliverable's increment.
     let lane = crate::infra::harness::lane::current();
-    // Extraire le rôle après le préfixe `_` si présent
-    let role = role.strip_prefix('_').unwrap_or(role);
     match role {
-        // `_specifier` reads live specs directly (covered by `_ => Ok(None)`).
-        "explorer" if lane == crate::infra::harness::lane::Lane::Design => Ok(None),
-        "explorer" if lane == crate::infra::harness::lane::Lane::Plan => {
+        // `PenSpecs` reads live specs directly (covered by `_ => Ok(None)`).
+        "PenSearch" if lane == crate::infra::harness::lane::Lane::Design => Ok(None),
+        "PenSearch" if lane == crate::infra::harness::lane::Lane::Plan => {
             Ok(crate::infra::harness::runtime::plan::active_increment()
                 .or(current(dir)?.map(|v| v.id)))
         }
-        "auditor" | "planner" => crate::infra::harness::board::increments::planning_id(
+        "PenCheck" | "PenPlan" => crate::infra::harness::board::increments::planning_id(
             &crate::infra::harness::runtime::actor::capture(),
             dir,
         ),
-        "backlogger" if lane == crate::infra::harness::lane::Lane::Plan => {
+        "PenShip" if lane == crate::infra::harness::lane::Lane::Plan => {
             crate::infra::harness::board::increments::planning_id(
                 &crate::infra::harness::runtime::actor::capture(),
                 dir,
             )
         }
-        "backlogger" | "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer"
-        | "tester" => {
+        "PenShip" | "PenTrace" | "PenDev" | "PenBuild" | "PenSearch" | "PenFix" | "PenCare"
+        | "PenTest" => {
             let active = crate::infra::harness::board::run::building_deliverable(dir)?;
             let active = active.or(crate::infra::harness::board::run::reviewing_deliverable(
                 dir,

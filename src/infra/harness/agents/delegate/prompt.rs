@@ -13,20 +13,20 @@ use anyhow::{Result, bail};
 use serde_json::Value;
 
 pub(super) const DELEGATE_TOOLS: [&str; 5] = [
-    "ask_explorer",
-    "dispatch_backlogger",
-    "ask_tester",
-    "dispatch_fixer",
-    "dispatch_dev",
+    "ask_pensearch",
+    "dispatch_penship",
+    "ask_pentest",
+    "dispatch_penfix",
+    "dispatch_pendev",
 ];
 
 pub(super) fn delegate_role(tool: &str) -> Result<&'static str> {
     match tool {
-        "ask_explorer" => Ok("explorer"),
-        "dispatch_backlogger" => Ok("backlogger"),
-        "ask_tester" => Ok("tester"),
-        "dispatch_fixer" => Ok("fixer"),
-        "dispatch_dev" => Ok("dev"),
+        "ask_pensearch" => Ok("PenSearch"),
+        "dispatch_penship" => Ok("PenShip"),
+        "ask_pentest" => Ok("PenTest"),
+        "dispatch_penfix" => Ok("PenFix"),
+        "dispatch_pendev" => Ok("PenDev"),
         other => bail!("Not a delegation tool: {other}"),
     }
 }
@@ -108,7 +108,7 @@ pub(super) fn build_delegate_user_message_for_role(
     role: Option<&str>,
 ) -> Result<String> {
     match tool {
-        "dispatch_fixer" if arguments["deliverable"].is_string() => {
+        "dispatch_penfix" if arguments["deliverable"].is_string() => {
             let id = arguments["deliverable"].as_str().unwrap_or_default().trim();
             if let Some(answer) = arguments["answer"]
                 .as_str()
@@ -141,7 +141,7 @@ pub(super) fn build_delegate_user_message_for_role(
             }
             Ok(message)
         }
-        "dispatch_dev" | "dispatch_fixer" => {
+        "dispatch_pendev" | "dispatch_penfix" => {
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
             let task = validate_dispatch_task(&dir, &task_id)?;
@@ -171,7 +171,7 @@ pub(super) fn build_delegate_user_message_for_role(
             }
             Ok(message)
         }
-        "dispatch_backlogger" => {
+        "dispatch_penship" => {
             let question = arguments["question"].as_str().unwrap_or_default().trim();
             if question.is_empty() {
                 bail!("Missing required parameter `question` for {tool}");

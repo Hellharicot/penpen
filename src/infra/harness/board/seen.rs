@@ -38,7 +38,7 @@ fn written_by(tool: &str) -> Option<&'static str> {
         "add_task"
         | "update_task"
         | "remove_task"
-        | "dispatch_backlogger"
+        | "dispatch_penship"
         | "add_deliverable"
         | "update_deliverable"
         | "remove_deliverable" => Some("backlog.yaml"),
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn an_agent_is_told_once_and_only_of_what_it_saw() {
         let dir = blackboard("told");
-        let specifier = Seen::by(&dir, "_specifier").unwrap();
+        let specifier = Seen::by(&dir, "PenSpecs").unwrap();
         edit(&dir, "specs.yaml", "first", "never seen");
         assert_eq!(specifier.take_changes().unwrap(), None);
 
@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(specifier.take_changes().unwrap(), None);
         edit(&dir, "specs.yaml", "never seen", "by the user");
         // The next phase starts afresh: it costs nothing.
-        let auditor = Seen::by(&dir, "_auditor").unwrap();
+        let auditor = Seen::by(&dir, "PenCheck").unwrap();
         assert_eq!(auditor.take_changes().unwrap(), None);
         let note = specifier.take_changes().unwrap().unwrap();
         assert!(
@@ -266,14 +266,14 @@ mod tests {
         edit(&dir, "specs.yaml", "xxx", "y");
         specifier.forget();
         assert_eq!(specifier.take_changes().unwrap(), None);
-        assert!(Seen::by(&dir, "_backlogger").is_none());
+        assert!(Seen::by(&dir, "PenShip").is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn an_agent_does_not_erase_what_the_user_changed() {
         let dir = blackboard("erase");
-        let auditor = Seen::by(&dir, "_auditor").unwrap();
+        let auditor = Seen::by(&dir, "PenCheck").unwrap();
         assert!(auditor.refuse("write_audit").unwrap().is_none());
         write_body(&dir, "audit.md", "by the agent\n").unwrap();
         auditor.record("write_audit").unwrap();
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn what_other_agents_write_is_not_the_doing_of_the_user() {
         let dir = blackboard("others");
-        let specifier = Seen::by(&dir, "_specifier").unwrap();
+        let specifier = Seen::by(&dir, "PenSpecs").unwrap();
         specifier.record("read_specs").unwrap();
         add_spec(&dir, "by another", "g", "w", "t", &[], &[]).unwrap();
         assert_eq!(specifier.take_changes().unwrap(), None);
@@ -314,8 +314,8 @@ mod tests {
     #[test]
     fn non_spec_pilots_ignore_live_specs_edits_in_seen() {
         let dir = blackboard("plan-ignores-live-specs");
-        let auditor = Seen::by(&dir, "_auditor").unwrap();
-        let planner = Seen::by(&dir, "_planner").unwrap();
+        let auditor = Seen::by(&dir, "PenCheck").unwrap();
+        let planner = Seen::by(&dir, "PenPlan").unwrap();
         auditor.record("read_specs").unwrap();
         planner.record("read_specs").unwrap();
         write_body(&dir, "audit.md", "initial audit\n").unwrap();
@@ -366,19 +366,19 @@ mod tests {
         .unwrap();
         run::start_deliverable(&dir, &d1, "base").unwrap();
 
-        let lead = Seen::by(&dir, "_lead").unwrap();
+        let lead = Seen::by(&dir, "PenBuild").unwrap();
         lead.record("read_deliverable").unwrap();
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Editing D-2 must NOT trigger changes or refuse `dispatch_backlogger` for `_lead`.
         edit(&dir, "backlog.yaml", "Second", "Second updated");
-        assert!(lead.refuse("dispatch_backlogger").unwrap().is_none());
+        assert!(lead.refuse("dispatch_penship").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Editing D-1 DOES refuse `dispatch_backlogger` with D-1's diff.
         edit(&dir, "backlog.yaml", "First", "First edited by user");
         let refusal = lead
-            .refuse("dispatch_backlogger")
+            .refuse("dispatch_penship")
             .unwrap()
             .unwrap()
             .to_string();
@@ -420,7 +420,7 @@ mod tests {
         .unwrap();
         run::start_deliverable(&dir, &d1, "base").unwrap();
 
-        let lead = Seen::by(&dir, "_lead").unwrap();
+        let lead = Seen::by(&dir, "PenBuild").unwrap();
         // Calling `read_task` or `dispatch_backlogger` in exec initializes `current_deliverable.yaml`,
         // not a full `backlog.yaml` snapshot.
         lead.record("read_task").unwrap();
@@ -439,11 +439,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(lead.refuse("dispatch_backlogger").unwrap().is_none());
+        assert!(lead.refuse("dispatch_penship").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Recording `dispatch_backlogger` also refreshes only `current_deliverable.yaml`.
-        lead.record("dispatch_backlogger").unwrap();
+        lead.record("dispatch_penship").unwrap();
         assert!(!lead.copies.join("backlog.yaml").exists());
 
         // Legacy full `backlog.yaml` copies are ignored/removed in exec phase.
@@ -454,7 +454,7 @@ mod tests {
         // Advancing from D-1 to D-2 clears the stale D-1 snapshot instead of diffing D-1 vs D-2.
         run::finish_deliverable(&dir, &d1, false, "head1").unwrap();
         run::start_deliverable(&dir, &d2, "head1").unwrap();
-        assert!(lead.refuse("dispatch_backlogger").unwrap().is_none());
+        assert!(lead.refuse("dispatch_penship").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         let _ = fs::remove_dir_all(&dir);

@@ -154,9 +154,9 @@ mod tests {
 
     #[test]
     fn end_of_pipeline_routes_to_specs_phase1() {
-        assert_eq!(route_target_pilot(Phase::EndOfPipeline), "_specifier");
-        assert_eq!(route_target_pilot(Phase::Phase2Audit), "_specifier");
-        assert_eq!(route_target_pilot(Phase::Phase3Plan), "_specifier");
+        assert_eq!(route_target_pilot(Phase::EndOfPipeline), "PenSpecs");
+        assert_eq!(route_target_pilot(Phase::Phase2Audit), "PenSpecs");
+        assert_eq!(route_target_pilot(Phase::Phase3Plan), "PenSpecs");
     }
 
     #[test]

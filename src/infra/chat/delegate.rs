@@ -297,7 +297,7 @@ mod tests {
     }
 
     async fn assert_disallowed_delegates(context: &AppContext) {
-        for name in ["boss", "gone", "_dev"] {
+        for name in ["boss", "gone", "PenDev"] {
             let arguments = json!({"agent": name, "task": "x"});
             let error = delegate(context, &arguments, None).await.unwrap_err();
             assert!(error.to_string().contains("Can be: worker"), "{error}");

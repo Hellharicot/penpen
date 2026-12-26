@@ -84,7 +84,7 @@ pub(super) fn approval(context: &AppContext) -> AskBefore {
 /// Who is asking something of the user.
 fn speaker(context: &AppContext) -> String {
     if is_code_mode(context) {
-        return current_pilot(context).unwrap_or_else(|| "_lead".to_string());
+        return current_pilot(context).unwrap_or_else(|| "PenBuild".to_string());
     }
     let conversation = context.conversation.read();
     let agent = conversation.agent_name().map(|v| v.to_string());
@@ -200,7 +200,7 @@ pub(super) fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> 
     let name = call.name.as_str();
     let pilot = current_pilot(context)?;
     // The tools of the user would run in the project, not in the copy of the tester.
-    if !HARNESS_TOOLS.contains(&name) && pilot != "_tester" {
+    if !HARNESS_TOOLS.contains(&name) && pilot != "PenTest" {
         return None;
     }
     let tools = harness_role_tool_cap(&pilot);

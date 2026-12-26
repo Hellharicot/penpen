@@ -273,10 +273,10 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_backlogger`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
+            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_penship`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
         }
         "exec" => {
-            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `_dev` until the backlog is exhausted."
+            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `PenDev` until the backlog is exhausted."
         }
         "review" => {
             "From `specs.yaml` and the diff of the work branch, assess compliance and give your verdict in `review.md`."

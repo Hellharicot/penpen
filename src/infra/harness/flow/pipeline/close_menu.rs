@@ -26,7 +26,7 @@ pub(super) async fn ask_lead_how(
     abort_signal: &AbortSignal,
     id: &str,
 ) -> Result<Option<Route>> {
-    let question = format!("How should _lead go on with {id}? (empty: stay stopped)");
+    let question = format!("How should PenBuild go on with {id}? (empty: stay stopped)");
     let answer = spawn_blocking(move || edit_text(&question, "")).await?;
     let Some(answer) = answer.filter(|v| !v.trim().is_empty()) else {
         bail!("stopped");
@@ -41,7 +41,7 @@ pub(super) async fn ask_lead_how(
     let message =
         format!("{answer}\n\nChoose who goes on with `route_task`, from what the user says.");
     let signal = abort_signal.clone();
-    run_pilot_turn(config, signal, "_lead", subject.as_ref(), &message, false).await?;
+    run_pilot_turn(config, signal, "PenBuild", subject.as_ref(), &message, false).await?;
     Ok(lead::take_route())
 }
 

@@ -54,10 +54,10 @@ async fn harness_tools_wait_for_the_worktree_lock() {
 #[tokio::test]
 async fn harness_tool_outside_role_cap_is_refused() {
     let config = test_config();
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenDev".to_string());
     let results = eval_tool_calls(
         &config,
-        vec![call("ask_explorer", json!({"question": "x"}))],
+        vec![call("ask_pensearch", json!({"question": "x"}))],
         None,
     )
     .await
@@ -65,8 +65,8 @@ async fn harness_tool_outside_role_cap_is_refused() {
     assert_eq!(results.len(), 1);
     let err = results[0].output["error"].as_str().unwrap();
     assert!(err.contains("is not a tool of"), "err: {err}");
-    assert!(err.contains("ask_explorer"), "err: {err}");
-    assert!(err.contains("_dev"), "err: {err}");
+    assert!(err.contains("ask_pensearch"), "err: {err}");
+    assert!(err.contains("PenDev"), "err: {err}");
     assert!(err.contains("Its tools are"), "err: {err}");
 }
 
@@ -84,17 +84,17 @@ fn an_agent_is_refused_over_what_the_user_changed() {
             results.unwrap().remove(0).output
         };
         let spec = |title: &str| json!({"title": title, "given": "g", "when": "w", "then": "t"});
-        let added = run("_specifier", "add_spec", spec("mine"));
+        let added = run("PenSpecs", "add_spec", spec("mine"));
         assert!(added["error"].is_null(), "{added}");
         let path = dir.join("specs.yaml");
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("mine", "yours")).unwrap();
-        let refused = run("_specifier", "add_spec", spec("more"));
+        let refused = run("PenSpecs", "add_spec", spec("more"));
         assert!(
             refused["changes"].as_str().unwrap().contains("yours"),
             "{refused}"
         );
-        let added = run("_specifier", "add_spec", spec("more"));
+        let added = run("PenSpecs", "add_spec", spec("more"));
         assert!(added["error"].is_null(), "{added}");
         let specs = std::fs::read_to_string(&path).unwrap();
         assert!(specs.contains("yours") && specs.contains("more"), "{specs}");
@@ -105,7 +105,7 @@ fn an_agent_is_refused_over_what_the_user_changed() {
 #[tokio::test]
 async fn other_commands_always_need_the_user() {
     let config = test_config();
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenDev".to_string());
     for approval in [AskBefore::Edit, AskBefore::Commit, AskBefore::Merge] {
         config.settings.harness.write().ask_before = approval;
         assert_other_commands_refused(&config).await;
@@ -127,7 +127,7 @@ fn an_agent_is_told_the_cause_and_what_to_do() {
         std::fs::write(dir.join("a.rs"), "one();\none();\n").unwrap();
         let config = test_config();
         config.settings.harness.write().ask_before = AskBefore::Merge;
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("PenDev".to_string());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let error = |tool: &str, args: Value| {
             let calls = vec![call(tool, args)];
@@ -172,7 +172,7 @@ fn a_long_diff_is_read_to_its_end() {
         std::fs::write(dir.join("m.txt"), "middle\n").unwrap();
         std::fs::write(dir.join("z.txt"), "the end\n").unwrap();
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("_fixer".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("PenFix".to_string());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let read = |args: Value| {
             let calls = vec![call("get_git_diff", args)];
@@ -235,7 +235,7 @@ fn a_skipped_audit_opens_the_plan_and_stays_skipped() {
             let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
             runtime.block_on(results).unwrap().remove(0).output
         };
-        let read = run("_reviewer", "read_audit", json!({}));
+        let read = run("PenCare", "read_audit", json!({}));
         assert!(read["content"].is_null(), "an old audit: {read}");
         assert!(read["skipped"].is_string(), "{read}");
 
@@ -247,12 +247,12 @@ fn a_skipped_audit_opens_the_plan_and_stays_skipped() {
         )
         .unwrap();
         let deliverable = json!({"title": "all", "covers": ["OBJ-1"], "acceptance": "true"});
-        let added = run("_planner", "add_deliverable", deliverable);
+        let added = run("PenPlan", "add_deliverable", deliverable);
         assert_eq!(added["deliverable"], "D-1", "{added}");
         let task =
             json!({"deliverable": "D-1", "title": "t", "oracle": "true", "covers": ["OBJ-1"]});
-        assert!(run("_backlogger", "add_task", task)["error"].is_null());
-        let finished = run("_planner", "finish_backlog", json!({}));
+        assert!(run("PenShip", "add_task", task)["error"].is_null());
+        let finished = run("PenPlan", "finish_backlog", json!({}));
         assert!(finished["error"].is_null(), "{finished}");
 
         std::fs::remove_file(dir.join("audit.md")).unwrap();
@@ -322,34 +322,34 @@ fn the_lead_routes_the_task_and_sums_up_the_execution() {
         };
         let route = |next: &str| json!({"next": next, "instructions": "look at the parser"});
 
-        let refused = run("_dev", "route_task", route("user"))["error"].to_string();
+        let refused = run("PenDev", "route_task", route("user"))["error"].to_string();
         assert!(refused.contains("not a tool of"), "{refused}");
-        let refused_backlog = run("_lead", "read_tasks", json!({}))["error"].to_string();
+        let refused_backlog = run("PenBuild", "read_tasks", json!({}))["error"].to_string();
         assert!(
             refused_backlog.contains("not a tool of"),
             "{refused_backlog}"
         );
-        let unknown = run("_lead", "route_task", route("tester"))["error"].to_string();
+        let unknown = run("PenBuild", "route_task", route("tester"))["error"].to_string();
         assert!(unknown.contains("`next`"), "{unknown}");
         assert_eq!(lead::take_route(), None);
-        let chosen = run("_lead", "route_task", route("fixer"));
+        let chosen = run("PenBuild", "route_task", route("PenFix"));
         assert!(chosen["error"].is_null(), "{chosen}");
         assert_eq!(lead::take_route().unwrap().next, lead::Next::Fixer);
         assert_eq!(lead::take_route(), None);
-        for delegation in ["dispatch_dev", "dispatch_fixer"] {
-            let error = run("_lead", delegation, json!({"task_id": "T-1"}))["error"].to_string();
+        for delegation in ["dispatch_pendev", "dispatch_penfix"] {
+            let error = run("PenBuild", delegation, json!({"task_id": "T-1"}))["error"].to_string();
             assert!(error.contains("not a tool of"), "{delegation}: {error}");
         }
 
         use crate::infra::harness::board::run;
         let summary = json!({"summary": "# Execution of D-1\n\nT-1 was hard."});
         run::start_deliverable(&dir, "D-1", "base").unwrap();
-        let early = run("_lead", "finish_execution", summary.clone())["error"].to_string();
+        let early = run("PenBuild", "finish_execution", summary.clone())["error"].to_string();
         assert!(early.contains("T-1"), "{early}");
-        let none = run("_reviewer", "read_execution", json!({"deliverable": "D-1"}));
+        let none = run("PenCare", "read_execution", json!({"deliverable": "D-1"}));
         assert!(none["missing"].is_string(), "{none}");
         mark_task_done(&dir, "T-1").unwrap();
-        let done = run("_lead", "finish_execution", summary);
+        let done = run("PenBuild", "finish_execution", summary);
         assert_eq!(done["file"], "deliverables/D-1/execution.md", "{done}");
         assert!(!crate::infra::harness::agents::control::execution_approved(&dir).unwrap());
         run::build_and_approve(&dir, "D-1").unwrap();
@@ -357,10 +357,10 @@ fn the_lead_routes_the_task_and_sums_up_the_execution() {
         // Entering the execution again keeps what is finished.
         crate::infra::harness::flow::phases::apply_phase_command("exec").unwrap();
         assert!(crate::infra::harness::agents::control::execution_approved(&dir).unwrap());
-        let listed = run("_specifier", "read_execution", json!({}));
+        let listed = run("PenSpecs", "read_execution", json!({}));
         assert_eq!(listed["deliverables"][0]["summary"], true, "{listed}");
         let read = run(
-            "_specifier",
+            "PenSpecs",
             "read_execution",
             json!({"deliverable": "D-1"}),
         );
@@ -387,7 +387,7 @@ fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
         crate::infra::harness::workspace::setup::init_blackboard(&dir, "main").unwrap();
         crate::infra::harness::board::backlog::ensure_backlog_file(&dir).unwrap();
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("_planner".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("PenPlan".to_string());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let calls = vec![call("read_tasks", json!({}))];
         let read = runtime
@@ -395,17 +395,17 @@ fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
             .unwrap();
         assert!(read[0].output["error"].is_null(), "{}", read[0].output);
 
-        let seen = crate::infra::harness::board::seen::Seen::by(&dir, "_planner").unwrap();
+        let seen = crate::infra::harness::board::seen::Seen::by(&dir, "PenPlan").unwrap();
         let path = dir.join("backlog.yaml");
         let write = |line: &str| {
             let text = std::fs::read_to_string(&path).unwrap();
             std::fs::write(&path, text + line).unwrap();
         };
         write("# by the backlogger\n");
-        seen.record("dispatch_backlogger").unwrap();
+        seen.record("dispatch_penship").unwrap();
         assert_eq!(seen.take_changes().unwrap(), None);
         write("# by the user\n");
-        assert!(seen.refuse("dispatch_backlogger").unwrap().is_some());
+        assert!(seen.refuse("dispatch_penship").unwrap().is_some());
         let _ = std::fs::remove_dir_all(dir);
     });
 }
@@ -444,14 +444,14 @@ fn agents_change_files_freely_unless_the_user_checks_each_change() {
         };
         // Tests have no terminal, so what asks is refused.
         for (pilot, approval, path, expected) in [
-            (Some("_dev"), AskBefore::Edit, "a.rs", false),
-            (Some("_dev"), AskBefore::Commit, "a.rs", true),
-            (Some("_dev"), AskBefore::Merge, "a.rs", true),
-            (Some("_dev"), AskBefore::Merge, ".env", false),
+            (Some("PenDev"), AskBefore::Edit, "a.rs", false),
+            (Some("PenDev"), AskBefore::Commit, "a.rs", true),
+            (Some("PenDev"), AskBefore::Merge, "a.rs", true),
+            (Some("PenDev"), AskBefore::Merge, ".env", false),
             // Without its copy, it changes nothing, not even tests.
-            (Some("_tester"), AskBefore::Merge, "a.rs", false),
-            (Some("_tester"), AskBefore::Commit, "tests/a.rs", false),
-            (Some("_reviewer"), AskBefore::Merge, "a.rs", false),
+            (Some("PenTest"), AskBefore::Merge, "a.rs", false),
+            (Some("PenTest"), AskBefore::Commit, "tests/a.rs", false),
+            (Some("PenCare"), AskBefore::Merge, "a.rs", false),
             // A chat.
             (None, AskBefore::Merge, "a.rs", false),
         ] {
@@ -528,7 +528,7 @@ fn git_ignores_the_settings_of_a_folder_made_to_look_like_a_repository() {
 #[tokio::test]
 async fn a_command_runs_or_says_why_not() {
     let config = test_config();
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenDev".to_string());
     for (line, key, expected) in [
         ("echo ok | cat", "output", "ok\n"),
         (
@@ -612,7 +612,7 @@ fn the_tester_works_in_its_copy() {
         config.settings.harness.write().test_commands = vec!["sh -c".into()];
         crate::infra::harness::workspace::project::keep_out_of_git(dir).unwrap();
         let turn = crate::infra::harness::agents::tester_turn::TesterTurn::start(&config).unwrap();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("_tester".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("PenTest".to_string());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let run = |tool: &str, arguments: Value| {
             let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
@@ -675,8 +675,8 @@ fn the_tester_works_in_its_copy() {
 async fn code_tools_are_for_the_roles_that_look_for_code() {
     let config = test_config();
     for (pilot, expected) in [
-        ("_explorer", "No language server is listed"),
-        ("_dev", "is not a tool of"),
+        ("PenSearch", "No language server is listed"),
+        ("PenDev", "is not a tool of"),
     ] {
         dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
         let calls = vec![call("find_symbol", json!({"symbol": "x"}))];
@@ -688,7 +688,7 @@ async fn code_tools_are_for_the_roles_that_look_for_code() {
     let empty_lang: crate::domain::config::settings::LanguageServerConfig =
         serde_json::from_value(json!({"command": "x", "languages": {}})).unwrap();
     config.settings.harness.write().language_servers = vec![empty_lang];
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("_explorer".to_string());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenSearch".to_string());
     let results = eval_tool_calls(
         &config,
         vec![call("outline_file", json!({"file": "src/main.rs"}))],
@@ -883,7 +883,7 @@ fn all_51_harness_tools_are_dispatched_internally() {
 #[tokio::test]
 async fn a_question_goes_to_the_calling_agent_if_there_is_one() {
     let config = test_config();
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("_fixer".to_string());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenFix".to_string());
     let ask = async || {
         let calls = vec![call("request_info", json!({"question": "which file?"}))];
         let results = eval_tool_calls(&config, calls, None).await.unwrap();

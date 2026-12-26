@@ -66,7 +66,7 @@ fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> 
         && is_valid_task_id(task_id)
         && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
     {
-        let event = format!("_dev stopped, and _outliner completes the outline. {summary}");
+        let event = format!("PenDev stopped, and PenTrace completes the outline. {summary}");
         crate::infra::harness::agents::lead::tell(dir, task_id, &event);
         return Ok(json!({
             "tool": "report_task",

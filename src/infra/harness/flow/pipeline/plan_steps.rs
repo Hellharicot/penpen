@@ -96,19 +96,19 @@ pub(super) async fn run_plan_audit(
     {
         return true;
     }
-    step(&format!("{increment_id}: auditing specs (_auditor)"));
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_auditor");
+    step(&format!("{increment_id}: auditing specs (PenCheck)"));
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCheck");
     let has_session = !fresh && load_pilot_session(dir, "audit").is_some();
     let mut message = match has_session {
         true => "Continue the audit from where you were.".to_string(),
         false => crate::infra::harness::flow::phases::phase_kickoff("audit").to_string(),
     };
     loop {
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_auditor");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCheck");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
-            "_auditor",
+            "PenCheck",
             None,
             &message,
             false,
@@ -139,13 +139,13 @@ pub(super) async fn run_plan_audit(
         {
             return true;
         }
-        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("_auditor asks").await
+        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("PenCheck asks").await
         else {
             step("stopped — `:resume plan` goes on");
             return false;
         };
         let question = format!(
-            "_auditor asks ({increment_id}):\n\n{}\n\nYour answer:",
+            "PenCheck asks ({increment_id}):\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, ""))
@@ -174,16 +174,16 @@ pub(super) async fn run_plan_planner(
     use crate::infra::harness::board::state::{Status, simple_state};
     use crate::infra::harness::runtime::plan::step;
 
-    step(&format!("{increment_id}: planning deliverables (_planner)"));
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_planner");
+    step(&format!("{increment_id}: planning deliverables (PenPlan)"));
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenPlan");
     let has_session = !fresh && load_pilot_session(dir, "plan").is_some();
     let mut message = plan_kickoff_message(dir, has_session);
     loop {
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_planner");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenPlan");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
-            "_planner",
+            "PenPlan",
             None,
             &message,
             false,
@@ -214,13 +214,13 @@ pub(super) async fn run_plan_planner(
         {
             return true;
         }
-        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("_planner asks").await
+        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("PenPlan asks").await
         else {
             step("stopped — `:resume plan` goes on");
             return false;
         };
         let question = format!(
-            "_planner asks ({increment_id}):\n\n{}\n\nYour answer:",
+            "PenPlan asks ({increment_id}):\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, ""))

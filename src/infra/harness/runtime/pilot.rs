@@ -18,7 +18,7 @@ fn select_dev_pilot(config: &AppContext, pilot: &str) {
     if crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Build {
         crate::infra::harness::runtime::lanes::set_build_in_review(matches!(
             pilot,
-            "_reviewer" | "_tester"
+            "PenCare" | "PenTest"
         ));
     }
     if let Some(phase) = crate::infra::harness::board::state::pilot_phase(pilot) {
@@ -28,8 +28,7 @@ fn select_dev_pilot(config: &AppContext, pilot: &str) {
 
 /// The API parameters of `code.agents.<role>`, or none. Prompts and tools stay built in.
 pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
-    let role = pilot.strip_prefix('_').unwrap_or(pilot);
-    let agent = config.settings.harness.read().agents.get(role).cloned();
+    let agent = config.settings.harness.read().agents.get(pilot).cloned();
     let mut cfg = config.conversation.write();
     let state = dev_state_mut(&mut cfg);
     state.pilot_model = agent.as_ref().and_then(|v| v.model.clone());
@@ -81,7 +80,7 @@ mod tests {
 
         let config = crate::infra::chat::AppContext::default();
         config.settings.harness.write().agents.insert(
-            "reviewer".to_string(),
+            "PenCare".to_string(),
             AgentSettings {
                 model: Some("mock:review".to_string()),
                 reasoning: Some(serde_json::json!("high")),
@@ -90,7 +89,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        crate::infra::harness::runtime::pilot::load_pilot_agent_override(&config, "_reviewer");
+        crate::infra::harness::runtime::pilot::load_pilot_agent_override(&config, "PenCare");
         {
             let conversation = config.conversation.read();
             let state = crate::infra::harness::runtime::dev_state::dev_state(&conversation);
@@ -106,8 +105,8 @@ mod tests {
             .harness
             .write()
             .agents
-            .insert("reviewer".to_string(), AgentSettings::default());
-        crate::infra::harness::runtime::pilot::load_pilot_agent_override(&config, "_reviewer");
+            .insert("PenCare".to_string(), AgentSettings::default());
+        crate::infra::harness::runtime::pilot::load_pilot_agent_override(&config, "PenCare");
         let conversation = config.conversation.read();
         let state = crate::infra::harness::runtime::dev_state::dev_state(&conversation);
         assert_eq!(state.pilot_model, None);

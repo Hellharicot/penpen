@@ -90,18 +90,18 @@ pub(super) async fn final_review(
         &[("verdict", "PENDING")],
     )?;
     crate::infra::harness::board::state::set_tester_ran_tests(dir, false)?;
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCare");
     about("");
     note(config, "final_review_start", "");
-    say!(Next, "_reviewer reviews the whole branch");
+    say!(Next, "PenCare reviews the whole branch");
     let mut message = crate::infra::harness::flow::phases::phase_kickoff("review").to_string();
     if crate::infra::harness::board::increments::current(dir)?.is_some_and(|v| !v.planned) {
         message += " A newer increment is being designed meanwhile: review what was built.";
     }
     loop {
-        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCare");
         let signal = abort_signal.clone();
-        let reply = run_pilot_turn(config, signal, "_reviewer", None, &message, false).await?;
+        let reply = run_pilot_turn(config, signal, "PenCare", None, &message, false).await?;
         let Some(reply) = reply else {
             bail!("interrupted (CTRL+C)");
         };
@@ -109,7 +109,7 @@ pub(super) async fn final_review(
             return Ok(true);
         }
         let question = format!(
-            "_reviewer asks, in the final review:\n\n{}\n\nYour answer:",
+            "PenCare asks, in the final review:\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, "")).await?;

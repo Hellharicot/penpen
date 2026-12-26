@@ -26,9 +26,12 @@ pub fn is_internal_agent_name(name: &str) -> bool {
     internal_agent_role(name).is_some()
 }
 
-/// The role of an agent of CODE mode: `dev` for `_dev`. `None` for any other name.
+/// The role of an agent of CODE mode, or `None` for any other name.
 pub fn internal_agent_role(name: &str) -> Option<&str> {
-    name.strip_prefix('_').filter(|role| !role.is_empty())
+    crate::domain::config::settings::HARNESS_AGENT_ROLES
+        .iter()
+        .copied()
+        .find(|role| *role == name)
 }
 
 /// Port for discovering and accessing built-in and user-defined agents.

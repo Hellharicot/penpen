@@ -40,7 +40,7 @@ pub async fn run_tasks(
     route: &mut Option<Route>,
     deliverable: Option<&str>,
 ) -> Result<bool> {
-    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_lead");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
     while let Some(task) = next_task_in(&dir, deliverable)? {
@@ -73,7 +73,7 @@ pub async fn run_tasks(
         }
         let failures_before = attempts::failure_count(&task.id);
         let args = json!({"task_id": task.id});
-        let reply = ask_agent(config, "dispatch_dev", &args, &abort_signal).await?;
+        let reply = ask_agent(config, "dispatch_pendev", &args, &abort_signal).await?;
         // With the outline it got meanwhile.
         let task = read_task(&dir, &task.id)?;
         if task.status() == TaskStatus::Done {
@@ -98,7 +98,7 @@ pub async fn run_tasks(
         }
         let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
         if !is_new_failure {
-            lead::tell(&dir, &task.id, &format!("_dev failed. {unreported}"));
+            lead::tell(&dir, &task.id, &format!("PenDev failed. {unreported}"));
         }
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
         note(config, "task_failed", &format!("attempt {failures}"));
@@ -163,7 +163,7 @@ async fn settle(
             attempts::forget_task(&task.id);
             say!(
                 Paused,
-                "stopped on {} — `:answer` tells _lead how to go on, or `:resume` tries \
+                "stopped on {} — `:answer` tells PenBuild how to go on, or `:resume` tries \
                  again",
                 task.id
             );

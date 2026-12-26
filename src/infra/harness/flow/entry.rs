@@ -50,7 +50,7 @@ pub fn enter_dev_mode(config: &AppContext) -> Result<()> {
             config.conversation.write().exit_session()?;
             force_stream_in_dev(config);
             // The Design lane always talks to `_specifier`; Plan and Build run in their own lanes.
-            set_dev_pilot(config, "_specifier");
+            set_dev_pilot(config, "PenSpecs");
             say!(Done, "CODE mode active. Phase 1 (Spec) started.");
             if let Some(msg) = config.settings.harness.read().merge_review_warning() {
                 say!(Warning, "{msg}");
@@ -63,8 +63,8 @@ pub fn enter_dev_mode(config: &AppContext) -> Result<()> {
             config.conversation.write().exit_session()?;
             force_stream_in_dev(config);
             clear_role_for_dev(config);
-            set_dev_pilot(config, "_specifier");
-            say!(Done, "CODE mode active. Design lane ready (_specifier).");
+            set_dev_pilot(config, "PenSpecs");
+            say!(Done, "CODE mode active. Design lane ready (PenSpecs).");
             if let Some(msg) = config.settings.harness.read().merge_review_warning() {
                 say!(Warning, "{msg}");
             }

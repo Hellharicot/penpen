@@ -63,7 +63,7 @@ fn phase3_stays_phase3_after_finish_backlog_until_exec_launched() {
         Phase::Phase3Plan
     );
     assert_eq!(
-        crate::infra::harness::board::state::current_phase_with_pilot(&dir, Some("_planner"))
+        crate::infra::harness::board::state::current_phase_with_pilot(&dir, Some("PenPlan"))
             .unwrap(),
         Phase::Phase3Plan
     );
@@ -95,7 +95,7 @@ fn phase3_stays_phase3_after_finish_backlog_until_exec_launched() {
         Phase::Phase4Exec
     );
     assert_eq!(
-        crate::infra::harness::board::state::current_phase_with_pilot(&dir, Some("_lead")).unwrap(),
+        crate::infra::harness::board::state::current_phase_with_pilot(&dir, Some("PenBuild")).unwrap(),
         Phase::Phase4Exec
     );
     let _ = std::fs::remove_dir_all(&dir);

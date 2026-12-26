@@ -66,7 +66,7 @@ pub(crate) fn ensure_lead_deliverable_scope(
     role: Option<&str>,
     deliverable_id: &str,
 ) -> Result<()> {
-    if role.map(|r| r.strip_prefix('_').unwrap_or(r)) == Some("lead")
+    if role == Some("PenBuild")
         && let Some(active) = crate::infra::harness::board::run::building_deliverable(dir)?
         && deliverable_id != active
     {

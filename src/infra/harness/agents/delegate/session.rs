@@ -350,7 +350,7 @@ fn record_subagent_tool_round(
     } else {
         results
     };
-    let outline_written = role == "outliner"
+    let outline_written = role == "PenTrace"
         && results.iter().any(|r| {
             r.call.name == "write_outline" && r.output["status"].as_str() == Some("written")
         });

@@ -2,8 +2,7 @@
 //! replace a built-in one of the same name. An agent is a system prompt, with its settings in
 //! the front matter: see `Role::new`.
 //!
-//! Names such as `_dev` belong to the agents of CODE mode, which users can neither list nor
-//! select.
+//! Names belonging to the agents of CODE mode cannot be listed or selected by users.
 use crate::base::ensure_parent_exists;
 use crate::domain::conversation::agents::{AgentStore, check_agent_name, is_internal_agent_name};
 use crate::domain::conversation::role::Role;
@@ -16,15 +15,9 @@ use std::fs::{read_dir, read_to_string};
 use std::path::{Path, PathBuf};
 
 const BUILT_IN: [(&str, &str); 3] = [
-    ("coder", include_str!("../../../assets/agents/coder.md")),
-    (
-        "researcher",
-        include_str!("../../../assets/agents/researcher.md"),
-    ),
-    (
-        "reviewer",
-        include_str!("../../../assets/agents/reviewer.md"),
-    ),
+    ("PenCode", include_str!("../../../assets/agents/PenCode.md")),
+    ("PenWeb", include_str!("../../../assets/agents/PenWeb.md")),
+    ("PenLens", include_str!("../../../assets/agents/PenLens.md")),
 ];
 
 /// Default [`AgentStore`] backed by built-in agents and `paths::agents_dir()`.
@@ -130,17 +123,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-agents-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("folder")).unwrap();
-        std::fs::write(dir.join("coder.md"), "Mine.").unwrap();
+        std::fs::write(dir.join("PenCode.md"), "Mine.").unwrap();
         std::fs::write(dir.join("short.md"), "Answer briefly.").unwrap();
-        std::fs::write(dir.join("_dev.md"), "model: x").unwrap();
+        std::fs::write(dir.join("PenDev.md"), "model: x").unwrap();
         let names = list_agents_in(&dir);
-        assert_eq!(names, ["coder", "researcher", "reviewer", "short"]);
-        assert_eq!(agent_text_in(&dir, "coder").as_deref(), Some("Mine."));
-        assert!(agent_text_in(&dir, "reviewer").unwrap().contains("<role>"));
+        assert_eq!(names, ["PenCode", "PenLens", "PenWeb", "short"]);
+        assert_eq!(agent_text_in(&dir, "PenCode").as_deref(), Some("Mine."));
+        assert!(agent_text_in(&dir, "PenLens").unwrap().contains("<role>"));
         assert_eq!(agent_text_in(&dir, "../short"), None);
         assert_eq!(agent_text_in(&dir, "unknown"), None);
         std::fs::remove_dir_all(dir).unwrap();
-        assert_eq!(internal_agent_role("_dev"), Some("dev"));
+        assert_eq!(internal_agent_role("PenDev"), Some("PenDev"));
+        assert_eq!(internal_agent_role("_dev"), None);
         assert_eq!(internal_agent_role("dev"), None);
     }
 

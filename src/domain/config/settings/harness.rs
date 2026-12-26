@@ -154,19 +154,19 @@ pub enum AuditMode {
     Always,
 }
 
-/// The internal agents of CODE mode, without the underscore used in their display names.
+/// The internal agents of CODE mode.
 pub const HARNESS_AGENT_ROLES: [&str; 11] = [
-    "auditor",
-    "backlogger",
-    "dev",
-    "explorer",
-    "fixer",
-    "lead",
-    "outliner",
-    "planner",
-    "reviewer",
-    "specifier",
-    "tester",
+    "PenBuild",
+    "PenCare",
+    "PenCheck",
+    "PenDev",
+    "PenFix",
+    "PenPlan",
+    "PenSearch",
+    "PenShip",
+    "PenSpecs",
+    "PenTest",
+    "PenTrace",
 ];
 
 /// API parameters of one internal agent. Missing and `null` values keep the configured defaults.
@@ -268,7 +268,6 @@ impl HarnessSettings {
 
     /// Rounds before nudging an internal CODE agent to wrap up (`code.agents.<role>.max_rounds_before_nudge`, else `code.max_rounds_before_nudge`).
     pub fn max_rounds_before_nudge_for(&self, role: &str) -> i64 {
-        let role = role.strip_prefix('_').unwrap_or(role);
         self.agents
             .get(role)
             .and_then(|v| v.max_rounds_before_nudge)

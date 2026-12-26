@@ -66,13 +66,13 @@ pub(super) async fn choose_route(
         lead::SubjectKind::Acceptance => format!(
             "All the tasks of {id} are closed, but its acceptance command failed (attempt \
              {failures}). No developer works on it: to fix it, have the backlogger add \
-             corrective tasks to {id} with `dispatch_backlogger` (the user accepts them), then \
+             corrective tasks to {id} with `dispatch_penship` (the user accepts them), then \
              choose `retry`: they are built, and the command runs again. The explorer and the \
              fixer answer you, and you choose again. {choice}"
         ),
     };
     let signal = abort_signal.clone();
-    let Some(_) = run_pilot_turn(config, signal, "_lead", Some(subject), &message, false).await?
+    let Some(_) = run_pilot_turn(config, signal, "PenBuild", Some(subject), &message, false).await?
     else {
         bail!("interrupted (CTRL+C)");
     };
@@ -92,7 +92,7 @@ pub(super) async fn choose_route(
         None => {
             let next = lead::Next::by_default(failures, task_failures);
             note(config, "route_default", next.as_str());
-            say!(Warning, "_lead chose no one: `{}` goes on.", next.as_str());
+            say!(Warning, "PenBuild chose no one: `{}` goes on.", next.as_str());
             Route {
                 next,
                 instructions: String::new(),
@@ -123,15 +123,15 @@ pub(super) async fn follow_route(
         lead::Next::Retry => {
             match subject.kind {
                 lead::SubjectKind::Task => {
-                    say!(Next, "_dev tries again, with the advice of _lead")
+                    say!(Next, "PenDev tries again, with the advice of PenBuild")
                 }
                 lead::SubjectKind::Acceptance => say!(Next, "{id} is checked again"),
                 lead::SubjectKind::Review => unreachable!("only the lead chooses who goes on"),
             }
-            ("_lead", focus.to_string())
+            ("PenBuild", focus.to_string())
         }
         lead::Next::Explorer => {
-            say!(Next, "_explorer looks for the cause");
+            say!(Next, "PenSearch looks for the cause");
             let ask = match focus.is_empty() {
                 true => {
                     "Find in the repository the facts that explain why, and what the next \
@@ -154,17 +154,17 @@ pub(super) async fn follow_route(
             let args = json!({"question": question});
             let pinned_before =
                 crate::infra::harness::agents::blackboard_tools::snapshot_pinned_explorations(dir);
-            let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
+            let reply = ask_agent(config, "ask_pensearch", &args, abort_signal).await?;
             // The reply is only a summary: include ephemeral files plus any pinned file just written.
             let files =
                 crate::infra::harness::agents::blackboard_tools::read_explorations_for_reply(
                     dir,
                     &pinned_before,
                 );
-            ("_explorer", with_document(reply, files))
+            ("PenSearch", with_document(reply, files))
         }
         lead::Next::Fixer => {
-            say!(Next, "_fixer looks for a fix");
+            say!(Next, "PenFix looks for a fix");
             let path = dir.join(fix_file(dir));
             let before = std::fs::read_to_string(&path).unwrap_or_default();
             let reply = dispatch_fixer(config, subject, focus, abort_signal).await?;
@@ -173,11 +173,11 @@ pub(super) async fn follow_route(
                 true => eval_blackboard_tool("read_fix", &json!({}), None),
                 false => Ok(None),
             };
-            ("_fixer", with_document(reply, file))
+            ("PenFix", with_document(reply, file))
         }
         lead::Next::User => {
             if !focus.is_empty() {
-                say!(Next, "_lead: {focus}");
+                say!(Next, "PenBuild: {focus}");
             }
             return Ok(Next::AskUser);
         }
@@ -219,7 +219,7 @@ pub(super) async fn ask_user_acceptance(
     };
     let title = format!("{id} failed its acceptance. What do you want to do?");
     let options = vec![
-        format!("{COMMENT} Tell _lead how to go on"),
+        format!("{COMMENT} Tell PenBuild how to go on"),
         format!(
             "{EDIT} Change its acceptance command (`{}`)",
             deliverable.acceptance_command()
@@ -245,7 +245,7 @@ pub(super) async fn ask_user_acceptance(
     note(config, "user_decision", choice);
     match picked {
         Some(0) => {
-            let question = format!("How should _lead go on with {id}?");
+            let question = format!("How should PenBuild go on with {id}?");
             let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
                 return Ok(Next::Stop);
             };
@@ -280,7 +280,7 @@ pub(super) async fn ask_user_acceptance(
             crate::infra::harness::runtime::build::stopped_on(id);
             say!(
                 Paused,
-                "stopped on {id} — `:answer` tells _lead how to go on, or `:resume` tries \
+                "stopped on {id} — `:answer` tells PenBuild how to go on, or `:resume` tries \
                  again"
             );
             Ok(Next::Stop)
@@ -303,7 +303,7 @@ pub(super) async fn ask_user(
     show!("{}", attempts::describe_failures(&task.id));
     let title = format!("{} failed. What do you want to do?", task.id);
     let options = vec![
-        format!("{COMMENT} Give advice to _dev and try again"),
+        format!("{COMMENT} Give advice to PenDev and try again"),
         format!(
             "{EDIT} Change its success command (`{}`)",
             task.success_command()
@@ -330,12 +330,12 @@ pub(super) async fn ask_user(
     note(config, "user_decision", choice);
     match picked {
         Some(0) => {
-            let question = format!("How should _dev go on with {}?", task.id);
+            let question = format!("How should PenDev go on with {}?", task.id);
             let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
                 return Ok(Next::Stop);
             };
             attempts::advise(&task.id, "the user", &advice);
-            let event = format!("The user advised _dev:\n\n{advice}");
+            let event = format!("The user advised PenDev:\n\n{advice}");
             lead::tell(dir, &task.id, &event);
             attempts::allow_scope_gaps(&task.id);
             Ok(Next::Retry)
@@ -395,29 +395,29 @@ async fn dispatch_fixer(
     // So that two agents cannot go on asking each other.
     for _ in 0..config.settings.harness_limits().fixer_questions {
         let caller = Caller::listen();
-        let reply = ask_agent(config, "dispatch_fixer", &args, abort_signal).await?;
+        let reply = ask_agent(config, "dispatch_penfix", &args, abort_signal).await?;
         let Some(question) = caller.take_question() else {
             return Ok(reply);
         };
-        say!(Next, "_lead answers: {question}");
+        say!(Next, "PenBuild answers: {question}");
         let message = format!(
             "The fixer works on {id} and asks:\n\n{question}\n\nFind the answer in what \
-             happened on it, on the blackboard, with `ask_explorer`, or from the user with \
+             happened on it, on the blackboard, with `ask_pensearch`, or from the user with \
              `escalate_user`. Your reply is passed on to the fixer as is, so write only the \
              answer, self-contained, and do not call `route_task`: the harness then goes on \
              by itself. If a success or acceptance command is itself wrong, have it corrected \
-             with `dispatch_backlogger` first."
+             with `dispatch_penship` first."
         );
         let signal = abort_signal.clone();
         let Some(answer) =
-            run_pilot_turn(config, signal, "_lead", Some(subject), &message, false).await?
+            run_pilot_turn(config, signal, "PenBuild", Some(subject), &message, false).await?
         else {
             bail!("interrupted (CTRL+C)");
         };
         args["answer"] = answer.into();
     }
     // Nobody listens anymore: further questions go to the user.
-    ask_agent(config, "dispatch_fixer", &args, abort_signal).await
+    ask_agent(config, "dispatch_penfix", &args, abort_signal).await
 }
 
 /// Agents that cannot read the document get it with the reply.

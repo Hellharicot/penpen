@@ -12,9 +12,9 @@
   - *Evidence in the diff*: `src/path/file.rs:42` — [Factual finding]
 - **OBJ-2**: ...
 
-## 3. Critical Tests & Edge Cases (`tester`)
+## 3. Critical Tests & Edge Cases (`PenTest`)
 
-- **Tests run in the copy of the tester** (not kept: quote those that fail):
+- **Tests run in the copy of PenTest** (not kept: quote those that fail):
   - `tests/test_name.rs` (`cargo test ...` $\rightarrow$ `PASS`): covers [edge
     case from section 4 of `specs.yaml`]
 - **Critical coverage gaps**: [None | Precise description if an edge case from

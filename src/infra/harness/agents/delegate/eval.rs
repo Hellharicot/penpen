@@ -29,12 +29,12 @@ pub async fn eval_delegate_tool(
         return Ok(None);
     }
     let role = delegate_role(tool)?;
-    if tool == "dispatch_dev" {
+    if tool == "dispatch_pendev" {
         let task_id = required_task_id(tool, arguments)?;
         if let Some(closed) = outline_task(config, &task_id, &abort_signal).await? {
             say!(Done, "{closed}");
             return Ok(Some(
-                json!({"agent": "_outliner", "tool": tool, "response": closed}),
+                json!({"agent": "PenTrace", "tool": tool, "response": closed}),
             ));
         }
     }
@@ -42,7 +42,7 @@ pub async fn eval_delegate_tool(
     let mut user_message = build_delegate_user_message_for_role(tool, arguments, pilot.as_deref())?;
     let (mut session_name, mut persistent) = session_name(role, arguments);
     let mut tester = None;
-    if tool == "ask_tester" {
+    if tool == "ask_pentest" {
         let answer = arguments["answer"]
             .as_str()
             .filter(|v| !v.trim().is_empty());
@@ -139,7 +139,7 @@ async fn write_outline(
     if is_outlined(&task) {
         return Ok(task);
     }
-    say!(Next, "_outliner traces the scope of {task_id}");
+    say!(Next, "PenTrace traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
     let run = crate::infra::harness::board::run::deliverable_run(dir, &task.deliverable)?;
     let project = std::env::current_dir()?;
@@ -150,11 +150,11 @@ async fn write_outline(
         );
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
-        let tool = "dispatch_dev";
+        let tool = "dispatch_pendev";
         run_delegate(
             config,
             tool,
-            "outliner",
+            "PenTrace",
             &session_name,
             true,
             &request,
@@ -168,7 +168,7 @@ async fn write_outline(
         }
         request = format!("The outline of {task_id} is not recorded: call `write_outline`.");
     }
-    bail!("_outliner did not record the outline of {task_id}, so the task was not started")
+    bail!("PenTrace did not record the outline of {task_id}, so the task was not started")
 }
 
 async fn run_delegate(
@@ -247,7 +247,7 @@ async fn run_delegate(
         .map(|s| s.to_string())
         .unwrap_or_else(|| "unknown".to_string());
     Ok(json!({
-        "agent": format!("_{role}"),
+        "agent": role,
         "tool": tool,
         "response": text,
         "usage": {

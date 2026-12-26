@@ -1,0 +1,10 @@
+name: dispatch_pendev
+description: Run by the harness for each task in turn. Dispatches an atomic T-x task from backlog.yaml to PenDev (temporary session per task) and returns its report. The harness first has the scope of the task outlined in the current code, if needed, then builds the task context (title, description, oracle, dependencies, notes, outline) from backlog.yaml — provide only the task_id.
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Task identifier (e.g. T-1) in backlog.yaml. Must exist and be pending/blocked, with all its dependencies done.
+  required:
+    - task_id

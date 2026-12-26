@@ -456,29 +456,29 @@ mod tests {
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&repo).unwrap();
 
-        let err = build_delegate_user_message("dispatch_dev", &serde_json::json!({})).unwrap_err();
+        let err = build_delegate_user_message("dispatch_pendev", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("task_id"), "got: {err}");
         // There is no free-form field: only the `task_id` counts.
         let err = build_delegate_user_message(
-            "dispatch_dev",
+            "dispatch_pendev",
             &serde_json::json!({"instructions": "do X"}),
         )
         .unwrap_err();
         assert!(err.to_string().contains("task_id"), "got: {err}");
         let err =
-            build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-99"}))
+            build_delegate_user_message("dispatch_pendev", &serde_json::json!({"task_id": "T-99"}))
                 .unwrap_err();
         assert!(err.to_string().contains("T-99"), "got: {err}");
         let err =
-            build_delegate_user_message("dispatch_fixer", &serde_json::json!({"task_id": "T-3"}))
+            build_delegate_user_message("dispatch_penfix", &serde_json::json!({"task_id": "T-3"}))
                 .unwrap_err();
         assert!(err.to_string().contains("done"), "got: {err}");
         let err =
-            build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-1"}))
+            build_delegate_user_message("dispatch_pendev", &serde_json::json!({"task_id": "T-1"}))
                 .unwrap_err();
         assert!(err.to_string().contains("T-2"), "got: {err}");
         let msg =
-            build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-2"}))
+            build_delegate_user_message("dispatch_pendev", &serde_json::json!({"task_id": "T-2"}))
                 .unwrap();
         assert!(
             msg.contains("T-2") && msg.contains("task two"),
@@ -490,7 +490,7 @@ mod tests {
         );
         assert!(!msg.contains("instructions"), "no free-form field: {msg}");
         let msg =
-            build_delegate_user_message("dispatch_fixer", &serde_json::json!({"task_id": "T-2"}))
+            build_delegate_user_message("dispatch_penfix", &serde_json::json!({"task_id": "T-2"}))
                 .unwrap();
         assert!(msg.contains("T-2"), "dispatch_fixer same validation: {msg}");
 

@@ -351,7 +351,7 @@ pub fn check_scope(task: &BacklogTask) -> Result<Option<Value>> {
             "error": format!(
                 "{} is not done: these files are changed but not in its outline: {}. Either:\n\
                  - undo them with `run_write`: `git checkout -- <those files>`, then report `done` again;\n\
-                 - or report `blocked` with `missing_scope` naming exactly those files, so _outliner adds them to the outline.",
+                 - or report `blocked` with `missing_scope` naming exactly those files, so PenTrace adds them to the outline.",
                 task.id,
                 outside.join(", ")
             ),
@@ -464,7 +464,7 @@ pub async fn close_if_validation_only(
     mark_task_done(dir, &task.id)?;
     attempts::forget_task(&task.id);
     Ok(Some(format!(
-        "{} is validation-only: `{command}` passes without calling _outliner or _dev.",
+        "{} is validation-only: `{command}` passes without calling PenTrace or PenDev.",
         task.id
     )))
 }

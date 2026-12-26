@@ -36,7 +36,7 @@ pub(super) fn check_review(context: &AppContext, call: &ToolCall) -> Result<Opti
     }
     Ok(Some(json!({
         "error": "not approved: the tester has run no test in this review. Ask it with \
-                  `ask_tester` to try what the existing tests do not, objective by objective, \
+                  `ask_pentest` to try what the existing tests do not, objective by objective, \
                   then decide from its report."
     })))
 }
