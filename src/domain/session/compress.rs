@@ -1,6 +1,18 @@
 //! Compressing a long session into a summary.
 use super::state::Session;
 use crate::domain::client::{Message, MessageContent, MessageRole};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_COMPRESSING_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_compressing_id() -> u64 {
+    loop {
+        let id = NEXT_COMPRESSING_ID.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
 
 pub(crate) const SESSION_STATE_OPEN_TAG: &str = "<session_state>";
 pub(crate) const SESSION_STATE_CLOSE_TAG: &str = "</session_state>";
@@ -86,7 +98,7 @@ impl CompressionCut {
 impl Session {
     #[cfg(test)]
     pub fn need_compress(&self, global_compress_threshold: usize) -> bool {
-        if self.compressing {
+        if self.compressing() {
             return false;
         }
         let threshold = self.compress_threshold.unwrap_or(global_compress_threshold);
@@ -145,11 +157,30 @@ impl Session {
     }
 
     pub fn compressing(&self) -> bool {
-        self.compressing
+        self.compressing_id != 0
     }
 
+    pub fn begin_compressing(&mut self) -> u64 {
+        let id = next_compressing_id();
+        self.compressing_id = id;
+        id
+    }
+
+    pub fn end_compressing(&mut self, id: u64) {
+        if self.compressing_id == id {
+            self.compressing_id = 0;
+        }
+    }
+
+    #[cfg(test)]
     pub fn set_compressing(&mut self, compressing: bool) {
-        self.compressing = compressing;
+        if compressing {
+            if !self.compressing() {
+                self.begin_compressing();
+            }
+        } else {
+            self.compressing_id = 0;
+        }
     }
 
     /// Computes the exact cut for a normal (turn-boundary) compression.

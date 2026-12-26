@@ -92,7 +92,7 @@ pub struct Session {
     #[serde(skip)]
     pub(crate) dirty: bool,
     #[serde(skip)]
-    pub(crate) compressing: bool,
+    pub(crate) compressing_id: u64,
     #[serde(skip)]
     pub(crate) tokens: usize,
     /// Dynamic cooldown `(configured_threshold, next_trigger_threshold)` set after a

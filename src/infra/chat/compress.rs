@@ -284,6 +284,7 @@ struct SessionSnapshot {
     name: Option<String>,
     compress_gen: u64,
     compressed_up_to: usize,
+    compressing_id: u64,
 }
 
 impl SessionSnapshot {
@@ -292,6 +293,7 @@ impl SessionSnapshot {
             name: session.name().map(str::to_string),
             compress_gen: session.compress_gen,
             compressed_up_to: session.compressed_up_to,
+            compressing_id: session.compressing_id,
         }
     }
 
@@ -299,6 +301,7 @@ impl SessionSnapshot {
         session.name() == self.name.as_deref()
             && session.compress_gen == self.compress_gen
             && session.compressed_up_to == self.compressed_up_to
+            && session.compressing_id == self.compressing_id
     }
 }
 
@@ -347,8 +350,21 @@ fn should_auto_compress(
     true
 }
 
+struct CompressingGuard {
+    config: AppContext,
+    id: u64,
+}
+
+impl Drop for CompressingGuard {
+    fn drop(&mut self) {
+        if let Some(session) = self.config.conversation.write().session.as_mut() {
+            session.end_compressing(self.id);
+        }
+    }
+}
+
 pub fn maybe_compress_session(config: AppContext) {
-    let mut snapshot = None;
+    let mut started = None;
     {
         let mut config_guard = config.conversation.write();
         let (compress_threshold, default_keep_last) = {
@@ -360,25 +376,25 @@ pub fn maybe_compress_session(config: AppContext) {
             let threshold = session.compress_threshold().unwrap_or(compress_threshold);
             let keep_last = session.compress_keep_last().unwrap_or(default_keep_last);
             if should_auto_compress(session, threshold, keep_last, mask_keep) {
-                session.set_compressing(true);
-                snapshot = Some(SessionSnapshot::of(session));
+                let id = session.begin_compressing();
+                started = Some((SessionSnapshot::of(session), id));
             }
         }
     };
-    let Some(snapshot) = snapshot else {
+    let Some((snapshot, compress_id)) = started else {
         return;
+    };
+    let guard = CompressingGuard {
+        config: config.clone(),
+        id: compress_id,
     };
     let text = format!("{WORKING} Compressing the session.");
     crate::domain::ui_port::show!();
     crate::domain::ui_port::note(crate::domain::ui_port::Kind::Dim, &text);
     tokio::spawn(async move {
+        let _guard = guard;
         if let Err(err) = compress_session_inner(&config, Some(&snapshot)).await {
             warn!("Failed to compress the session: {err}");
-        }
-        if let Some(session) = config.conversation.write().session.as_mut()
-            && snapshot.matches(session)
-        {
-            session.set_compressing(false);
         }
     });
 }
@@ -894,7 +910,7 @@ pub(crate) async fn compress_code_session(
 
 #[cfg(test)]
 mod tests {
-    use super::summarize_for_compression;
+    use super::{CompressingGuard, SessionSnapshot, summarize_for_compression};
     use crate::domain::client::{Message, MessageContent, MessageRole, Model};
     use crate::domain::conversation::agents::AgentStore;
     use crate::infra::chat::{AppContext, Conversation};
@@ -958,5 +974,88 @@ mod tests {
             format!("{err:#}").contains("No client runtime configured"),
             "{err:#}"
         );
+    }
+
+    #[test]
+    fn compressing_guard_clears_after_commit_and_respects_newer_token() {
+        let context = AppContext::default();
+        let (snapshot, first_id) = {
+            let mut conv = context.conversation.write();
+            let mut session = conv.new_session(None);
+            session.messages_mut().push(Message::new(
+                MessageRole::User,
+                MessageContent::Text("turn 1 with enough text to shrink after summary".into()),
+            ));
+            session.messages_mut().push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text("reply 1 with enough text to shrink after summary".into()),
+            ));
+            session.messages_mut().push(Message::new(
+                MessageRole::User,
+                MessageContent::Text("turn 2".into()),
+            ));
+            let id = session.begin_compressing();
+            let snap = SessionSnapshot::of(&session);
+            conv.session = Some(session);
+            (snap, id)
+        };
+
+        let first_guard = CompressingGuard {
+            config: context.clone(),
+            id: first_id,
+        };
+
+        // Simulate a successful commit that advances compressed_up_to (making snapshot stale).
+        {
+            let mut conv = context.conversation.write();
+            let session = conv.session.as_mut().unwrap();
+            session.compress("<session_state>\n- DONE: t1\n</session_state>".into(), 1);
+            assert!(!snapshot.matches(session));
+            assert!(session.compressing());
+        }
+
+        drop(first_guard);
+        assert!(!context.conversation.read().is_compressing_session());
+
+        // Clearing messages keeps compressing active until the in-flight guard drops,
+        // and rejects commits via compress_gen. Replacing the session with another one
+        // having identical metadata is rejected via compressing_id, and a stale guard
+        // never clears the replacement session's compressing flag.
+        let (stale_id, replacement_id, replacement_snapshot) = {
+            let mut conv = context.conversation.write();
+            let session = conv.session.as_mut().unwrap();
+            let stale_id = session.begin_compressing();
+            let stale_snapshot = SessionSnapshot::of(session);
+            session.clear_messages();
+            assert!(session.compressing());
+            assert!(!stale_snapshot.matches(session));
+
+            let mut replacement = conv.new_session(None);
+            replacement.compress_gen = stale_snapshot.compress_gen;
+            replacement.compressed_up_to = stale_snapshot.compressed_up_to;
+            let replacement_id = replacement.begin_compressing();
+            assert_ne!(stale_id, replacement_id);
+            assert!(!stale_snapshot.matches(&replacement));
+            let replacement_snapshot = SessionSnapshot::of(&replacement);
+            conv.session = Some(replacement);
+            (stale_id, replacement_id, replacement_snapshot)
+        };
+
+        let stale_guard = CompressingGuard {
+            config: context.clone(),
+            id: stale_id,
+        };
+        drop(stale_guard);
+        assert!(context.conversation.read().is_compressing_session());
+        assert!(
+            replacement_snapshot.matches(context.conversation.read().session.as_ref().unwrap())
+        );
+
+        let replacement_guard = CompressingGuard {
+            config: context.clone(),
+            id: replacement_id,
+        };
+        drop(replacement_guard);
+        assert!(!context.conversation.read().is_compressing_session());
     }
 }
