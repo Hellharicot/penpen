@@ -280,7 +280,7 @@ fn is_built_in_program(program: &str) -> bool {
 
 pub(super) fn refused_program_message(program: &str) -> Reason {
     match program {
-        "sed" => "`sed` is not allowed here. Use `head`, `tail`, `nl`, `grep`, or `rg` to inspect specific lines.".into(),
+        "sed" => "`sed` is not allowed here. To read lines START..END with line numbers, use `nl -ba <file> | tail -n +START | head -n COUNT` (or `head`, `tail`, `grep`, `rg`).".into(),
         "awk" => "`awk` is not allowed here. Use `grep`, `rg`, `head`, `tail`, `sort`, or `uniq` instead.".into(),
         _ => match program.strip_suffix(':') {
             Some(base) if is_built_in_program(base) => format!(

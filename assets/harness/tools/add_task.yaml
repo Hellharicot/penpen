@@ -14,7 +14,7 @@ parameters:
       description: Concise description of the behavior and contract to implement.
     oracle:
       type: string
-      description: Command that succeeds (exit code 0) when the task behavior works, informed by the objective's examples, e.g. cargo test parser. Prefer a real runnable command or existing test suite target whose syntax is exact. Only the command itself.
+      description: Command that succeeds (exit code 0) when the task behavior works, informed by the objective's examples, e.g. cargo test parser. Prefer an existing runnable command or module test filter whose syntax is exact; focused tests accompany the task behavior rather than inventing a standalone regression test name. Only the command itself.
     depends_on:
       type: array
       items:

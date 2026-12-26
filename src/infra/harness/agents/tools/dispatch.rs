@@ -162,8 +162,22 @@ async fn eval_tool(
         crate::infra::harness::board::attempts::use_limits(&context.settings.harness_limits());
         crate::infra::harness::workspace::stamp::use_settings(&context.settings.harness.read());
         let output = match check_report(context, call, abort_signal).await {
-            Ok(None) => eval_control(call),
-            Ok(Some(refusal)) => refusal,
+            Ok((None, warnings)) => {
+                let mut result = eval_control(call);
+                if call.name == "add_task"
+                    && let Some(items) = result.get("warnings").and_then(|v| v.as_array())
+                {
+                    for item in items.iter().filter_map(|v| v.as_str()) {
+                        say!(Warning, "{item}");
+                        log_tool_event(context, "task_test_warning", call, item);
+                    }
+                }
+                if !warnings.is_empty() && result.is_object() {
+                    result["warnings"] = json!(warnings);
+                }
+                result
+            }
+            Ok((Some(refusal), _)) => refusal,
             Err(err) => error_output(&err),
         };
         return Some(output);

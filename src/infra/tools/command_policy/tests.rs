@@ -387,7 +387,7 @@ fn read_commands_find_penpen_and_error_hints() {
         ("git branch new", "only lists branches"),
         ("grep -R foo .", "use `-r` instead of `-R`"),
         ("grep -e -- -R .", "use `-r` instead of `-R`"),
-        ("sed -n '1,5p' a.txt", "Use `head`, `tail`, `nl`"),
+        ("sed -n '1,5p' a.txt", "nl -ba <file> | tail -n +START | head -n COUNT"),
         ("head: -n 5 a.txt", "Remove the trailing `:` to run `head`"),
         ("python3 -c 'print(1)'", "not allowed here"),
         ("find . -exec rm {} +", "runs commands"),

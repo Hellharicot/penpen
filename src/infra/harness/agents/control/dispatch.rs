@@ -86,6 +86,32 @@ fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> 
     }))
 }
 
+/// Non-blocking signal for tasks that look like standalone test/regression sweeps.
+pub(super) fn task_test_warning(title: &str, oracle: &str, validation_only: bool) -> Option<String> {
+    if validation_only {
+        return None;
+    }
+    let title_lc = title.trim().to_ascii_lowercase();
+    let oracle_lc = oracle.trim().to_ascii_lowercase();
+    let test_only_title = title_lc.starts_with("test:")
+        || title_lc.starts_with("test ")
+        || title_lc.starts_with("add test")
+        || title_lc.starts_with("add regression")
+        || title_lc.contains("regression coverage")
+        || title_lc.contains("regression test")
+        || (title_lc.contains("consolidate") && title_lc.contains("regression"));
+    let regression_oracle = oracle_lc.contains("_regression");
+    if test_only_title || regression_oracle {
+        return Some(
+            "Task looks like a standalone test or regression sweep; tests should accompany the \
+             behavior task they verify, and oracles should prefer existing runnable commands or \
+             module test filters."
+                .to_string(),
+        );
+    }
+    None
+}
+
 fn eval_add_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
     let text = |key: &str| arguments[key].as_str().unwrap_or_default().to_string();
     let list = |key: &str| -> Vec<String> {
@@ -111,9 +137,14 @@ fn eval_add_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
         validation_only,
         ..Default::default()
     };
+    let warning = task_test_warning(&task.title, &task.oracle, validation_only);
     let covers = task.covers.clone();
     let id = add_task(dir, &deliverable, task)?;
-    Ok(json!({"tool": "add_task", "task_id": id, "deliverable": deliverable, "covers": covers}))
+    let mut output = json!({"tool": "add_task", "task_id": id, "deliverable": deliverable, "covers": covers});
+    if let Some(warning) = warning {
+        output["warnings"] = json!([warning]);
+    }
+    Ok(output)
 }
 
 /// `escalate_user` and `request_info` block until `prompter` returns the user's answer.

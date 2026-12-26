@@ -157,6 +157,16 @@ pub fn add_followup_deliverable(
     add_deliverable_inner(actor, dir, deliverable, false)
 }
 
+fn parse_deliverable_commit_type(value: &str) -> Result<String> {
+    let commit_type = crate::domain::harness::commit::CommitType::parse(value)?;
+    if commit_type == crate::domain::harness::commit::CommitType::Test {
+        bail!(
+            "`type` cannot be `test`: tests accompany a deliverable rather than being one on their own"
+        );
+    }
+    Ok(commit_type.as_str().to_string())
+}
+
 fn add_deliverable_inner(
     actor: &Actor,
     dir: &Path,
@@ -172,9 +182,7 @@ fn add_deliverable_inner(
     }
     let commit_type = match deliverable.commit_type.trim() {
         "" => default_commit_type(),
-        value => crate::domain::harness::commit::CommitType::parse(value)?
-            .as_str()
-            .to_string(),
+        value => parse_deliverable_commit_type(value)?,
     };
     // The increment being planned, unless the harness gives one: agents cannot.
     let increment = match deliverable.increment.is_empty() {
@@ -242,9 +250,7 @@ pub fn update_deliverable(
         deliverable.explorations = clean_exploration_names(explorations)?;
     }
     if let Some(value) = change.commit_type.filter(|v| !v.trim().is_empty()) {
-        deliverable.commit_type = crate::domain::harness::commit::CommitType::parse(value.trim())?
-            .as_str()
-            .to_string();
+        deliverable.commit_type = parse_deliverable_commit_type(value.trim())?;
     }
     if let Some(scope) = change.scope {
         deliverable.scope = scope.trim().to_string();

@@ -48,17 +48,177 @@ pub(super) fn is_test_run(tool: &str, output: &Value) -> bool {
     tool == "run_oracle" && output["exit_code"].is_number()
 }
 
-/// An agent saying that a task is done is not enough. Returns why it is refused, if so.
+/// Line-count split between production and test files for a task diff.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TaskDiffStats {
+    pub prod_added: usize,
+    pub prod_deleted: usize,
+    pub test_added: usize,
+    pub test_deleted: usize,
+}
+
+impl TaskDiffStats {
+    pub(super) fn is_empty(&self) -> bool {
+        self.prod_added == 0
+            && self.prod_deleted == 0
+            && self.test_added == 0
+            && self.test_deleted == 0
+    }
+}
+
+const MAX_UNTRACKED_TELEMETRY_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(super) fn classify_numstat_z(
+    numstat: &str,
+    untracked_line_counts: &[(String, usize)],
+) -> TaskDiffStats {
+    let mut stats = TaskDiffStats::default();
+    let mut add = |path: &str, added: usize, deleted: usize| {
+        if crate::infra::harness::sandbox::test_scope::is_test_file(path) {
+            stats.test_added += added;
+            stats.test_deleted += deleted;
+        } else {
+            stats.prod_added += added;
+            stats.prod_deleted += deleted;
+        }
+    };
+    for entry in numstat.split('\0').filter(|e| !e.is_empty()) {
+        let mut parts = entry.splitn(3, '\t');
+        let (Some(a), Some(d), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(added), Ok(deleted)) = (a.parse::<usize>(), d.parse::<usize>()) else {
+            continue;
+        };
+        add(path, added, deleted);
+    }
+    for (path, lines) in untracked_line_counts {
+        add(path, *lines, 0);
+    }
+    stats
+}
+
+pub(super) fn task_diff_warnings(stats: &TaskDiffStats, commit_type: CommitType) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if stats.prod_added == 0
+        && stats.prod_deleted == 0
+        && stats.test_added > 0
+        && commit_type != CommitType::Test
+    {
+        warnings.push(format!(
+            "Task diff changes only test files (+{}/-{}) with commit type `{}`.",
+            stats.test_added,
+            stats.test_deleted,
+            commit_type.as_str()
+        ));
+    }
+    if stats.test_added >= 80 && stats.test_added > stats.prod_added.saturating_mul(3) {
+        warnings.push(format!(
+            "Large test addition: +{} test lines vs +{} production lines.",
+            stats.test_added, stats.prod_added
+        ));
+    }
+    if stats.test_deleted > stats.test_added {
+        warnings.push(format!(
+            "Net test lines deleted: +{} / -{} test lines.",
+            stats.test_added, stats.test_deleted
+        ));
+    }
+    warnings
+}
+
+fn count_text_lines(path: &std::path::Path) -> Option<usize> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_UNTRACKED_TELEMETRY_BYTES {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0u8; 8192];
+    let mut lines = 0usize;
+    let mut saw_byte = false;
+    let mut last_byte = b'\n';
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        if buf[..n].contains(&0) {
+            return None;
+        }
+        saw_byte = true;
+        lines += buf[..n].iter().filter(|&&b| b == b'\n').count();
+        last_byte = buf[n - 1];
+    }
+    if saw_byte && last_byte != b'\n' {
+        lines += 1;
+    }
+    Some(lines)
+}
+
+fn collect_task_diff_stats() -> Result<Option<TaskDiffStats>> {
+    let (ok, numstat, _) =
+        crate::infra::sys::git::git(&["diff", "--numstat", "--no-renames", "-z", "HEAD"])?;
+    if !ok {
+        return Ok(None);
+    }
+    let mut untracked = Vec::new();
+    let (ok_u, list, _) =
+        crate::infra::sys::git::git(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    if ok_u {
+        let root = repo_root()?;
+        for rel in list.split('\0').filter(|l| !l.is_empty()) {
+            if let Some(lines) = count_text_lines(&root.join(rel)) {
+                untracked.push((rel.to_string(), lines));
+            }
+        }
+    }
+    let stats = classify_numstat_z(&numstat, &untracked);
+    if stats.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(stats))
+}
+
+fn record_task_diff_telemetry(
+    context: &AppContext,
+    call: &ToolCall,
+    task_id: &str,
+    commit_type: CommitType,
+) -> Vec<String> {
+    let stats = match collect_task_diff_stats() {
+        Ok(Some(stats)) => stats,
+        _ => return Vec::new(),
+    };
+    let detail = json!({
+        "task_id": task_id,
+        "type": commit_type.as_str(),
+        "prod_added": stats.prod_added,
+        "prod_deleted": stats.prod_deleted,
+        "test_added": stats.test_added,
+        "test_deleted": stats.test_deleted,
+    })
+    .to_string();
+    log_tool_event(context, "task_diff_stats", call, &detail);
+    let warnings = task_diff_warnings(&stats, commit_type);
+    for warning in &warnings {
+        say!(Warning, "{task_id}: {warning}");
+        log_tool_event(context, "test_bloat_warning", call, warning);
+    }
+    warnings
+}
+
+/// An agent saying that a task is done is not enough. Returns `(refusal, warnings)`.
 pub(super) async fn check_report(
     context: &AppContext,
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
-) -> Result<Option<Value>> {
+) -> Result<(Option<Value>, Vec<String>)> {
     if call.name != "report_task" || str_argument(call, "status") != "done" {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     // Before running the tests for nothing.
-    CommitType::parse(str_argument(call, "type"))?;
+    let commit_type = CommitType::parse(str_argument(call, "type"))?;
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     if let Some(refusal) = check_scope(&task)? {
         let files = refusal["outside_outline"].to_string();
@@ -68,28 +228,31 @@ pub(super) async fn check_report(
             task.id
         );
         log_tool_event(context, "outside_outline", call, &files);
-        return Ok(Some(refusal));
+        return Ok((Some(refusal), Vec::new()));
     }
     let project = std::env::current_dir().context("Unable to read current directory")?;
     let settings = &context.settings;
     let refusal = verify_task(settings, &project, &task, abort_signal.clone()).await?;
-    if refusal.is_some() || approval(context) == AskBefore::Merge {
-        return Ok(refusal);
+    if refusal.is_some() {
+        return Ok((refusal, Vec::new()));
+    }
+    let warnings = record_task_diff_telemetry(context, call, &task.id, commit_type);
+    if approval(context) == AskBefore::Merge {
+        return Ok((None, warnings));
     }
     if !crate::infra::harness::workspace::git::is_git_dirty()? {
-        return Ok(None);
+        return Ok((None, warnings));
     }
     let mode = context.settings.auto_mode();
     if mode.auto_approves_commits() {
         say!(Dim, "Auto-approved ({}): commit {}.", mode.badge(), task.id);
         log_auto_approved(context, "commit", &task.id, mode);
-        return Ok(None);
+        return Ok((None, warnings));
     }
     let title = match str_argument(call, "title").trim() {
         "" => &task.title,
         title => title,
     };
-    let commit_type = CommitType::parse(str_argument(call, "type"))?;
     let dir = project_harness_dir()?;
     let message = conventional_subject(commit_type, &task_scope(&dir, &task), title);
     let decision = ask_commit(&context.settings, &repo_root()?, &message, true).await?;
@@ -102,27 +265,39 @@ pub(super) async fn check_report(
     match decision {
         CommitDecision::Commit {
             is_changed: false, ..
-        } => Ok(None),
+        } => Ok((None, warnings)),
         CommitDecision::Commit {
             is_changed: true, ..
         } => {
             say!(Next, "You changed files: checking again.");
             let refusal = verify_task(settings, &project, &task, abort_signal).await?;
-            Ok(refusal.map(|mut refusal| {
-                refusal["user"] = "The user also changed files: keep their changes.".into();
-                refusal
-            }))
+            let warnings = if refusal.is_none() {
+                record_task_diff_telemetry(context, call, &task.id, commit_type)
+            } else {
+                warnings
+            };
+            Ok((
+                refusal.map(|mut refusal| {
+                    refusal["user"] = "The user also changed files: keep their changes.".into();
+                    refusal
+                }),
+                warnings,
+            ))
         }
-        CommitDecision::SendBack(text) => Ok(Some(json!({
-            "error": "not committed: the user wants changes. Make them, then report again",
-            "user_feedback": text,
-        }))),
+        CommitDecision::SendBack(text) => Ok((
+            Some(json!({
+                "error": "not committed: the user wants changes. Make them, then report again",
+                "user_feedback": text,
+            })),
+            Vec::new(),
+        )),
         CommitDecision::Stop => {
             if let Some(signal) = abort_signal {
                 signal.set_ctrlc();
             }
-            Ok(Some(
-                json!({"error": "not committed: the user stopped here"}),
+            Ok((
+                Some(json!({"error": "not committed: the user stopped here"})),
+                Vec::new(),
             ))
         }
     }

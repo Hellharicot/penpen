@@ -1115,3 +1115,32 @@ fn update_task_rejects_empty_title_and_keeps_unchanged_superseded_dep_noop() {
     assert!(changed.is_empty(), "{changed:?}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn deliverable_rejects_test_commit_type() {
+    let dir = tmp_dir("deliverable-rejects-test-type");
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let test_deliverable = Deliverable {
+        commit_type: "test".into(),
+        ..deliverable("regression suite", &["OBJ-1"], &[])
+    };
+    let err = add_deliverable(&actor, &dir, test_deliverable)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot be `test`"), "{err}");
+
+    add_deliverable(&actor, &dir, deliverable("real feature", &["OBJ-1"], &[])).unwrap();
+    let err = update_deliverable(
+        &actor,
+        &dir,
+        "D-1",
+        super::DeliverableChange {
+            commit_type: Some("test".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("cannot be `test`"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}

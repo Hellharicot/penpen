@@ -970,3 +970,55 @@ fn auto_modes_enforce_test_yes_man_and_yolo_boundaries() {
         assert!(yolo_env["error"].is_null(), "{yolo_env}");
     });
 }
+
+#[test]
+fn task_diff_stats_and_warnings_flag_test_bloat() {
+    use super::checks::{classify_numstat_z, task_diff_warnings};
+    use crate::domain::harness::commit::CommitType;
+
+    let numstat = "10\t2\tsrc/ui/tui/input/keys.rs\0\
+                   120\t3\tsrc/ui/tui/input/tests.rs\0\
+                   -\t-\tassets/logo.png\0";
+    let stats = classify_numstat_z(numstat, &[("tests/café.rs".into(), 15)]);
+    assert_eq!(stats.prod_added, 10);
+    assert_eq!(stats.prod_deleted, 2);
+    assert_eq!(stats.test_added, 135);
+    assert_eq!(stats.test_deleted, 3);
+
+    let warnings = task_diff_warnings(&stats, CommitType::Feat);
+    assert!(
+        warnings.iter().any(|w| w.contains("Large test addition")),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings.iter().any(|w| w.contains("Net test lines deleted")),
+        "{warnings:?}"
+    );
+
+    let routine = classify_numstat_z(
+        "100\t50\tsrc/ui/tui/input/keys.rs\05\t5\tsrc/ui/tui/input/tests.rs\0",
+        &[],
+    );
+    assert!(task_diff_warnings(&routine, CommitType::Feat).is_empty());
+
+    let net_delete = classify_numstat_z(
+        "10\t0\tsrc/ui/tui/input/keys.rs\02\t10\tsrc/ui/tui/input/tests.rs\0",
+        &[],
+    );
+    assert!(
+        task_diff_warnings(&net_delete, CommitType::Feat)
+            .iter()
+            .any(|w| w.contains("Net test lines deleted"))
+    );
+
+    let test_only = classify_numstat_z("40\t0\tsrc/ui/tui/input/tests.rs\0", &[]);
+    assert!(
+        task_diff_warnings(&test_only, CommitType::Feat)
+            .iter()
+            .any(|w| w.contains("only test files"))
+    );
+    assert!(
+        task_diff_warnings(&test_only, CommitType::Test).is_empty(),
+        "explicit test commit type should not emit test-only warning"
+    );
+}

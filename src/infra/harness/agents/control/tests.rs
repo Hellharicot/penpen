@@ -853,3 +853,55 @@ fn add_task_rejects_non_boolean_validation_only() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn add_task_warns_on_regression_or_test_only_tasks() {
+    let dir = temp_dir("add-task-test-warning");
+    phase3_blackboard(&dir);
+    let mut prompter = ReplPrompter;
+
+    let normal = super::eval_control_tool_in(
+        &dir,
+        &mut prompter,
+        "add_task",
+        &serde_json::json!({
+            "deliverable": "D-1",
+            "title": "Add cursor shape tracking",
+            "oracle": "cargo test ui::tui::"
+        }),
+    )
+    .unwrap();
+    assert!(normal.get("warnings").is_none(), "{normal}");
+
+    let flagged = super::eval_control_tool_in(
+        &dir,
+        &mut prompter,
+        "add_task",
+        &serde_json::json!({
+            "deliverable": "D-1",
+            "title": "Add terminal cursor regression coverage",
+            "oracle": "cargo test terminal_cursor_shape_regressions"
+        }),
+    )
+    .unwrap();
+    assert!(
+        flagged["warnings"].as_array().is_some_and(|w| !w.is_empty()),
+        "{flagged}"
+    );
+
+    let validated = super::eval_control_tool_in(
+        &dir,
+        &mut prompter,
+        "add_task",
+        &serde_json::json!({
+            "deliverable": "D-1",
+            "title": "Add regression test check",
+            "oracle": "cargo test foo_regressions",
+            "validation_only": true
+        }),
+    )
+    .unwrap();
+    assert!(validated.get("warnings").is_none(), "{validated}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
