@@ -280,6 +280,7 @@ async fn build_deliverable(
             &format!("`{command}` exit {exit}"),
         );
         if result["exit_code"] == 0 {
+            super::trim::trim_deliverable(config, dir, &deliverable, abort_signal).await?;
             summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
             finish_deliverable(dir, id, false)?;
             note(

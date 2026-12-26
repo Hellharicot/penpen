@@ -162,6 +162,15 @@ impl Edit {
         }
     }
 
+    /// Project-relative path(s) touched by this edit.
+    pub fn target_paths(&self) -> Vec<&str> {
+        let mut paths = vec![self.target.name.as_str()];
+        if let Action::Move { to } = &self.action {
+            paths.push(to.name.as_str());
+        }
+        paths
+    }
+
     /// One line, then the changes if there are some to show.
     pub fn describe(&self) -> Result<Vec<String>> {
         let name = &self.target.name;

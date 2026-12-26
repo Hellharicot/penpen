@@ -27,7 +27,7 @@ type SubagentFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64, f64)>> + Send + 'a>,
 >;
 
-pub(super) fn run_subagent_session_with_abort<'a>(
+pub(crate) fn run_subagent_session_with_abort<'a>(
     config: &'a AppContext,
     role: &'a str,
     session_name: &'a str,

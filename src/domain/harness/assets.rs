@@ -21,6 +21,7 @@ harness_asset!(AGENT_CARD_PLANNER, "agents/PenPlan/agent_card.yaml");
 harness_asset!(AGENT_CARD_REVIEWER, "agents/PenCare/agent_card.yaml");
 harness_asset!(AGENT_CARD_SPECIFIER, "agents/PenSpecs/agent_card.yaml");
 harness_asset!(AGENT_CARD_TESTER, "agents/PenTest/agent_card.yaml");
+harness_asset!(AGENT_CARD_TRIMMER, "agents/PenTrim/agent_card.yaml");
 
 harness_asset!(MESSAGES_AUDITOR, "agents/PenCheck/messages.md");
 harness_asset!(MESSAGES_BACKLOGGER, "agents/PenShip/messages.md");
@@ -33,6 +34,7 @@ harness_asset!(MESSAGES_PLANNER, "agents/PenPlan/messages.md");
 harness_asset!(MESSAGES_REVIEWER, "agents/PenCare/messages.md");
 harness_asset!(MESSAGES_SPECIFIER, "agents/PenSpecs/messages.md");
 harness_asset!(MESSAGES_TESTER, "agents/PenTest/messages.md");
+harness_asset!(MESSAGES_TRIMMER, "agents/PenTrim/messages.md");
 
 pub fn agent_card(role: &str) -> Option<&'static str> {
     match role {
@@ -47,6 +49,7 @@ pub fn agent_card(role: &str) -> Option<&'static str> {
         "PenCare" => Some(AGENT_CARD_REVIEWER),
         "PenSpecs" => Some(AGENT_CARD_SPECIFIER),
         "PenTest" => Some(AGENT_CARD_TESTER),
+        "PenTrim" => Some(AGENT_CARD_TRIMMER),
         _ => None,
     }
 }
@@ -64,6 +67,7 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
         "PenCare" => Some(MESSAGES_REVIEWER),
         "PenSpecs" => Some(MESSAGES_SPECIFIER),
         "PenTest" => Some(MESSAGES_TESTER),
+        "PenTrim" => Some(MESSAGES_TRIMMER),
         _ => None,
     }
 }
@@ -425,6 +429,9 @@ const TESTER_TOOLS: &[&str] = &[
     "request_info",
 ];
 
+// Strictly test-only trimming after deliverable acceptance.
+const TRIMMER_TOOLS: &[&str] = &["run_read", "edit_file", "delete_file", "run_oracle"];
+
 pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
     match role {
         "PenSpecs" => SPECIFIER_TOOLS,
@@ -438,6 +445,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
         "PenFix" => FIXER_TOOLS,
         "PenCare" => REVIEWER_TOOLS,
         "PenTest" => TESTER_TOOLS,
+        "PenTrim" => TRIMMER_TOOLS,
         _ => &[],
     }
 }
@@ -601,16 +609,24 @@ mod tests {
                     "PenFix",
                     "PenCare",
                     "PenTest",
+                    "PenTrim",
                 ],
             ),
             ("run_write", &["PenDev"]),
-            ("edit_file", &["PenDev", "PenTest"]),
+            ("edit_file", &["PenDev", "PenTest", "PenTrim"]),
             ("write_file", &["PenDev", "PenTest"]),
             ("move_file", &["PenDev"]),
-            ("delete_file", &["PenDev"]),
+            ("delete_file", &["PenDev", "PenTrim"]),
             (
                 "run_oracle",
-                &["PenDev", "PenCheck", "PenTest", "PenFix", "PenCare"],
+                &[
+                    "PenDev",
+                    "PenCheck",
+                    "PenTest",
+                    "PenFix",
+                    "PenCare",
+                    "PenTrim",
+                ],
             ),
             ("get_git_diff", &["PenCare", "PenFix"]),
             ("web_search", &["PenSearch"]),
@@ -646,7 +662,11 @@ mod tests {
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"read_architecture");
-            assert_eq!(has, role != "PenCheck", "read_architecture for {role}");
+            assert_eq!(
+                has,
+                !matches!(role, "PenCheck" | "PenTrim"),
+                "read_architecture for {role}"
+            );
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"write_architecture");

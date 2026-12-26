@@ -21,6 +21,7 @@ mod review;
 mod task;
 #[cfg(test)]
 mod tests;
+mod trim;
 mod turn;
 
 #[cfg(test)]

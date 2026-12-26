@@ -44,6 +44,14 @@ pub(super) async fn edit(
     }
     let project = context.project()?;
     let edit = Edit::prepare(&project, &call.name, &call.arguments)?;
+    if current_pilot(context).as_deref() == Some("PenTrim")
+        && !edit
+            .target_paths()
+            .into_iter()
+            .all(crate::infra::harness::sandbox::test_scope::is_test_file)
+    {
+        bail!("PenTrim may only edit or delete test files.");
+    }
     let refusal = match &context.editor {
         Some(editor) => ask_editor(editor, edit.proposal(), abort_signal.as_ref()).await,
         None => {

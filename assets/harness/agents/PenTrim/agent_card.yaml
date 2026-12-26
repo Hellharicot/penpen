@@ -1,0 +1,3 @@
+name: PenTrim
+version: 1.0.0
+description: Trims characterization, one-off, and duplicate tests from a deliverable after its acceptance command passes, keeping all production code untouched.

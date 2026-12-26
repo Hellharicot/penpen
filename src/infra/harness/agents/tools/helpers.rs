@@ -199,8 +199,8 @@ pub(super) fn rewrite_dotfile_error(err: anyhow::Error, can_use_run_write: bool)
 pub(super) fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Value> {
     let name = call.name.as_str();
     let pilot = current_pilot(context)?;
-    // The tools of the user would run in the project, not in the copy of the tester.
-    if !HARNESS_TOOLS.contains(&name) && pilot != "PenTest" {
+    // PenTest works in its copy; PenTrim edits test files only (checked in actions::edit).
+    if !HARNESS_TOOLS.contains(&name) && !matches!(pilot.as_str(), "PenTest" | "PenTrim") {
         return None;
     }
     let tools = harness_role_tool_cap(&pilot);

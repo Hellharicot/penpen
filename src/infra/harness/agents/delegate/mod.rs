@@ -17,4 +17,4 @@ pub use self::eval::eval_delegate_tool;
 #[cfg(test)]
 pub use self::prompt::build_delegate_user_message;
 pub(crate) use self::prompt::{build_subagent_system_prompt, is_delegate_tool, note_interruption};
-pub(crate) use self::session::run_subagent_session_inner;
+pub(crate) use self::session::{run_subagent_session_inner, run_subagent_session_with_abort};
