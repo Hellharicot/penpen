@@ -676,7 +676,7 @@ fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
             MessageRole::User,
             MessageContent::Text(format!("question {i}")),
         ));
-        let output = serde_json::Value::String(format!("output of turn {i}"));
+        let output = serde_json::Value::String(format!("output of turn {i} {}", "x".repeat(120)));
         let call = ToolCall::new(format!("tool_{i}"), serde_json::json!({}), None);
         let tool_calls =
             MessageContentToolCalls::new(vec![ToolResult::new(call, output)], String::new());
@@ -710,7 +710,7 @@ fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
         } else {
             assert_eq!(
                 output,
-                format!("output of turn {i}"),
+                format!("output of turn {i} {}", "x".repeat(120)),
                 "recent turn {i} must keep its real output"
             );
         }

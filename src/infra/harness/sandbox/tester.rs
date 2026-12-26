@@ -194,6 +194,7 @@ fn acquire_work_dir(base: &Path, id: &str) -> Result<(PathBuf, Option<File>)> {
     let lock_path = base.join(format!("work-{id}.lock"));
     let lock = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&lock_path)

@@ -146,11 +146,21 @@ impl Session {
     }
 }
 
-/// Masks the outputs of tool results that sit before the `keep_last_n`-th
-/// `User` message from the end, so old (potentially huge) tool outputs are
-/// not re-sent to the model on every turn.
+/// Masks the outputs of old tool results before sending requests (without
+/// mutating stored session history), so huge tool outputs are not re-sent on
+/// every turn or round.
 ///
-/// `keep_last_n == 0` disables masking entirely: nothing is masked.
+/// Combines two monotonic rules (taking the furthest cutoff index):
+/// - **Turn-based**: masks tool results before the `keep_last_n`-th `User`
+///   message from the end.
+/// - **Round-based (prefix-cache friendly)**: within multi-round tool loops
+///   (including a single-`User` turn), keeps at least the last `keep_last_n`
+///   tool-call messages unmasked and advances the cutoff only in discrete steps
+///   of `keep_last_n` so consecutive rounds share an identical prefix.
+///
+/// Outputs whose JSON representation is not strictly longer than the masked
+/// placeholder are kept verbatim (avoiding token inflation and ensuring
+/// idempotence). `keep_last_n == 0` disables masking entirely.
 pub fn mask_old_tool_outputs(messages: &mut [Message], keep_last_n: usize) {
     if keep_last_n == 0 {
         return;
@@ -162,23 +172,57 @@ pub fn mask_old_tool_outputs(messages: &mut [Message], keep_last_n: usize) {
         .filter(|(_, m)| m.role == MessageRole::User)
         .map(|(i, _)| i)
         .collect();
+    let user_threshold = if user_indices.len() >= keep_last_n {
+        user_indices[user_indices.len() - keep_last_n]
+    } else {
+        0
+    };
 
-    if user_indices.len() < keep_last_n {
-        return;
-    }
-    let threshold = user_indices[user_indices.len() - keep_last_n];
+    let tool_round_indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            matches!(
+                &m.content,
+                MessageContent::ToolCalls(tc) if !tc.tool_results.is_empty()
+            )
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let round_threshold = if tool_round_indices.len() >= keep_last_n.saturating_mul(2) {
+        let excess = tool_round_indices.len() - keep_last_n;
+        let masked_rounds = (excess / keep_last_n) * keep_last_n;
+        tool_round_indices[masked_rounds]
+    } else {
+        0
+    };
+
+    let threshold = user_threshold.max(round_threshold);
 
     for message in messages.iter_mut().take(threshold) {
         if let MessageContent::ToolCalls(tc) = &mut message.content {
             for result in tc.tool_results.iter_mut() {
-                let output_before = result.output.to_string();
-                result.output = serde_json::Value::String(format!(
-                    "[MASKED: output of {}, {} chars — re-run with line ranges if needed]",
-                    result.call.name,
-                    output_before.len()
-                ));
+                mask_tool_result(result);
             }
         }
+    }
+}
+
+fn mask_tool_result(result: &mut crate::domain::client::ToolResult) {
+    if result.output.as_str().is_some_and(|s| {
+        s.starts_with("[MASKED: output of ")
+            && s.ends_with(" — re-run with line ranges if needed]")
+    }) {
+        return;
+    }
+    let output_before = result.output.to_string();
+    let placeholder = serde_json::Value::String(format!(
+        "[MASKED: output of {}, {} chars — re-run with line ranges if needed]",
+        result.call.name,
+        output_before.len()
+    ));
+    if output_before.len() > placeholder.to_string().len() {
+        result.output = placeholder;
     }
 }
 
@@ -206,7 +250,7 @@ mod tests {
                 MessageRole::User,
                 MessageContent::Text(format!("question {i}")),
             ));
-            let output = Value::String("x".repeat(i + 1));
+            let output = Value::String("x".repeat(120 + i));
             let call = ToolCall::new(format!("tool_{i}"), serde_json::json!({}), None);
             let tool_calls =
                 MessageContentToolCalls::new(vec![ToolResult::new(call, output)], String::new());
@@ -243,11 +287,11 @@ mod tests {
         let outputs = tool_outputs(&masked);
         assert_eq!(outputs.len(), 8);
         for (i, output) in outputs.iter().enumerate().take(6) {
-            let original = Value::String("x".repeat(i + 1));
+            let original = Value::String("x".repeat(120 + i));
             assert_eq!(*output, expected_masked(&format!("tool_{i}"), &original));
         }
-        assert_eq!(outputs[6], Value::String("x".repeat(7)));
-        assert_eq!(outputs[7], Value::String("x".repeat(8)));
+        assert_eq!(outputs[6], Value::String("x".repeat(126)));
+        assert_eq!(outputs[7], Value::String("x".repeat(127)));
     }
 
     #[test]
@@ -257,7 +301,7 @@ mod tests {
             let masked = session.masked_for_send(keep);
             let outputs = tool_outputs(&masked);
             for (i, output) in outputs.iter().enumerate() {
-                assert_eq!(*output, Value::String("x".repeat(i + 1)));
+                assert_eq!(*output, Value::String("x".repeat(120 + i)));
             }
         }
     }
@@ -269,8 +313,87 @@ mod tests {
         let outputs = tool_outputs(&masked);
         assert_eq!(outputs.len(), 8);
         for (i, output) in outputs.iter().enumerate() {
-            assert_eq!(*output, Value::String("x".repeat(i + 1)));
+            assert_eq!(*output, Value::String("x".repeat(120 + i)));
         }
+    }
+
+    #[test]
+    fn skips_short_tool_outputs_and_is_idempotent() {
+        let mut session = Session::default();
+        let short = Value::String("ok".into());
+        let long = Value::String("y".repeat(200));
+        session.messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("u0".into()),
+        ));
+        session.messages.push(Message::new(
+            MessageRole::Tool,
+            MessageContent::ToolCalls(MessageContentToolCalls::new(
+                vec![
+                    ToolResult::new(
+                        ToolCall::new("short".into(), serde_json::json!({}), None),
+                        short.clone(),
+                    ),
+                    ToolResult::new(
+                        ToolCall::new("long".into(), serde_json::json!({}), None),
+                        long.clone(),
+                    ),
+                ],
+                String::new(),
+            )),
+        ));
+        session.messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("u1".into()),
+        ));
+        let mut once = session.masked_for_send(1);
+        let MessageContent::ToolCalls(tc) = &once[1].content else {
+            panic!("expected tool calls");
+        };
+        assert_eq!(tc.tool_results[0].output, short);
+        assert_eq!(tc.tool_results[1].output, expected_masked("long", &long));
+
+        let before_second = serde_json::to_string(&once).unwrap();
+        mask_old_tool_outputs(&mut once, 1);
+        assert_eq!(serde_json::to_string(&once).unwrap(), before_second);
+    }
+
+    #[test]
+    fn masks_single_user_tool_rounds_in_cache_preserving_steps() {
+        let mut session = Session::default();
+        session.messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("long single-turn audit".into()),
+        ));
+        let masked_count_at = |s: &Session| {
+            let masked = s.masked_for_send(6);
+            tool_outputs(&masked)
+                .iter()
+                .filter(|v| v.as_str().is_some_and(|s| s.starts_with("[MASKED:")))
+                .count()
+        };
+        let mut prev_masked = 0;
+        let mut expected = vec![];
+        for r in 1..=20 {
+            let output = Value::String(format!("round-{r}-{}", "z".repeat(200)));
+            let call = ToolCall::new(format!("tool_{r}"), serde_json::json!({}), None);
+            session.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::ToolCalls(MessageContentToolCalls::new(
+                    vec![ToolResult::new(call, output)],
+                    String::new(),
+                )),
+            ));
+            let count = masked_count_at(&session);
+            assert!(count >= prev_masked, "cutoff must never move backward");
+            prev_masked = count;
+            expected.push(count);
+        }
+        // Rounds 1..=11: 0 masked; 12..=17: 6 masked; 18..=20: 12 masked.
+        assert_eq!(
+            expected,
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6, 6, 6, 6, 6, 12, 12, 12]
+        );
     }
 
     #[test]

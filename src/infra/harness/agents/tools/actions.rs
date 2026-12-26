@@ -157,60 +157,6 @@ fn manifest_denies_unsafe(path: &Path) -> bool {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::rust_harness_warning_for;
-    use std::fs;
-
-    #[test]
-    fn warns_on_new_path_shim_and_denied_unsafe_only() {
-        let dir = std::env::temp_dir().join(format!("penpen-tester-warn-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("member/tests")).unwrap();
-        fs::write(dir.join("Cargo.toml"), "[lints.rust]\nunsafe_code = \"deny\"\n").unwrap();
-
-        let warn = rust_harness_warning_for(
-            &dir,
-            "tests/review.rs",
-            "",
-            "#[ path = \"../src/foo.rs\"]\nmod foo;\nunsafe { fork(); }\n",
-        )
-        .unwrap();
-        assert!(warn.contains("#[path"), "{warn}");
-        assert!(warn.contains("unsafe_code"), "{warn}");
-
-        assert!(
-            rust_harness_warning_for(
-                &dir,
-                "tests/review.rs",
-                "unsafe { existing(); }\n",
-                "unsafe { existing(); }\n"
-            )
-            .is_none()
-        );
-        assert!(
-            rust_harness_warning_for(&dir, "tests/review.rs", "", "// unsafe comment\nfn ok() {}\n")
-                .is_none()
-        );
-
-        fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = [\"member\"]\n").unwrap();
-        assert!(
-            rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { allowed(); }\n")
-                .is_none()
-        );
-        fs::write(
-            dir.join("member/Cargo.toml"),
-            "[lints.rust]\nunsafe_code = \"forbid\"\n",
-        )
-        .unwrap();
-        let member_warn =
-            rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { denied(); }\n")
-                .unwrap();
-        assert!(member_warn.contains("unsafe_code"), "{member_warn}");
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
-
 /// Shows a change. Asks too if the user wants to check each of them, or if Git could not undo
 /// it. Returns the refusal, if any.
 async fn ask_change(
@@ -588,5 +534,59 @@ async fn ask_authorization(
         Ok(Some(1)) => None,
         Ok(Some(2)) => Some(ask_comment().await),
         _ => Some(json!({"error": REFUSED})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rust_harness_warning_for;
+    use std::fs;
+
+    #[test]
+    fn warns_on_new_path_shim_and_denied_unsafe_only() {
+        let dir = std::env::temp_dir().join(format!("penpen-tester-warn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("member/tests")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[lints.rust]\nunsafe_code = \"deny\"\n").unwrap();
+
+        let warn = rust_harness_warning_for(
+            &dir,
+            "tests/review.rs",
+            "",
+            "#[ path = \"../src/foo.rs\"]\nmod foo;\nunsafe { fork(); }\n",
+        )
+        .unwrap();
+        assert!(warn.contains("#[path"), "{warn}");
+        assert!(warn.contains("unsafe_code"), "{warn}");
+
+        assert!(
+            rust_harness_warning_for(
+                &dir,
+                "tests/review.rs",
+                "unsafe { existing(); }\n",
+                "unsafe { existing(); }\n"
+            )
+            .is_none()
+        );
+        assert!(
+            rust_harness_warning_for(&dir, "tests/review.rs", "", "// unsafe comment\nfn ok() {}\n")
+                .is_none()
+        );
+
+        fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = [\"member\"]\n").unwrap();
+        assert!(
+            rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { allowed(); }\n")
+                .is_none()
+        );
+        fs::write(
+            dir.join("member/Cargo.toml"),
+            "[lints.rust]\nunsafe_code = \"forbid\"\n",
+        )
+        .unwrap();
+        let member_warn =
+            rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { denied(); }\n")
+                .unwrap();
+        assert!(member_warn.contains("unsafe_code"), "{member_warn}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

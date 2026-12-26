@@ -913,7 +913,10 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
         ));
         let call = ToolCall::new(format!("tool_{i}"), json!({}), None);
         let tool_calls = MessageContentToolCalls::new(
-            vec![ToolResult::new(call, Value::String(format!("output {i}")))],
+            vec![ToolResult::new(
+                call,
+                Value::String(format!("output {i} {}", "x".repeat(120))),
+            )],
             String::new(),
         );
         session.messages_mut().push(Message::new(
@@ -959,7 +962,7 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
         } else {
             assert_eq!(
                 *output,
-                format!("\"output {}\"", i),
+                format!("\"output {} {}\"", i, "x".repeat(120)),
                 "turn {i} should keep its output"
             );
         }

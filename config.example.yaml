@@ -91,10 +91,11 @@ tools:
   enabled: true
   use: null                       # Outside of agents. Tools and toolkits, e.g. read,web_search
   max_output_chars: 12000         # What a tool gives beyond this is cut
-  # Replaces tool outputs older than the last N `User` messages with a short placeholder
-  # before sending requests (without modifying stored session history). Applies to both
-  # CHAT and CODE modes. Note: counts `User` messages, not tool rounds, so it does not
-  # mask older rounds within a single multi-round tool loop. `0` disables masking.
+  # Replaces old tool outputs with a short placeholder before sending requests (without
+  # modifying stored session history), for both CHAT and CODE modes. Applies both by `User`
+  # turns (older than the last N `User` messages) and within multi-round tool loops (keeps
+  # at least the last N tool rounds and advances in steps of N to preserve prompt caching).
+  # Outputs not longer than the placeholder are kept verbatim. `0` disables masking.
   keep_last_turns: 6
 
 # ---- What is kept of your conversations ----
