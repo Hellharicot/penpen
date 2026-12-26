@@ -5,11 +5,14 @@ use crate::domain::config::settings::AskBefore;
 use crate::domain::harness::decision::Decision as CommitDecision;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
+use crate::infra::harness::agents::control::parse_reported_tests;
 use crate::infra::harness::agents::outline::check_scope;
 use crate::infra::harness::board::backlog::read_task;
+use crate::infra::harness::board::run::{ReportedTest, TestKind};
 use crate::infra::harness::board::state::load_state;
 use crate::infra::harness::runtime::approval::ask_commit;
 use crate::infra::harness::sandbox::oracle::verify_task;
+use crate::infra::harness::sandbox::test_scope::is_test_file;
 use crate::infra::harness::workspace::commit::task_scope;
 use crate::infra::harness::workspace::git::{CommitType, conventional_subject, repo_root};
 use crate::infra::harness::workspace::project::project_harness_dir;
@@ -74,7 +77,7 @@ pub(super) fn classify_numstat_z(
 ) -> TaskDiffStats {
     let mut stats = TaskDiffStats::default();
     let mut add = |path: &str, added: usize, deleted: usize| {
-        if crate::infra::harness::sandbox::test_scope::is_test_file(path) {
+        if is_test_file(path) {
             stats.test_added += added;
             stats.test_deleted += deleted;
         } else {
@@ -110,12 +113,6 @@ pub(super) fn task_diff_warnings(stats: &TaskDiffStats, commit_type: CommitType)
             stats.test_added,
             stats.test_deleted,
             commit_type.as_str()
-        ));
-    }
-    if stats.test_added >= 80 && stats.test_added > stats.prod_added.saturating_mul(3) {
-        warnings.push(format!(
-            "Large test addition: +{} test lines vs +{} production lines.",
-            stats.test_added, stats.prod_added
         ));
     }
     if stats.test_deleted > stats.test_added {
@@ -185,22 +182,41 @@ fn record_task_diff_telemetry(
     call: &ToolCall,
     task_id: &str,
     commit_type: CommitType,
+    reported_tests: &[ReportedTest],
 ) -> Vec<String> {
-    let stats = match collect_task_diff_stats() {
-        Ok(Some(stats)) => stats,
-        _ => return Vec::new(),
-    };
-    let detail = json!({
-        "task_id": task_id,
-        "type": commit_type.as_str(),
-        "prod_added": stats.prod_added,
-        "prod_deleted": stats.prod_deleted,
-        "test_added": stats.test_added,
-        "test_deleted": stats.test_deleted,
-    })
-    .to_string();
-    log_tool_event(context, "task_diff_stats", call, &detail);
-    let warnings = task_diff_warnings(&stats, commit_type);
+    let mut warnings = Vec::new();
+    let one_off_count = reported_tests
+        .iter()
+        .filter(|t| t.kind == TestKind::OneOff)
+        .count();
+    if one_off_count > 0 {
+        warnings.push(format!(
+            "Reported {one_off_count} `one_off` test(s): transient checks belong in the oracle and should be removed before merge."
+        ));
+    }
+    if let Ok(Some(stats)) = collect_task_diff_stats() {
+        let mut detail = json!({
+            "task_id": task_id,
+            "type": commit_type.as_str(),
+            "prod_added": stats.prod_added,
+            "prod_deleted": stats.prod_deleted,
+            "test_added": stats.test_added,
+            "test_deleted": stats.test_deleted,
+        });
+        if !reported_tests.is_empty() {
+            let count = |kind: TestKind| {
+                reported_tests.iter().filter(|t| t.kind == kind).count()
+            };
+            detail["classified_tests"] = json!({
+                "spec_or_bugfix": count(TestKind::SpecOrBugfix),
+                "characterization": count(TestKind::Characterization),
+                "architecture": count(TestKind::Architecture),
+                "one_off": one_off_count,
+            });
+        }
+        log_tool_event(context, "task_diff_stats", call, &detail.to_string());
+        warnings.extend(task_diff_warnings(&stats, commit_type));
+    }
     for warning in &warnings {
         say!(Warning, "{task_id}: {warning}");
         log_tool_event(context, "test_bloat_warning", call, warning);
@@ -219,6 +235,7 @@ pub(super) async fn check_report(
     }
     // Before running the tests for nothing.
     let commit_type = CommitType::parse(str_argument(call, "type"))?;
+    let reported_tests = parse_reported_tests(&call.arguments, true)?;
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     if let Some(refusal) = check_scope(&task)? {
         let files = refusal["outside_outline"].to_string();
@@ -236,7 +253,8 @@ pub(super) async fn check_report(
     if refusal.is_some() {
         return Ok((refusal, Vec::new()));
     }
-    let warnings = record_task_diff_telemetry(context, call, &task.id, commit_type);
+    let warnings =
+        record_task_diff_telemetry(context, call, &task.id, commit_type, &reported_tests);
     if approval(context) == AskBefore::Merge {
         return Ok((None, warnings));
     }
@@ -272,7 +290,7 @@ pub(super) async fn check_report(
             say!(Next, "You changed files: checking again.");
             let refusal = verify_task(settings, &project, &task, abort_signal).await?;
             let warnings = if refusal.is_none() {
-                record_task_diff_telemetry(context, call, &task.id, commit_type)
+                record_task_diff_telemetry(context, call, &task.id, commit_type, &reported_tests)
             } else {
                 warnings
             };

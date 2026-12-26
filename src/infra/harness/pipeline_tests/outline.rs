@@ -67,7 +67,7 @@ fn outline(task_id: &str, files: &[&str], body: &str) -> Option<(&'static str, V
 
 fn done(task_id: &str) -> Option<(&'static str, Value)> {
     let arguments = json!({
-        "task_id": task_id, "status": "done", "type": "feat", "title": "change", "summary": "x",
+        "task_id": task_id, "status": "done", "type": "feat", "title": "change", "summary": "x", "tests": [],
     });
     Some(("report_task", arguments))
 }

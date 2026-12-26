@@ -21,4 +21,4 @@ pub use self::phases::{
 pub use self::review::settle_final_defects;
 #[cfg(test)]
 pub use self::tasks::report_task;
-pub use self::types::is_control_tool;
+pub use self::types::{is_control_tool, parse_reported_tests};

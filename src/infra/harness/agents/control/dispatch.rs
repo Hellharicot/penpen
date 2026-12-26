@@ -54,6 +54,8 @@ fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> 
     let commit_type = arguments["type"].as_str().unwrap_or_default();
     let title = arguments["title"].as_str().unwrap_or_default();
     let missing_scope = arguments["missing_scope"].as_str().unwrap_or_default();
+    let is_done_status = super::types::TaskStatus::parse(status)? == TaskStatus::Done;
+    let tests = super::types::parse_reported_tests(arguments, is_done_status)?;
     let mut summary = summary.to_string();
     let misses_scope = status == "blocked" && !missing_scope.trim().is_empty();
     if misses_scope {
@@ -75,7 +77,25 @@ fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> 
             "next": "End your turn: the outline is completed, then you go on with it.",
         }));
     }
-    let report = report_task(dir, task_id, status, commit_type, title, &summary)?;
+    let is_done = is_done_status
+        && super::types::is_valid_task_id(task_id)
+        && crate::infra::harness::workspace::git::CommitType::parse(commit_type).is_ok();
+    let previous_tests = if is_done {
+        let prev = crate::infra::harness::board::run::task_run(dir, task_id)?.tests;
+        crate::infra::harness::board::run::set_task_tests(dir, task_id, tests)?;
+        Some(prev)
+    } else {
+        None
+    };
+    let report = match report_task(dir, task_id, status, commit_type, title, &summary) {
+        Ok(report) => report,
+        Err(err) => {
+            if let Some(prev) = previous_tests {
+                let _ = crate::infra::harness::board::run::set_task_tests(dir, task_id, prev);
+            }
+            return Err(err);
+        }
+    };
     Ok(json!({
         "tool": "report_task",
         "task_id": report.task_id,

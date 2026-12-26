@@ -1,4 +1,4 @@
-use super::types::{Outline, TaskRun, TaskStatus, id_number, load, save};
+use super::types::{Outline, ReportedTest, TaskRun, TaskStatus, id_number, load, save};
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -108,4 +108,9 @@ pub fn set_lead_notes(dir: &Path, task_id: &str, notes: &str) -> Result<()> {
     update(dir, task_id, |task| {
         task.lead_notes = notes.trim().to_string()
     })
+}
+
+/// Records the tests declared when reporting a task done (replacing any previous report).
+pub fn set_task_tests(dir: &Path, task_id: &str, tests: Vec<ReportedTest>) -> Result<()> {
+    update(dir, task_id, |task| task.tests = tests)
 }

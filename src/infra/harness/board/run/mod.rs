@@ -21,6 +21,9 @@ pub use self::deliverables::{
 pub use self::deliverables::{build_and_approve, start_deliverable};
 pub use self::tasks::{
     allocate_task_id, load_runs, record, record_approval, save_outline, set_lead_notes, set_status,
-    supersede_task, task_run,
+    set_task_tests, supersede_task, task_run,
 };
-pub use self::types::{DeliverableRun, DeliverableStatus, Outline, RUN_FILE, TaskRun, TaskStatus};
+pub use self::types::{
+    DeliverableRun, DeliverableStatus, Outline, RUN_FILE, ReportedTest, TaskRun, TaskStatus,
+    TestKind,
+};

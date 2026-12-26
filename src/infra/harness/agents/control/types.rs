@@ -68,6 +68,75 @@ pub(super) fn list_argument(arguments: &Value, key: &str) -> Vec<String> {
     items.filter_map(|v| v.as_str().map(String::from)).collect()
 }
 
+/// Parses the `tests` array passed to `report_task` (required when `require_present` is true,
+/// i.e. when `status` is `done`).
+pub fn parse_reported_tests(
+    arguments: &Value,
+    require_present: bool,
+) -> Result<Vec<crate::infra::harness::board::run::ReportedTest>> {
+    use crate::infra::harness::board::run::{ReportedTest, TestKind};
+    let Some(raw) = arguments.get("tests") else {
+        if require_present {
+            anyhow::bail!(
+                "`tests` is required for `report_task` when `status` is `done` (pass `[]` if no test was added or updated)"
+            );
+        }
+        return Ok(Vec::new());
+    };
+    if raw.is_null() {
+        if require_present {
+            anyhow::bail!(
+                "`tests` is required for `report_task` when `status` is `done` (pass `[]` if no test was added or updated)"
+            );
+        }
+        return Ok(Vec::new());
+    }
+    let items = raw
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("`tests` for `report_task` must be an array"))?;
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let obj = item.as_object().ok_or_else(|| {
+            anyhow::anyhow!("`tests[{idx}]` for `report_task` must be an object")
+        })?;
+        let file = obj
+            .get("file")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                anyhow::anyhow!("`tests[{idx}].file` for `report_task` must be a non-empty string")
+            })?
+            .to_string();
+        let kind_raw = obj
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                anyhow::anyhow!("`tests[{idx}].kind` for `report_task` must be a string")
+            })?;
+        let kind = TestKind::parse(kind_raw)?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let note = obj
+            .get("note")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        out.push(ReportedTest {
+            file,
+            name,
+            kind,
+            note,
+        });
+    }
+    Ok(out)
+}
+
 /// What a review found against an objective of the deliverable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Defect {

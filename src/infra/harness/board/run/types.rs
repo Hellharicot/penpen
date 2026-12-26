@@ -57,6 +57,45 @@ pub struct Outline {
     pub commit: String,
 }
 
+/// Axis-C classification of a test added or updated by a task (TDD relation to the change).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestKind {
+    /// Fails before the task change (or targets a new API) and passes after.
+    SpecOrBugfix,
+    /// Compiles and passes already before the change; guards existing behavior during work.
+    Characterization,
+    /// Permanent structural or architectural invariant of the repository.
+    Architecture,
+    /// Transient check for a task (rename, migration); run via oracle/temp script, not shipped.
+    OneOff,
+}
+
+impl TestKind {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim() {
+            "spec_or_bugfix" => Ok(Self::SpecOrBugfix),
+            "characterization" => Ok(Self::Characterization),
+            "architecture" => Ok(Self::Architecture),
+            "one_off" => Ok(Self::OneOff),
+            other => anyhow::bail!(
+                "Invalid test kind `{other}` (expected spec_or_bugfix | characterization | architecture | one_off)"
+            ),
+        }
+    }
+}
+
+/// A test added or updated by a task, declared at `report_task` time for later trimming.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportedTest {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub kind: TestKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRun {
     #[serde(default)]
@@ -78,6 +117,9 @@ pub struct TaskRun {
     pub lead_notes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Outline>,
+    /// Tests declared by PenDev when reporting the task done (Axis-C classification).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<ReportedTest>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

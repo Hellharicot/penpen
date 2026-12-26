@@ -35,5 +35,5 @@ The `body` of the outline is a concise horizon map with exact `path/file:start-e
 - **To change**: each symbol to change or create, its exact line range, and what must be different.
 - **Affected**: what calls or depends on these symbols, and whether it needs a contract update or simply continues working.
 
-Include a test file in `files` when the task changes an existing contract that a current test asserts against, or when the task's `oracle` directly requires updating or adding a test in that file. Keep the map factual and minimal; once `write_outline` succeeds, your turn ends automatically.
+Include a test file in `files` when the task changes an existing contract that a current test asserts against, or when the task's `oracle` directly requires updating or adding a test in that file. Note any existing tests that already cover the affected behavior or adjacent unchanged code under **Affected** so `PenDev` reuses them instead of duplicating characterization tests. Keep the map factual and minimal; once `write_outline` succeeds, your turn ends automatically.
 </output_contract>

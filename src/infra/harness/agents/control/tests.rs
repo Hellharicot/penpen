@@ -905,3 +905,92 @@ fn add_task_warns_on_regression_or_test_only_tasks() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn parse_reported_tests_validates_axis_c_entries() {
+    use crate::infra::harness::board::run::TestKind;
+
+    assert!(
+        super::parse_reported_tests(&serde_json::json!({}), false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(super::parse_reported_tests(&serde_json::json!({}), true).is_err());
+    assert!(
+        super::parse_reported_tests(&serde_json::json!({"tests": []}), true)
+            .unwrap()
+            .is_empty()
+    );
+
+    let parsed = super::parse_reported_tests(
+        &serde_json::json!({
+            "tests": [
+                {
+                    "file": "src/ui/tui/terminal.rs",
+                    "name": "cursor_policy_covers_modes",
+                    "kind": "spec_or_bugfix",
+                    "note": "fails without diff_preview guard"
+                },
+                {
+                    "file": "src/ui/tui/input/tests/keys.rs",
+                    "kind": "characterization"
+                }
+            ]
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].kind, TestKind::SpecOrBugfix);
+    assert_eq!(parsed[0].name, "cursor_policy_covers_modes");
+    assert_eq!(parsed[1].kind, TestKind::Characterization);
+    assert!(parsed[1].name.is_empty());
+
+    assert!(
+        super::parse_reported_tests(
+            &serde_json::json!({
+                "tests": [{"file": "tests/a.rs", "kind": "unknown_kind"}]
+            }),
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        super::parse_reported_tests(
+            &serde_json::json!({
+                "tests": [{"file": "   ", "kind": "spec_or_bugfix"}]
+            }),
+            true
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn set_task_tests_persists_entries_in_run_yaml() {
+    use crate::infra::harness::board::run::{ReportedTest, TestKind, set_task_tests, task_run};
+
+    let dir = env::temp_dir().join(format!("penpen-report-tests-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    set_task_tests(
+        &dir,
+        "T-1",
+        vec![ReportedTest {
+            file: "src/foo.rs".into(),
+            name: "covers_new_branch".into(),
+            kind: TestKind::SpecOrBugfix,
+            note: String::new(),
+        }],
+    )
+    .unwrap();
+    let run = task_run(&dir, "T-1").unwrap();
+    assert_eq!(run.tests.len(), 1);
+    assert_eq!(run.tests[0].kind, TestKind::SpecOrBugfix);
+    assert_eq!(run.tests[0].file, "src/foo.rs");
+
+    set_task_tests(&dir, "T-1", vec![]).unwrap();
+    assert!(task_run(&dir, "T-1").unwrap().tests.is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -972,7 +972,7 @@ fn auto_modes_enforce_test_yes_man_and_yolo_boundaries() {
 }
 
 #[test]
-fn task_diff_stats_and_warnings_flag_test_bloat() {
+fn task_diff_stats_and_warnings_stay_descriptive_without_ratio_threshold() {
     use super::checks::{classify_numstat_z, task_diff_warnings};
     use crate::domain::harness::commit::CommitType;
 
@@ -985,21 +985,8 @@ fn task_diff_stats_and_warnings_flag_test_bloat() {
     assert_eq!(stats.test_added, 135);
     assert_eq!(stats.test_deleted, 3);
 
-    let warnings = task_diff_warnings(&stats, CommitType::Feat);
-    assert!(
-        warnings.iter().any(|w| w.contains("Large test addition")),
-        "{warnings:?}"
-    );
-    assert!(
-        !warnings.iter().any(|w| w.contains("Net test lines deleted")),
-        "{warnings:?}"
-    );
-
-    let routine = classify_numstat_z(
-        "100\t50\tsrc/ui/tui/input/keys.rs\05\t5\tsrc/ui/tui/input/tests.rs\0",
-        &[],
-    );
-    assert!(task_diff_warnings(&routine, CommitType::Feat).is_empty());
+    // No ratio-based "Large test addition" magic threshold.
+    assert!(task_diff_warnings(&stats, CommitType::Feat).is_empty());
 
     let net_delete = classify_numstat_z(
         "10\t0\tsrc/ui/tui/input/keys.rs\02\t10\tsrc/ui/tui/input/tests.rs\0",
