@@ -199,6 +199,13 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
     } else if config.settings.harness.read().effective_review_global()
         && current_review_verdict(&dir)? == Verdict::Pending
     {
+        if !super::trim::trim_branch(config, &dir, abort_signal).await? {
+            crate::infra::harness::runtime::build::step(
+                "branch trimming paused because HEAD changed — inspect the tree and `:resume`",
+            );
+            clear_pending_build_wake();
+            return Ok(FinishOutcome::Waiting);
+        }
         if !final_review(config, &dir, abort_signal).await? {
             crate::infra::harness::runtime::build::step(
                 "the final review waits — `:resume` goes on",
