@@ -72,7 +72,8 @@ pub(super) async fn choose_route(
         ),
     };
     let signal = abort_signal.clone();
-    let Some(_) = run_pilot_turn(config, signal, "PenBuild", Some(subject), &message, false).await?
+    let Some(_) =
+        run_pilot_turn(config, signal, "PenBuild", Some(subject), &message, false).await?
     else {
         bail!("interrupted (CTRL+C)");
     };
@@ -92,7 +93,11 @@ pub(super) async fn choose_route(
         None => {
             let next = lead::Next::by_default(failures, task_failures);
             note(config, "route_default", next.as_str());
-            say!(Warning, "PenBuild chose no one: `{}` goes on.", next.as_str());
+            say!(
+                Warning,
+                "PenBuild chose no one: `{}` goes on.",
+                next.as_str()
+            );
             Route {
                 next,
                 instructions: String::new(),

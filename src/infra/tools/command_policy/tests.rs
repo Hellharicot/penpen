@@ -391,13 +391,34 @@ fn read_commands_find_penpen_and_error_hints() {
         ("git branch new", "only lists branches"),
         ("grep -R foo .", "use `-r` instead of `-R`"),
         ("grep -e -- -R .", "use `-r` instead of `-R`"),
-        ("sed -i 's/a/b/' a.txt", "Only read-only line-range `sed -n 'START,ENDp' <file>`"),
-        ("sed '1,5p' a.txt", "Only read-only line-range `sed -n 'START,ENDp' <file>`"),
-        ("sed -n '1e id' a.txt", "Only read-only line-range `sed -n 'START,ENDp' <file>`"),
-        ("sed -n '1w out' a.txt", "Only read-only line-range `sed -n 'START,ENDp' <file>`"),
-        ("sed -n '1r /etc/passwd' a.txt", "Only read-only line-range `sed -n 'START,ENDp' <file>`"),
-        ("sed -n 's/a/b/p' a.txt", "Only read-only line-range `sed -n 'START,ENDp' <file>`"),
-        ("sed -n '1,5p' -f bad.sed a.txt", "`-f` is not an allowed option of `sed`"),
+        (
+            "sed -i 's/a/b/' a.txt",
+            "Only read-only line-range `sed -n 'START,ENDp' <file>`",
+        ),
+        (
+            "sed '1,5p' a.txt",
+            "Only read-only line-range `sed -n 'START,ENDp' <file>`",
+        ),
+        (
+            "sed -n '1e id' a.txt",
+            "Only read-only line-range `sed -n 'START,ENDp' <file>`",
+        ),
+        (
+            "sed -n '1w out' a.txt",
+            "Only read-only line-range `sed -n 'START,ENDp' <file>`",
+        ),
+        (
+            "sed -n '1r /etc/passwd' a.txt",
+            "Only read-only line-range `sed -n 'START,ENDp' <file>`",
+        ),
+        (
+            "sed -n 's/a/b/p' a.txt",
+            "Only read-only line-range `sed -n 'START,ENDp' <file>`",
+        ),
+        (
+            "sed -n '1,5p' -f bad.sed a.txt",
+            "`-f` is not an allowed option of `sed`",
+        ),
         ("sed -n '1,5p' /etc/passwd", "outside the project"),
         ("sed -n '1,5p' .env", "is a dotfile"),
         ("head: -n 5 a.txt", "Remove the trailing `:` to run `head`"),

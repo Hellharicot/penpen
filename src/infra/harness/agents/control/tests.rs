@@ -229,6 +229,8 @@ fn the_final_review_has_its_defects_corrected_in_a_new_deliverable() {
         finding: "the total is off by one".into(),
     };
     let gaps = ["rounding".to_string()];
+    let err = finish_final_review(&dir, "CHANGES_REQUESTED", &[], &gaps, 2).unwrap_err();
+    assert!(err.to_string().contains("without defects"), "{err}");
     let err =
         finish_final_review(&dir, "CHANGES_REQUESTED", &[defect("OBJ-9")], &gaps, 2).unwrap_err();
     assert!(err.to_string().contains("spec gap"), "{err}");
@@ -885,7 +887,9 @@ fn add_task_warns_on_regression_or_test_only_tasks() {
     )
     .unwrap();
     assert!(
-        flagged["warnings"].as_array().is_some_and(|w| !w.is_empty()),
+        flagged["warnings"]
+            .as_array()
+            .is_some_and(|w| !w.is_empty()),
         "{flagged}"
     );
 

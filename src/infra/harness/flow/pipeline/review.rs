@@ -120,8 +120,7 @@ pub(super) async fn run_reviewer_turn(
     loop {
         crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCare");
         let signal = abort_signal.clone();
-        let reply =
-            run_pilot_turn(config, signal, "PenCare", Some(subject), &message, false).await;
+        let reply = run_pilot_turn(config, signal, "PenCare", Some(subject), &message, false).await;
         crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
         let Some(reply) = reply? else {
             bail!("interrupted (CTRL+C)");
@@ -138,10 +137,7 @@ pub(super) async fn run_reviewer_turn(
             "review_waiting",
             "no verdict: the reviewer asks the user",
         );
-        let question = format!(
-            "PenCare asks, on {id}:\n\n{}\n\nYour answer:",
-            reply.trim()
-        );
+        let question = format!("PenCare asks, on {id}:\n\n{}\n\nYour answer:", reply.trim());
         let answer = spawn_blocking(move || edit_text(&question, "")).await?;
         let Some(answer) = answer.filter(|v| !v.trim().is_empty()) else {
             break;

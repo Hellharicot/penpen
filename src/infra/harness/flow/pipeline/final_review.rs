@@ -113,10 +113,12 @@ pub(super) async fn final_review(
     struct ClearFinalReviewInc;
     impl Drop for ClearFinalReviewInc {
         fn drop(&mut self) {
+            crate::infra::harness::runtime::build::set_final_review_active(false);
             crate::infra::harness::runtime::build::set_final_review_increment(None);
         }
     }
     let pinned = crate::infra::harness::board::increments::last_planned(dir)?.map(|v| v.id);
+    crate::infra::harness::runtime::build::set_final_review_active(true);
     crate::infra::harness::runtime::build::set_final_review_increment(pinned);
     let _clear_pinned = ClearFinalReviewInc;
 

@@ -204,9 +204,7 @@ fn record_task_diff_telemetry(
             "test_deleted": stats.test_deleted,
         });
         if !reported_tests.is_empty() {
-            let count = |kind: TestKind| {
-                reported_tests.iter().filter(|t| t.kind == kind).count()
-            };
+            let count = |kind: TestKind| reported_tests.iter().filter(|t| t.kind == kind).count();
             detail["classified_tests"] = json!({
                 "spec_or_bugfix": count(TestKind::SpecOrBugfix),
                 "characterization": count(TestKind::Characterization),

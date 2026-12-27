@@ -35,13 +35,8 @@ fn written_by(tool: &str) -> Option<&'static str> {
         "write_audit" => Some("audit.md"),
         "write_architecture" => Some("architecture.md"),
         // Otherwise what the backlogger writes would pass for a change of the user.
-        "add_task"
-        | "update_task"
-        | "remove_task"
-        | "dispatch_penship"
-        | "add_deliverable"
-        | "update_deliverable"
-        | "remove_deliverable" => Some("backlog.yaml"),
+        "add_task" | "update_task" | "remove_task" | "dispatch_penship" | "add_deliverable"
+        | "update_deliverable" | "remove_deliverable" => Some("backlog.yaml"),
         "write_review" => Some("review.md"),
         _ => None,
     }

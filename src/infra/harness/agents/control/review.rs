@@ -39,8 +39,15 @@ pub fn finish_final_review(
             );
         }
     }
-    if verdict == "APPROVED" && !defects.is_empty() {
-        bail!("`APPROVED` with defects: give `CHANGES_REQUESTED`, or leave them out");
+    match (verdict, defects.is_empty()) {
+        ("APPROVED", false) => {
+            bail!("`APPROVED` with defects: give `CHANGES_REQUESTED`, or leave them out")
+        }
+        ("CHANGES_REQUESTED", true) => bail!(
+            "`CHANGES_REQUESTED` without defects: list each one against its objective in \
+             `defects`. Spec gaps alone do not block the review"
+        ),
+        _ => {}
     }
     let gap_ids = crate::infra::harness::board::inbox::add_gaps(dir, "the final review", gaps)?;
     let rejections = crate::infra::harness::board::run::final_rejections(dir)?;

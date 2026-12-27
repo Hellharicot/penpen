@@ -359,11 +359,7 @@ fn the_lead_routes_the_task_and_sums_up_the_execution() {
         assert!(crate::infra::harness::agents::control::execution_approved(&dir).unwrap());
         let listed = run("PenSpecs", "read_execution", json!({}));
         assert_eq!(listed["deliverables"][0]["summary"], true, "{listed}");
-        let read = run(
-            "PenSpecs",
-            "read_execution",
-            json!({"deliverable": "D-1"}),
-        );
+        let read = run("PenSpecs", "read_execution", json!({"deliverable": "D-1"}));
         assert!(read["content"].as_str().unwrap().contains("T-1 was hard."));
 
         let commits = ["feat(T-1): t".to_string()];

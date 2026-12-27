@@ -456,7 +456,8 @@ mod tests {
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&repo).unwrap();
 
-        let err = build_delegate_user_message("dispatch_pendev", &serde_json::json!({})).unwrap_err();
+        let err =
+            build_delegate_user_message("dispatch_pendev", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("task_id"), "got: {err}");
         // There is no free-form field: only the `task_id` counts.
         let err = build_delegate_user_message(

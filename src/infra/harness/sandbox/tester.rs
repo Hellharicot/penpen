@@ -367,11 +367,7 @@ fn remove_entry(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect_entries(
-    root: &Path,
-    rel: &Path,
-    out: &mut HashMap<PathBuf, EntryStamp>,
-) -> Result<()> {
+fn collect_entries(root: &Path, rel: &Path, out: &mut HashMap<PathBuf, EntryStamp>) -> Result<()> {
     let dir = if rel.as_os_str().is_empty() {
         root.to_path_buf()
     } else {
@@ -451,7 +447,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     fn make_project(tag: &str) -> PathBuf {
-        let project = std::env::temp_dir().join(format!("penpen-copy-{tag}-{}", std::process::id()));
+        let project =
+            std::env::temp_dir().join(format!("penpen-copy-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&project);
         fs::create_dir_all(project.join("tests")).unwrap();
         let git = |args: &[&str]| git_in(&project, args, None).unwrap();
@@ -499,8 +496,17 @@ mod tests {
         assert_eq!(read("secret.env"), None);
         assert_eq!(git_in(&root, &["remote"], None).unwrap(), "");
         assert_eq!(git_in(&root, &["status", "--porcelain"], None).unwrap(), "");
-        assert_eq!(git_in(&project, &["worktree", "list"], None).unwrap().lines().count(), 1);
-        assert_eq!(git_in(&project, &["status", "--porcelain"], None).unwrap(), status);
+        assert_eq!(
+            git_in(&project, &["worktree", "list"], None)
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+        assert_eq!(
+            git_in(&project, &["status", "--porcelain"], None).unwrap(),
+            status
+        );
 
         fs::write(root.join("tests/added_by_tester.txt"), "temp\n").unwrap();
         drop(copy);
@@ -608,7 +614,10 @@ mod tests {
         assert!(sentinel.exists(), "Drop must never touch another worktree");
         assert!(!root.join(".git").exists());
         assert!(!root.join("tests/committed.txt").exists());
-        assert!(!root.join("notes.txt").exists(), "modified file must be dropped and resynced");
+        assert!(
+            !root.join("notes.txt").exists(),
+            "modified file must be dropped and resynced"
+        );
         assert!(!nested.exists(), "nested git repository must be removed");
 
         // Next run restores the original branch file cleanly.

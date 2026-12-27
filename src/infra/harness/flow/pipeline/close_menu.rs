@@ -41,7 +41,15 @@ pub(super) async fn ask_lead_how(
     let message =
         format!("{answer}\n\nChoose who goes on with `route_task`, from what the user says.");
     let signal = abort_signal.clone();
-    run_pilot_turn(config, signal, "PenBuild", subject.as_ref(), &message, false).await?;
+    run_pilot_turn(
+        config,
+        signal,
+        "PenBuild",
+        subject.as_ref(),
+        &message,
+        false,
+    )
+    .await?;
     Ok(lead::take_route())
 }
 

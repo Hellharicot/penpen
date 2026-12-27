@@ -75,7 +75,11 @@ impl CompressionCut {
 
     /// Builds the post-compression message list from a snapshot (e.g. masked messages)
     /// without mutating the session, so token savings can be checked before committing.
-    pub(crate) fn preview_messages(self, messages: &[Message], system_prompt: String) -> Vec<Message> {
+    pub(crate) fn preview_messages(
+        self,
+        messages: &[Message],
+        system_prompt: String,
+    ) -> Vec<Message> {
         let mut out = Vec::with_capacity(messages.len().saturating_sub(self.evicted_count()) + 1);
         out.push(Message::new(
             MessageRole::System,
@@ -217,8 +221,7 @@ impl Session {
         let keep = keep_last.max(1);
         let tail_start = len - keep.min(len.saturating_sub(1));
         if tail_start <= last_user {
-            let start = (tail_start..len)
-                .find(|i| self.messages[*i].role.is_user())?;
+            let start = (tail_start..len).find(|i| self.messages[*i].role.is_user())?;
             let cut = CompressionCut {
                 prefix_end: start,
                 mid_start: 0,

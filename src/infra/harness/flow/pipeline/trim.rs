@@ -50,11 +50,7 @@ pub(super) fn dedupe_reported_tests(
 }
 
 pub(super) fn non_test_paths(paths: &[String]) -> Vec<String> {
-    paths
-        .iter()
-        .filter(|p| !is_test_file(p))
-        .cloned()
-        .collect()
+    paths.iter().filter(|p| !is_test_file(p)).cloned().collect()
 }
 
 pub(super) fn build_trim_prompt(
@@ -176,7 +172,10 @@ fn collect_deliverable_reported_tests(
         return Vec::new();
     };
     let mut out = Vec::new();
-    for task in tasks.into_iter().filter(|t| t.deliverable == deliverable_id) {
+    for task in tasks
+        .into_iter()
+        .filter(|t| t.deliverable == deliverable_id)
+    {
         if let Ok(task_run) = run::task_run(dir, &task.id) {
             for test in task_run.tests {
                 out.push((task.id.clone(), test));
@@ -299,7 +298,12 @@ pub(super) async fn trim_deliverable(
 
     stamp::use_settings(&config.settings.harness.read());
     let body = summary.trim();
-    match git_commit_trim(&deliverable.scope, "trim non-essential tests", body, &changed) {
+    match git_commit_trim(
+        &deliverable.scope,
+        "trim non-essential tests",
+        body,
+        &changed,
+    ) {
         Ok(true) => {
             let harness_dir = project_harness_dir()?;
             lead::tell(&harness_dir, id, &format!("PenTrim summary:\n{body}"));

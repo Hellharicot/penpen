@@ -107,7 +107,11 @@ fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> 
 }
 
 /// Non-blocking signal for tasks that look like standalone test/regression sweeps.
-pub(super) fn task_test_warning(title: &str, oracle: &str, validation_only: bool) -> Option<String> {
+pub(super) fn task_test_warning(
+    title: &str,
+    oracle: &str,
+    validation_only: bool,
+) -> Option<String> {
     if validation_only {
         return None;
     }
@@ -160,7 +164,8 @@ fn eval_add_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
     let warning = task_test_warning(&task.title, &task.oracle, validation_only);
     let covers = task.covers.clone();
     let id = add_task(dir, &deliverable, task)?;
-    let mut output = json!({"tool": "add_task", "task_id": id, "deliverable": deliverable, "covers": covers});
+    let mut output =
+        json!({"tool": "add_task", "task_id": id, "deliverable": deliverable, "covers": covers});
     if let Some(warning) = warning {
         output["warnings"] = json!([warning]);
     }

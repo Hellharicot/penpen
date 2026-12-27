@@ -96,9 +96,9 @@ pub fn parse_reported_tests(
         .ok_or_else(|| anyhow::anyhow!("`tests` for `report_task` must be an array"))?;
     let mut out = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
-        let obj = item.as_object().ok_or_else(|| {
-            anyhow::anyhow!("`tests[{idx}]` for `report_task` must be an object")
-        })?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("`tests[{idx}]` for `report_task` must be an object"))?;
         let file = obj
             .get("file")
             .and_then(Value::as_str)
@@ -108,12 +108,9 @@ pub fn parse_reported_tests(
                 anyhow::anyhow!("`tests[{idx}].file` for `report_task` must be a non-empty string")
             })?
             .to_string();
-        let kind_raw = obj
-            .get("kind")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                anyhow::anyhow!("`tests[{idx}].kind` for `report_task` must be a string")
-            })?;
+        let kind_raw = obj.get("kind").and_then(Value::as_str).ok_or_else(|| {
+            anyhow::anyhow!("`tests[{idx}].kind` for `report_task` must be a string")
+        })?;
         let kind = TestKind::parse(kind_raw)?;
         let name = obj
             .get("name")

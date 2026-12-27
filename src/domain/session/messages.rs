@@ -210,8 +210,7 @@ pub fn mask_old_tool_outputs(messages: &mut [Message], keep_last_n: usize) {
 
 fn mask_tool_result(result: &mut crate::domain::client::ToolResult) {
     if result.output.as_str().is_some_and(|s| {
-        s.starts_with("[MASKED: output of ")
-            && s.ends_with(" — re-run with line ranges if needed]")
+        s.starts_with("[MASKED: output of ") && s.ends_with(" — re-run with line ranges if needed]")
     }) {
         return;
     }
@@ -392,7 +391,9 @@ mod tests {
         // Rounds 1..=11: 0 masked; 12..=17: 6 masked; 18..=20: 12 masked.
         assert_eq!(
             expected,
-            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6, 6, 6, 6, 6, 12, 12, 12]
+            vec![
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6, 6, 6, 6, 6, 12, 12, 12
+            ]
         );
     }
 

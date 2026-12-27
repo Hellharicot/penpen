@@ -371,7 +371,11 @@ pub fn maybe_compress_session(config: AppContext) {
             let sessions = config_guard.settings.sessions.read();
             (sessions.compress_threshold, sessions.compress_keep_last)
         };
-        let mask_keep = config_guard.settings.tools.read().tool_output_mask_keep_last;
+        let mask_keep = config_guard
+            .settings
+            .tools
+            .read()
+            .tool_output_mask_keep_last;
         if let Some(session) = config_guard.session.as_mut() {
             let threshold = session.compress_threshold().unwrap_or(compress_threshold);
             let keep_last = session.compress_keep_last().unwrap_or(default_keep_last);
@@ -590,8 +594,13 @@ async fn compress_session_inner(
     let evicted_count = preview_cut.evicted_count();
     let kept_count = input.messages.len().saturating_sub(evicted_count) + 1;
 
-    let (applied, skip_reason, after) =
-        commit_chat_compression(config, auto_snapshot, &input, merged_block, preview_after_tokens);
+    let (applied, skip_reason, after) = commit_chat_compression(
+        config,
+        auto_snapshot,
+        &input,
+        merged_block,
+        preview_after_tokens,
+    );
 
     let report = CompressReport {
         applied,

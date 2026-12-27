@@ -751,7 +751,9 @@ impl Client for FixedSummaryClient {
         &self,
         _data: ChatCompletionsData,
     ) -> Result<crate::domain::client::ChatCompletionsOutput> {
-        Ok(crate::domain::client::ChatCompletionsOutput::new(self.reply))
+        Ok(crate::domain::client::ChatCompletionsOutput::new(
+            self.reply,
+        ))
     }
     async fn chat_completions_streaming(
         &self,
@@ -813,10 +815,11 @@ async fn code_agent_compression_respects_per_agent_threshold() {
     use crate::infra::chat::Conversation;
     use std::sync::Arc;
 
-    let config = AppContext::new(
-        Conversation::default()
-            .with_client_runtime(Arc::new(FixedSummaryRuntime { reply: "- DONE: ok" })),
-    );
+    let config = AppContext::new(Conversation::default().with_client_runtime(Arc::new(
+        FixedSummaryRuntime {
+            reply: "- DONE: ok",
+        },
+    )));
     config.settings.providers.write().clients =
         vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     {
@@ -872,10 +875,17 @@ async fn code_agent_compression_respects_per_agent_threshold() {
 
     // `planner` has no override -> inherits global threshold 1 and compresses.
     let mut planner_session = make_session();
-    let report = compress_code_session(&config, "PenPlan", &mut planner_session, &model, false, None)
-        .await
-        .unwrap()
-        .expect("planner should compress");
+    let report = compress_code_session(
+        &config,
+        "PenPlan",
+        &mut planner_session,
+        &model,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .expect("planner should compress");
     assert!(report.applied, "{report:?}");
     assert!(report.after < report.before, "{report:?}");
     assert!(planner_session.compressed_up_to > 0);
@@ -892,11 +902,17 @@ async fn code_agent_compression_respects_per_agent_threshold() {
     bloated_config.settings.sessions.write().compress_threshold = 1;
     bloated_config.settings.sessions.write().compress_keep_last = 1;
     let mut bloated_session = make_session();
-    let skipped =
-        compress_code_session(&bloated_config, "PenPlan", &mut bloated_session, &model, false, None)
-        .await
-        .unwrap()
-        .expect("expected skipped report when summary does not shrink");
+    let skipped = compress_code_session(
+        &bloated_config,
+        "PenPlan",
+        &mut bloated_session,
+        &model,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .expect("expected skipped report when summary does not shrink");
     assert!(!skipped.applied, "{skipped:?}");
     assert_eq!(skipped.skip_reason, Some("did_not_shrink"));
     assert_eq!(bloated_session.compressed_up_to, 0);
@@ -1039,8 +1055,7 @@ fn dispatch_backlogger_is_scoped_to_current_deliverable_for_lead_only() {
         .is_ok()
     );
     assert!(
-        build_delegate_user_message_for_role("dispatch_penship", &args_d2, Some("PenPlan"))
-            .is_ok()
+        build_delegate_user_message_for_role("dispatch_penship", &args_d2, Some("PenPlan")).is_ok()
     );
 
     let _ = std::env::set_current_dir(cwd);

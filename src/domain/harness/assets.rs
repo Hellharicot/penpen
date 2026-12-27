@@ -505,23 +505,13 @@ mod tests {
             (
                 "read_spec",
                 &[
-                    "PenSpecs",
-                    "PenCheck",
-                    "PenPlan",
-                    "PenShip",
-                    "PenBuild",
-                    "PenCare",
+                    "PenSpecs", "PenCheck", "PenPlan", "PenShip", "PenBuild", "PenCare",
                 ],
             ),
             (
                 "read_specs",
                 &[
-                    "PenSpecs",
-                    "PenCheck",
-                    "PenPlan",
-                    "PenShip",
-                    "PenBuild",
-                    "PenCare",
+                    "PenSpecs", "PenCheck", "PenPlan", "PenShip", "PenBuild", "PenCare",
                 ],
             ),
             ("add_spec", &["PenSpecs"]),
@@ -620,12 +610,7 @@ mod tests {
             (
                 "run_oracle",
                 &[
-                    "PenDev",
-                    "PenCheck",
-                    "PenTest",
-                    "PenFix",
-                    "PenCare",
-                    "PenTrim",
+                    "PenDev", "PenCheck", "PenTest", "PenFix", "PenCare", "PenTrim",
                 ],
             ),
             ("get_git_diff", &["PenCare", "PenFix"]),

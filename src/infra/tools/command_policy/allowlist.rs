@@ -421,7 +421,8 @@ pub(super) fn check_git(args: &[String]) -> Result<(), Reason> {
 }
 
 fn is_sed_addr(addr: &str) -> bool {
-    addr == "$" || (!addr.is_empty() && !addr.starts_with('0') && addr.bytes().all(|b| b.is_ascii_digit()))
+    addr == "$"
+        || (!addr.is_empty() && !addr.starts_with('0') && addr.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn is_read_only_sed_script(script: &str) -> bool {
@@ -475,7 +476,9 @@ pub(super) fn check_sed(args: &[String]) -> Result<Vec<String>, Reason> {
                     continue;
                 }
                 _ if arg.starts_with('-') && arg != "-" => {
-                    return Err(format!("`{arg}` is not an allowed option of `sed`. {USAGE}"));
+                    return Err(format!(
+                        "`{arg}` is not an allowed option of `sed`. {USAGE}"
+                    ));
                 }
                 _ => {}
             }

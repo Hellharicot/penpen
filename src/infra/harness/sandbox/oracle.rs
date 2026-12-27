@@ -156,25 +156,30 @@ pub fn eval_git_diff(settings: &Settings, arguments: &Value) -> Result<Value> {
 /// During the review of a deliverable, what changed since it started. During the final
 /// review, what changed since the base branch.
 fn diff_base_for_current_phase() -> String {
+    if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir() {
+        let active = crate::infra::harness::runtime::build::final_review_active();
+        return diff_base_in(&dir, active);
+    }
+    "HEAD".to_string()
+}
+
+fn diff_base_in(dir: &std::path::Path, final_review_active: bool) -> String {
     use crate::infra::harness::board::state::{Phase, current_phase, spec_state};
-    if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir()
-        && let Ok(Some(id)) = crate::infra::harness::board::run::reviewing_deliverable(&dir)
-        && let Ok(run) = crate::infra::harness::board::run::deliverable_run(&dir, &id)
+    if let Ok(Some(id)) = crate::infra::harness::board::run::reviewing_deliverable(dir)
+        && let Ok(run) = crate::infra::harness::board::run::deliverable_run(dir, &id)
         && !run.base.is_empty()
     {
         return run.base;
     }
-    let base = crate::infra::harness::workspace::project::project_harness_dir()
-        .ok()
-        .and_then(|dir| spec_state(&dir).ok())
-        .and_then(|spec| spec.base_branch);
-    match crate::infra::harness::workspace::project::project_harness_dir()
-        .ok()
-        .map(|d| current_phase(&d))
-    {
-        Some(Ok(Phase::Phase5Review)) => base.unwrap_or_else(|| "HEAD".to_string()),
-        _ => "HEAD".to_string(),
+    let in_final_review =
+        final_review_active || matches!(current_phase(dir), Ok(Phase::Phase5Review));
+    if in_final_review {
+        return spec_state(dir)
+            .ok()
+            .and_then(|spec| spec.base_branch)
+            .unwrap_or_else(|| "HEAD".to_string());
     }
+    "HEAD".to_string()
 }
 
 #[cfg(test)]
@@ -207,5 +212,22 @@ mod tests {
             let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
             assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
         }
+    }
+
+    #[test]
+    fn diff_base_uses_base_branch_during_final_review_even_when_active_phase_is_specs() {
+        let dir = std::env::temp_dir().join(format!("penpen-diff-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("state.yaml"),
+            "active_phase: specs\nspecs:\n  status: APPROVED\n  base_branch: dev\n",
+        )
+        .unwrap();
+        let without_flag = super::diff_base_in(&dir, false);
+        let with_flag = super::diff_base_in(&dir, true);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(without_flag, "HEAD");
+        assert_eq!(with_flag, "dev");
     }
 }

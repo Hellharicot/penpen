@@ -156,7 +156,8 @@ async fn run_pilot_message(
         );
     }
     // The build asks through `:answer`, while the user talks to the design.
-    if crate::infra::harness::runtime::build::is_running() && matches!(pilot, "PenBuild" | "PenCare")
+    if crate::infra::harness::runtime::build::is_running()
+        && matches!(pilot, "PenBuild" | "PenCare")
     {
         say!(
             Next,

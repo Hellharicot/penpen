@@ -278,7 +278,10 @@ pub fn tell(dir: &Path, task_id: &str, event: &str) {
         write_unread(dir, task_id, &events)
     });
     if let Err(err) = kept {
-        say!(Warning, "PenBuild will not know of this on {task_id}: {err:#}");
+        say!(
+            Warning,
+            "PenBuild will not know of this on {task_id}: {err:#}"
+        );
     }
     remember(dir, task_id, event);
 }

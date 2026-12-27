@@ -30,7 +30,11 @@ pub struct Session {
     pub(crate) temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) top_p: Option<f64>,
-    #[serde(rename = "tools", alias = "use_tools", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "tools",
+        alias = "use_tools",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) use_tools: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) save_session: Option<bool>,

@@ -1182,7 +1182,10 @@ mod tests {
         assert_eq!(report.calls.len(), 1);
         assert!(report.in_tool_loop);
         let first_prompt = prompts.lock().unwrap()[0].clone();
-        assert!(first_prompt.contains("EARLY_SECRET_CONTEXT"), "{first_prompt}");
+        assert!(
+            first_prompt.contains("EARLY_SECRET_CONTEXT"),
+            "{first_prompt}"
+        );
         assert!(
             first_prompt.contains("turn 1 USER: audit auth module"),
             "{first_prompt}"
@@ -1210,7 +1213,10 @@ mod tests {
             "second compression with compress_merge=false must keep prior compressed state: {second_prompt}"
         );
         assert!(second_prompt.contains("THIRD_ROUND"), "{second_prompt}");
-        assert!(!second_prompt.contains("ACTIVE_TAIL_TWO"), "{second_prompt}");
+        assert!(
+            !second_prompt.contains("ACTIVE_TAIL_TWO"),
+            "{second_prompt}"
+        );
         assert!(!second_prompt.contains("<block_a>"), "{second_prompt}");
     }
 }

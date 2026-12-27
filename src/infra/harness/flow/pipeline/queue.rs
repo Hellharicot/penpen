@@ -28,6 +28,10 @@ pub(super) fn set_exec_finished(finished: bool) {
     );
 }
 
+pub(super) fn exec_finished() -> bool {
+    EXEC_FINISHED.load(Ordering::SeqCst)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WaitFor {
     Plan,

@@ -20,9 +20,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+static FINAL_REVIEW_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FINAL_REVIEW_INCREMENT: Mutex<Option<String>> = Mutex::new(None);
 /// The task or deliverable whose work the user stopped: the lead asks how to go on.
 static STOPPED_ON: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_final_review_active(active: bool) {
+    FINAL_REVIEW_ACTIVE.store(active, Ordering::SeqCst);
+}
+
+pub fn final_review_active() -> bool {
+    FINAL_REVIEW_ACTIVE.load(Ordering::SeqCst)
+}
 
 pub fn set_final_review_increment(increment: Option<String>) {
     *FINAL_REVIEW_INCREMENT.lock() = increment;

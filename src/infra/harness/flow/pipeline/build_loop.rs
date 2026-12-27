@@ -4,7 +4,8 @@ use super::close_menu::ask_lead_how;
 use super::deliverable::run_deliverables;
 use super::final_review::{correct_final_review, final_review, finish_deliverables};
 use super::queue::{
-    clear_pending_build_wake, handoff_lock, pending_build_wake_lock, set_exec_finished,
+    clear_pending_build_wake, exec_finished, handoff_lock, pending_build_wake_lock,
+    set_exec_finished,
 };
 use crate::base::AbortSignal;
 use crate::domain::ui_port::say;
@@ -82,7 +83,8 @@ pub(super) fn maybe_wake_build_on_exit(on_exit: fn()) {
         return;
     };
     let ready = next_deliverable(&dir).ok().flatten().is_some()
-        || (!crate::infra::harness::runtime::plan::is_running()
+        || (!exec_finished()
+            && !crate::infra::harness::runtime::plan::is_running()
             && !has_pending_plan_deliverables(&dir).unwrap_or(true)
             && all_deliverables_finished(&dir).unwrap_or(false));
     if ready && let Err(err) = start_build(&config, None, on_exit) {
@@ -130,7 +132,23 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                         return;
                     }
                     Ok(FinishOutcome::Done) => {
-                        set_exec_finished(true);
+                        {
+                            let _handoff = handoff_lock();
+                            match project_harness_dir().and_then(|d| next_deliverable(&d)) {
+                                Ok(None) => {
+                                    clear_pending_build_wake();
+                                    set_exec_finished(true);
+                                }
+                                Ok(Some(_)) => set_exec_finished(false),
+                                Err(err) => {
+                                    say!(
+                                        Warning,
+                                        "Could not check for queued deliverables before finishing: {err:#}"
+                                    );
+                                    set_exec_finished(false);
+                                }
+                            }
+                        }
                         return;
                     }
                     Err(_) if is_aborted(&abort_signal) => {

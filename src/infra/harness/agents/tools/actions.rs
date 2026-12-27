@@ -91,7 +91,12 @@ fn tester_rust_harness_warning(copy: &TesterCopy, edit: &Edit) -> Option<String>
     if !name.ends_with(".rs") {
         return None;
     }
-    let before = copy.original().read(name).ok().flatten().unwrap_or_default();
+    let before = copy
+        .original()
+        .read(name)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     rust_harness_warning_for(copy.root(), name, &before, after)
 }
 
@@ -555,7 +560,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-tester-warn-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("member/tests")).unwrap();
-        fs::write(dir.join("Cargo.toml"), "[lints.rust]\nunsafe_code = \"deny\"\n").unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[lints.rust]\nunsafe_code = \"deny\"\n",
+        )
+        .unwrap();
 
         let warn = rust_harness_warning_for(
             &dir,
@@ -577,11 +586,20 @@ mod tests {
             .is_none()
         );
         assert!(
-            rust_harness_warning_for(&dir, "tests/review.rs", "", "// unsafe comment\nfn ok() {}\n")
-                .is_none()
+            rust_harness_warning_for(
+                &dir,
+                "tests/review.rs",
+                "",
+                "// unsafe comment\nfn ok() {}\n"
+            )
+            .is_none()
         );
 
-        fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = [\"member\"]\n").unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"member\"]\n",
+        )
+        .unwrap();
         assert!(
             rust_harness_warning_for(&dir, "member/tests/t.rs", "", "unsafe { allowed(); }\n")
                 .is_none()
