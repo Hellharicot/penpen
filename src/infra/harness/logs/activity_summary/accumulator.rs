@@ -4,9 +4,9 @@ use super::parse::{
     parse_round_number, parse_rss, pct, round1, safe_float, safe_int,
 };
 use super::types::{
-    ANOMALY_EVENTS, AnomalyEntry, CompressDeltaStats, LOG_FILE_CANDIDATES, RssStats, SubjectRow,
-    SubjectStats, Summary, TIMESTAMP_FMT, ToolRow, UsageBucket, UsageRecord, sort_buckets,
-    sort_counts,
+    ANOMALY_EVENTS, AnomalyEntry, CompressDeltaStats, IDLE_GAP_SECS, LOG_FILE_CANDIDATES,
+    NormalizedCounts, RssStats, SubjectRow, SubjectStats, Summary, TIMESTAMP_FMT, ToolRow,
+    UsageBucket, UsageRecord, sort_buckets, sort_counts,
 };
 use crate::base::activity::WITHOUT_PRICE;
 use anyhow::{Context, Result};
@@ -16,6 +16,29 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+
+fn is_prefixed_id(s: &str, prefix: &str) -> bool {
+    s.strip_prefix(prefix)
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn compute_active_time(mut timestamps: Vec<DateTime>) -> (Option<i64>, Vec<i64>) {
+    if timestamps.is_empty() {
+        return (None, Vec::new());
+    }
+    timestamps.sort();
+    let mut active = 0i64;
+    let mut idle_gaps = Vec::new();
+    for pair in timestamps.windows(2) {
+        let gap = pair[0].duration_until(pair[1]).as_secs();
+        if gap <= IDLE_GAP_SECS {
+            active = active.saturating_add(gap.max(0));
+        } else {
+            idle_gaps.push(gap);
+        }
+    }
+    (Some(active), idle_gaps)
+}
 
 fn parse_timestamp(value: &str) -> Option<DateTime> {
     DateTime::strptime(TIMESTAMP_FMT, value).ok()
@@ -49,14 +72,18 @@ struct SummaryAccumulator {
     malformed_rows: u64,
     first_dt: Option<DateTime>,
     last_dt: Option<DateTime>,
+    timestamps: Vec<DateTime>,
     first_ts_raw: String,
     last_ts_raw: String,
     lanes: IndexMap<String, u64>,
     phases: IndexMap<String, u64>,
     llm_total: UsageBucket,
     by_role: HashMap<String, UsageBucket>,
+    by_phase: HashMap<String, UsageBucket>,
     by_model: HashMap<String, UsageBucket>,
     by_lane: HashMap<String, UsageBucket>,
+    deliverable_ids: BTreeSet<String>,
+    task_ids: BTreeSet<String>,
     tool_calls: HashMap<String, u64>,
     tool_results: HashMap<String, u64>,
     tool_errors: HashMap<String, u64>,
@@ -80,14 +107,18 @@ impl Default for SummaryAccumulator {
             malformed_rows: 0,
             first_dt: None,
             last_dt: None,
+            timestamps: Vec::new(),
             first_ts_raw: String::new(),
             last_ts_raw: String::new(),
             lanes: IndexMap::new(),
             phases: IndexMap::new(),
             llm_total: UsageBucket::default(),
             by_role: HashMap::new(),
+            by_phase: HashMap::new(),
             by_model: HashMap::new(),
             by_lane: HashMap::new(),
+            deliverable_ids: BTreeSet::new(),
+            task_ids: BTreeSet::new(),
             tool_calls: HashMap::new(),
             tool_results: HashMap::new(),
             tool_errors: HashMap::new(),
@@ -114,6 +145,7 @@ impl SummaryAccumulator {
             return;
         }
         if let Some(dt) = parse_timestamp(ts_raw) {
+            self.timestamps.push(dt);
             if self.first_dt.is_none_or(|cur| dt < cur) {
                 self.first_dt = Some(dt);
                 self.first_ts_raw = ts_raw.to_string();
@@ -191,8 +223,19 @@ impl SummaryAccumulator {
         }
     }
 
+    fn record_subject_ids(&mut self, subject: &str) {
+        for part in subject.split('/') {
+            if is_prefixed_id(part, "D-") {
+                self.deliverable_ids.insert(part.to_string());
+            } else if is_prefixed_id(part, "T-") {
+                self.task_ids.insert(part.to_string());
+            }
+        }
+    }
+
     fn record_llm_round(&mut self, row: &[String], idx: &ColumnIndices) {
         let lane = non_empty_or(row[idx.lane].as_str(), "(none)");
+        let phase = non_empty_or(row[idx.phase].as_str(), "(none)");
         let subject = non_empty_or(row[idx.subject].as_str(), "(none)");
         let role = non_empty_or(row[idx.role].as_str(), "(none)");
         let model = non_empty_or(row[idx.model].as_str(), "(none)");
@@ -217,6 +260,10 @@ impl SummaryAccumulator {
         };
         self.llm_total.add(usage);
         self.by_role.entry(role.to_string()).or_default().add(usage);
+        self.by_phase
+            .entry(phase.to_string())
+            .or_default()
+            .add(usage);
         self.by_model
             .entry(model.to_string())
             .or_default()
@@ -232,6 +279,16 @@ impl SummaryAccumulator {
     fn record_tool_result(&mut self, tool: &str, subject: &str, detail: &str) {
         let name = non_empty_or(tool, "(unknown)");
         *self.tool_results.entry(name.to_string()).or_insert(0) += 1;
+        if detail.contains("\"status\":\"not_created_yet\"")
+            || detail.contains("\"status\": \"not_created_yet\"")
+        {
+            self.not_created_yet += 1;
+            *self
+                .not_created_yet_messages
+                .entry(flatten(detail, 110))
+                .or_insert(0) += 1;
+            return;
+        }
         let Some(err) = extract_tool_error(detail) else {
             return;
         };
@@ -265,6 +322,7 @@ impl SummaryAccumulator {
 
         *self.lanes.entry(lane.to_string()).or_insert(0) += 1;
         *self.phases.entry(phase.to_string()).or_insert(0) += 1;
+        self.record_subject_ids(subject);
 
         match event {
             "llm_round" => self.record_llm_round(row, idx),
@@ -368,6 +426,12 @@ impl SummaryAccumulator {
             (Some(start), Some(end)) => Some(start.duration_until(end).as_secs()),
             _ => None,
         };
+        let (active_seconds, idle_gaps) = compute_active_time(self.timestamps);
+        let counts = NormalizedCounts {
+            objectives: 0,
+            deliverables: self.deliverable_ids.len() as u64,
+            tasks: self.task_ids.len() as u64,
+        };
         let all_tool_names: BTreeSet<String> = self
             .tool_calls
             .keys()
@@ -424,10 +488,14 @@ impl SummaryAccumulator {
             start_ts: (!self.first_ts_raw.is_empty()).then_some(self.first_ts_raw),
             end_ts: (!self.last_ts_raw.is_empty()).then_some(self.last_ts_raw),
             duration_seconds,
+            active_seconds,
+            idle_gaps,
+            counts,
             lanes: sort_counts(self.lanes),
             phases: sort_counts(self.phases),
             llm_total: self.llm_total,
             by_role: sort_buckets(self.by_role),
+            by_phase: sort_buckets(self.by_phase),
             by_model: sort_buckets(self.by_model),
             by_lane: sort_buckets(self.by_lane),
             total_calls: self.tool_calls.values().sum(),

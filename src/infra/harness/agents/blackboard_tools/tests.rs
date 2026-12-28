@@ -25,13 +25,18 @@ fn temp_harness_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn read_on_missing_file_is_explicit_phase_error() {
+fn read_on_missing_file_returns_not_created_yet_status() {
     let dir = temp_harness_dir("read-missing");
-    let err = eval_blackboard_tool_in(&dir, "read_audit", &json!({})).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("has not been created yet"), "err: {msg}");
-    assert!(msg.contains("Phase 2"), "err: {msg}");
-    assert!(msg.contains("Do not block on it"), "err: {msg}");
+    let out = eval_blackboard_tool_in(&dir, "read_audit", &json!({})).unwrap();
+    assert_eq!(out["file"], "audit.md");
+    assert_eq!(out["status"], "not_created_yet");
+    assert!(
+        out["phase"].as_str().unwrap().contains("Phase 2"),
+        "out: {out}"
+    );
+    let note = out["note"].as_str().unwrap();
+    assert!(note.contains("has not been created yet"), "note: {note}");
+    assert!(note.contains("Do not block on it"), "note: {note}");
     let _ = fs::remove_dir_all(&dir);
 }
 

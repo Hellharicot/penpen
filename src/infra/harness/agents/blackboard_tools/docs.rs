@@ -135,9 +135,14 @@ pub(super) fn eval_read_document_in(
     if !path.exists() {
         let phase =
             crate::infra::harness::board::state::blackboard_file_phase(file).unwrap_or("unknown");
-        bail!(
-            "`{file}` has not been created yet — it will be created automatically on entering {phase}. Do not block on it: continue with the available documents."
-        );
+        return Ok(json!({
+            "file": file,
+            "status": "not_created_yet",
+            "phase": phase,
+            "note": format!(
+                "`{file}` has not been created yet — it will be created automatically on entering {phase}. Do not block on it: continue with the available documents."
+            ),
+        }));
     }
     let content =
         read_to_string(path).with_context(|| format!("Unable to read `{}`", path.display()))?;

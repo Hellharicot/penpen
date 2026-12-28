@@ -19,7 +19,7 @@ fn eval_finish_review(
     arguments: &serde_json::Value,
 ) -> Result<Value> {
     let verdict = req_control_str(arguments, "finish_review", "verdict")?;
-    let defects = defects_argument(arguments);
+    let defects = defects_argument(arguments)?;
     let gaps = list_argument(arguments, "spec_gaps");
     if let Some(id) = crate::infra::harness::board::run::reviewing_deliverable(dir)? {
         let outcome = finish_deliverable_review(dir, &id, verdict, &defects, &gaps)?;
@@ -55,7 +55,7 @@ fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> 
     let title = arguments["title"].as_str().unwrap_or_default();
     let missing_scope = arguments["missing_scope"].as_str().unwrap_or_default();
     let is_done_status = super::types::TaskStatus::parse(status)? == TaskStatus::Done;
-    let tests = super::types::parse_reported_tests(arguments, is_done_status)?;
+    let tests = super::types::parse_reported_tests(arguments, false)?;
     let mut summary = summary.to_string();
     let misses_scope = status == "blocked" && !missing_scope.trim().is_empty();
     if misses_scope {

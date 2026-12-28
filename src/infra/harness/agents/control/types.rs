@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 pub(super) const CONTROL_TOOLS: [&str; 12] = [
@@ -74,7 +74,7 @@ pub fn parse_reported_tests(
     arguments: &Value,
     require_present: bool,
 ) -> Result<Vec<crate::infra::harness::board::run::ReportedTest>> {
-    use crate::infra::harness::board::run::{ReportedTest, TestKind};
+    use crate::infra::harness::board::run::{ReportedTest, TestChange, TestKind};
     let Some(raw) = arguments.get("tests") else {
         if require_present {
             anyhow::bail!(
@@ -112,6 +112,10 @@ pub fn parse_reported_tests(
             anyhow::anyhow!("`tests[{idx}].kind` for `report_task` must be a string")
         })?;
         let kind = TestKind::parse(kind_raw)?;
+        let change = match obj.get("change").and_then(Value::as_str) {
+            Some(raw) if !raw.trim().is_empty() => TestChange::parse(raw)?,
+            _ => TestChange::New,
+        };
         let name = obj
             .get("name")
             .and_then(Value::as_str)
@@ -128,28 +132,66 @@ pub fn parse_reported_tests(
             file,
             name,
             kind,
+            change,
             note,
         });
     }
     Ok(out)
 }
 
-/// What a review found against an objective of the deliverable.
+use crate::infra::harness::board::run::{DefectKind, FinalDefect};
+
+/// What a review found: either a broken objective (`DefectKind::Objective`) or a failing
+/// repository invariant (`DefectKind::Invariant`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Defect {
     pub objective: String,
     pub finding: String,
+    pub kind: DefectKind,
 }
 
-pub(super) fn defects_argument(arguments: &Value) -> Vec<Defect> {
-    let items = arguments["defects"].as_array().into_iter().flatten();
+impl Defect {
+    pub(super) fn into_final_defect(self) -> FinalDefect {
+        FinalDefect {
+            objective: self.objective,
+            finding: self.finding,
+            kind: self.kind,
+        }
+    }
+
+    pub(super) fn from_final_defect(d: FinalDefect) -> Self {
+        Self {
+            objective: d.objective,
+            finding: d.finding,
+            kind: d.kind,
+        }
+    }
+}
+
+pub(super) fn defects_argument(arguments: &Value) -> Result<Vec<Defect>> {
+    let Some(items) = arguments.get("defects") else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = items.as_array() else {
+        bail!("`defects` must be an array");
+    };
     let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_string();
-    items
-        .map(|v| Defect {
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, v) in items.iter().enumerate() {
+        let kind = match v.get("kind") {
+            None | Some(Value::Null) => DefectKind::Objective,
+            Some(Value::String(raw)) => {
+                DefectKind::parse(raw).with_context(|| format!("Invalid `defects[{idx}].kind`"))?
+            }
+            Some(_) => bail!("`defects[{idx}].kind` must be `objective` or `invariant`"),
+        };
+        out.push(Defect {
             objective: text(v, "objective"),
             finding: text(v, "finding"),
-        })
-        .collect()
+            kind,
+        });
+    }
+    Ok(out)
 }
 
 pub(super) fn is_valid_task_id(task_id: &str) -> bool {

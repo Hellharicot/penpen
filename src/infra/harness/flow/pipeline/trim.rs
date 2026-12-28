@@ -23,7 +23,65 @@ use std::path::{Path, PathBuf};
 
 use super::journal::note;
 
-static LAST_BRANCH_TRIM_HEAD: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BranchTrimState {
+    dir: PathBuf,
+    head: String,
+    pass: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BranchTrimPlan {
+    AlreadyTrimmed,
+    Run {
+        diff_base: String,
+        pass: usize,
+        prev_pass: Option<usize>,
+    },
+}
+
+fn plan_branch_trim(
+    saved: Option<&BranchTrimState>,
+    dir: &Path,
+    base_branch: &str,
+    current_head: &str,
+) -> BranchTrimPlan {
+    if let Some(state) = saved
+        && state.dir == dir
+    {
+        if !current_head.is_empty() && state.head == current_head {
+            return BranchTrimPlan::AlreadyTrimmed;
+        }
+        return BranchTrimPlan::Run {
+            diff_base: state.head.clone(),
+            pass: state.pass + 1,
+            prev_pass: Some(state.pass),
+        };
+    }
+    BranchTrimPlan::Run {
+        diff_base: base_branch.to_string(),
+        pass: 1,
+        prev_pass: None,
+    }
+}
+
+pub(super) struct SubjectGuard(String);
+
+impl SubjectGuard {
+    pub(super) fn set(subject: &str) -> Self {
+        let prev = crate::infra::harness::logs::activity::current_subject();
+        crate::infra::harness::logs::activity::set_subject(subject);
+        Self(prev)
+    }
+}
+
+impl Drop for SubjectGuard {
+    fn drop(&mut self) {
+        crate::infra::harness::logs::activity::set_subject(&self.0);
+    }
+}
+
+static LAST_BRANCH_TRIM: Mutex<Option<BranchTrimState>> = Mutex::new(None);
 
 enum TrimOutcome {
     Completed(String),
@@ -79,14 +137,23 @@ pub(super) fn branch_acceptance_commands(deliverables: &[Deliverable]) -> Vec<St
 fn push_reported_tests(lines: &mut Vec<String>, reported: &[(String, ReportedTest)]) {
     lines.push(String::new());
     if reported.is_empty() {
-        lines.push("No tests were classified via `report_task.tests`.".to_string());
+        lines.push("No tests were classified for this diff.".to_string());
     } else {
-        lines.push("Axis-C classified tests reported by tasks (latest per test):".to_string());
-        for (task_id, test) in reported {
+        lines.push("Classified tests (neutral labels):".to_string());
+        for (source, test) in reported {
             let name = if test.name.is_empty() {
                 String::new()
             } else {
                 format!("::{}", test.name)
+            };
+            let change_note = match test.change {
+                crate::infra::harness::board::run::TestChange::SignatureOnly => {
+                    " [change: signature_only — preserve existing test]"
+                }
+                crate::infra::harness::board::run::TestChange::ModifiedAssertion => {
+                    " [change: modified_assertion]"
+                }
+                crate::infra::harness::board::run::TestChange::New => "",
             };
             let scope_note = if is_test_file(&test.file) {
                 ""
@@ -99,7 +166,7 @@ fn push_reported_tests(lines: &mut Vec<String>, reported: &[(String, ReportedTes
                 format!(" — {}", test.note)
             };
             lines.push(format!(
-                "- [{task_id}] `{}` (`{}{}`){scope_note}{note_suffix}",
+                "- [{source}] `{}` (`{}{}`){change_note}{scope_note}{note_suffix}",
                 kind_label(test.kind),
                 test.file,
                 name
@@ -138,15 +205,22 @@ pub(super) fn build_trim_prompt(
 }
 
 pub(super) fn build_branch_trim_prompt(
-    base: &str,
+    diff_base: &str,
     changed_tests: &[String],
     acceptance_commands: &[String],
     reported: &[(String, ReportedTest)],
+    prev_pass: Option<usize>,
 ) -> String {
-    let mut lines = vec![
-        "Mode: branch (global deduplication and compression before final review)".to_string(),
-        format!("Diff range: `{base}..HEAD`"),
-    ];
+    let mut lines = match prev_pass {
+        None => vec![
+            "Mode: branch (global deduplication and compression before final review)".to_string(),
+            format!("Diff range: `{diff_base}..HEAD`"),
+        ],
+        Some(prev) => vec![
+            format!("Mode: branch (incremental follow-up after branch trim #{prev})"),
+            format!("Diff range: `{diff_base}..HEAD`"),
+        ],
+    };
     if !acceptance_commands.is_empty() {
         lines.push("Verification command(s):".to_string());
         for cmd in acceptance_commands {
@@ -155,31 +229,42 @@ pub(super) fn build_branch_trim_prompt(
     }
     if !changed_tests.is_empty() {
         lines.push(String::new());
-        lines.push("Changed test files on this branch:".to_string());
+        match prev_pass {
+            None => lines.push("Changed test files on this branch:".to_string()),
+            Some(prev) => {
+                lines.push(format!("Changed test files since branch trim #{prev}:"));
+            }
+        }
         for path in changed_tests {
             lines.push(format!("- `{path}`"));
         }
     }
     push_reported_tests(&mut lines, reported);
     lines.push(String::new());
-    lines.push(
-        "First inspect the actual `git diff` hunks across every changed test file on this branch (do not stop at `git diff --stat`). Deduplicate across deliverables and layers (pure logic belongs in inner unit tests; outer integration/runner tests verify only their own wiring/contract), remove any remaining `characterization` or `one_off` checks, and compress verbose repetitive single tests or fragmented micro-tests into compact table-driven tests or local helpers without dropping any asserted case. Preserve `architecture` invariants and full behavioral coverage of `spec_or_bugfix` tests. Leave production files untouched. If you change any file, run every verification command listed above with `run_oracle` before answering.".to_string(),
-    );
+    match prev_pass {
+        None => lines.push(
+            "First inspect the actual `git diff` hunks across every changed test file on this branch (do not stop at `git diff --stat`). Deduplicate across deliverables and layers (pure logic belongs in inner unit tests; outer integration/runner tests verify only their own wiring/contract), remove any remaining `characterization` or `one_off` checks, and compress verbose repetitive single tests or fragmented micro-tests into compact table-driven tests or local helpers without dropping any asserted case. Preserve `architecture` invariants and full behavioral coverage of `spec_or_bugfix` tests. Leave production files untouched. If you change any file, run every verification command listed above with `run_oracle` before answering.".to_string(),
+        ),
+        Some(prev) => lines.push(format!(
+            "First inspect the actual `git diff {diff_base}..HEAD` hunks for the test file(s) changed since branch trim #{prev} (do not stop at `git diff --stat`, and do not re-review unchanged files already trimmed in earlier passes). Check only these new test hunks for duplication against existing tests in the branch, `characterization` or `one_off` leftovers, or verbose repetition that can be compacted without dropping any asserted case. Preserve `architecture` invariants and full behavioral coverage of `spec_or_bugfix` tests. Leave production files untouched. If you change any file, run every verification command listed above with `run_oracle` before answering."
+        )),
+    }
     lines.join("\n")
 }
 
-fn diff_files_since(base: &str) -> Vec<String> {
+pub(super) fn diff_files_since(base: &str) -> Option<Vec<String>> {
     if base.is_empty() {
-        return Vec::new();
+        return None;
     }
     let range = format!("{base}..HEAD");
     match git(&["diff", "--name-only", "-z", &range]) {
-        Ok((true, out, _)) => out
-            .split('\0')
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect(),
-        _ => Vec::new(),
+        Ok((true, out, _)) => Some(
+            out.split('\0')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect(),
+        ),
+        _ => None,
     }
 }
 
@@ -223,21 +308,28 @@ fn revert_trim_edits(project: &Path, paths: &[String], pre_untracked: &BTreeSet<
     }
 }
 
-fn collect_reported_tests(
-    dir: &Path,
-    deliverable_id: Option<&str>,
-) -> Vec<(String, ReportedTest)> {
-    let Ok(tasks) = load_backlog(dir) else {
-        return Vec::new();
-    };
+fn collect_reported_tests(dir: &Path, deliverable_id: Option<&str>) -> Vec<(String, ReportedTest)> {
     let mut out = Vec::new();
-    for task in tasks
-        .into_iter()
-        .filter(|t| deliverable_id.is_none_or(|id| t.deliverable == id))
-    {
-        if let Ok(task_run) = run::task_run(dir, &task.id) {
-            for test in task_run.tests {
-                out.push((task.id.clone(), test));
+    // Seed with task-level declarations first, then overlay PenTag's neutral deliverable tags
+    // so partial PenTag output keeps task fallbacks while PenTag wins for every test it tagged.
+    if let Ok(tasks) = load_backlog(dir) {
+        let iter = tasks
+            .into_iter()
+            .filter(|t| deliverable_id.is_none_or(|id| t.deliverable == id));
+        for task in iter {
+            let Ok(task_run) = run::task_run(dir, &task.id) else {
+                continue;
+            };
+            out.extend(task_run.tests.into_iter().map(|t| (task.id.clone(), t)));
+        }
+    }
+    if let Ok(d_runs) = run::load_deliverable_runs(dir) {
+        for (id, d_run) in d_runs {
+            if deliverable_id.is_some_and(|want| want != id) {
+                continue;
+            }
+            for test in d_run.tagged_tests {
+                out.push((id.clone(), test));
             }
         }
     }
@@ -246,6 +338,7 @@ fn collect_reported_tests(
 
 struct TrimRequest<'a> {
     label: &'a str,
+    log_subject: String,
     session_name: String,
     scope: &'a str,
     commit_title: &'a str,
@@ -259,6 +352,7 @@ async fn run_trim_session(
     req: TrimRequest<'_>,
     abort_signal: &AbortSignal,
 ) -> Result<TrimOutcome> {
+    let _subject_guard = SubjectGuard::set(&req.log_subject);
     let project = config.project()?;
     let (pre_head, pre_untracked) = {
         let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
@@ -400,7 +494,7 @@ pub(super) async fn trim_deliverable(
     let base = run::deliverable_run(dir, id)
         .map(|d| d.base)
         .unwrap_or_default();
-    let changed_since_base = diff_files_since(&base);
+    let changed_since_base = diff_files_since(&base).unwrap_or_default();
     let reported = collect_reported_tests(dir, Some(id));
     if !should_trim_deliverable(&reported, &changed_since_base) {
         note(config, "trim_skipped", &format!("{id}: no tests to review"));
@@ -415,6 +509,7 @@ pub(super) async fn trim_deliverable(
         config,
         TrimRequest {
             label: id,
+            log_subject: format!("{id}/trim"),
             session_name: format!("PenTrim-{id}"),
             scope: &deliverable.scope,
             commit_title: "trim non-essential tests",
@@ -428,8 +523,10 @@ pub(super) async fn trim_deliverable(
     Ok(())
 }
 
-/// Runs `PenTrim` once across the whole branch before final review (global deduplication
-/// and compression). Returns `Ok(false)` if `HEAD` changed during trimming so the caller
+/// Runs `PenTrim` across the whole branch before final review (global deduplication
+/// and compression). Subsequent calls after follow-up commits are incremental: they inspect
+/// only `prev_head..HEAD` and skip immediately when no test file changed.
+/// Returns `Ok(false)` if `HEAD` changed during trimming so the caller
 /// does not start final review over a potentially dirty worktree.
 pub(super) async fn trim_branch(
     config: &AppContext,
@@ -445,17 +542,65 @@ pub(super) async fn trim_branch(
         return Ok(true);
     }
     let current_head = head_commit();
-    if !current_head.is_empty()
-        && matches!(
-            LAST_BRANCH_TRIM_HEAD.lock().as_ref(),
-            Some((saved_dir, saved_head)) if saved_dir == dir && saved_head == &current_head
-        )
-    {
+    let (diff_base, pass, prev_pass, changed_since_base) = {
+        let (diff_base, pass, prev_pass) = {
+            let saved = LAST_BRANCH_TRIM.lock();
+            match plan_branch_trim(saved.as_ref(), dir, &base, &current_head) {
+                BranchTrimPlan::AlreadyTrimmed => return Ok(true),
+                BranchTrimPlan::Run {
+                    diff_base,
+                    pass,
+                    prev_pass,
+                } => (diff_base, pass, prev_pass),
+            }
+        };
+        match diff_files_since(&diff_base) {
+            Some(files) => (diff_base, pass, prev_pass, files),
+            None if prev_pass.is_some() => {
+                // Saved head may no longer be an ancestor (e.g. rebase): fall back to full base.
+                let files = diff_files_since(&base).unwrap_or_default();
+                (base.clone(), pass, None, files)
+            }
+            None => {
+                let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
+                note(
+                    config,
+                    "trim_skipped",
+                    &format!("branch: could not diff against {diff_base}"),
+                );
+                return Ok(true);
+            }
+        }
+    };
+    let reported = collect_reported_tests(dir, None);
+    let dirty_tests = working_tree_changed_files()
+        .into_iter()
+        .any(|p| is_test_file(&p));
+    let changed_tests: Vec<String> = changed_since_base
+        .iter()
+        .filter(|p| is_test_file(p))
+        .cloned()
+        .collect();
+    if prev_pass.is_some() && changed_tests.is_empty() && !dirty_tests {
+        if !current_head.is_empty() {
+            let mut saved = LAST_BRANCH_TRIM.lock();
+            if let Some(state) = saved.as_mut()
+                && state.dir == dir
+            {
+                state.head = current_head;
+            }
+        }
+        let short = &diff_base[..diff_base.len().min(8)];
+        let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
+        note(
+            config,
+            "trim_skipped",
+            &format!("branch: no test files changed since last branch trim ({short})"),
+        );
         return Ok(true);
     }
-    let changed_since_base = diff_files_since(&base);
-    let reported = collect_reported_tests(dir, None);
-    if !should_trim_deliverable(&reported, &changed_since_base) {
+    if prev_pass.is_none() && !should_trim_deliverable(&reported, &changed_since_base) {
+        let _subject_guard = SubjectGuard::set("branch/trim#1");
         note(
             config,
             "trim_skipped",
@@ -476,6 +621,7 @@ pub(super) async fn trim_branch(
     };
     let acceptance_commands = branch_acceptance_commands(&verify_deliverables);
     if acceptance_commands.is_empty() {
+        let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
         note(
             config,
             "trim_skipped",
@@ -483,15 +629,18 @@ pub(super) async fn trim_branch(
         );
         return Ok(true);
     }
-    let changed_tests: Vec<String> = changed_since_base
-        .into_iter()
-        .filter(|p| is_test_file(p))
-        .collect();
-    let prompt = build_branch_trim_prompt(&base, &changed_tests, &acceptance_commands, &reported);
+    let prompt = build_branch_trim_prompt(
+        &diff_base,
+        &changed_tests,
+        &acceptance_commands,
+        &reported,
+        prev_pass,
+    );
     match run_trim_session(
         config,
         TrimRequest {
             label: "branch",
+            log_subject: format!("branch/trim#{pass}"),
             session_name: "PenTrim-branch".to_string(),
             scope: "",
             commit_title: "deduplicate and compress tests",
@@ -505,7 +654,11 @@ pub(super) async fn trim_branch(
     {
         TrimOutcome::Completed(locked_head) => {
             if !locked_head.is_empty() {
-                *LAST_BRANCH_TRIM_HEAD.lock() = Some((dir.to_path_buf(), locked_head));
+                *LAST_BRANCH_TRIM.lock() = Some(BranchTrimState {
+                    dir: dir.to_path_buf(),
+                    head: locked_head,
+                    pass,
+                });
             }
             Ok(true)
         }
@@ -528,6 +681,7 @@ mod tests {
                 file: "src/foo.rs".into(),
                 name: "t".into(),
                 kind: TestKind::Characterization,
+                change: crate::infra::harness::board::run::TestChange::New,
                 note: String::new(),
             },
         )];
@@ -541,6 +695,7 @@ mod tests {
                 file: "src/foo/tests.rs".into(),
                 name: "t".into(),
                 kind: TestKind::Characterization,
+                change: crate::infra::harness::board::run::TestChange::New,
                 note: String::new(),
             },
         )];
@@ -556,6 +711,7 @@ mod tests {
                     file: "tests/a.rs".into(),
                     name: "case".into(),
                     kind: TestKind::Characterization,
+                    change: crate::infra::harness::board::run::TestChange::New,
                     note: "old".into(),
                 },
             ),
@@ -565,6 +721,7 @@ mod tests {
                     file: "tests/a.rs".into(),
                     name: "case".into(),
                     kind: TestKind::SpecOrBugfix,
+                    change: crate::infra::harness::board::run::TestChange::New,
                     note: "revised".into(),
                 },
             ),
@@ -601,6 +758,7 @@ mod tests {
                     file: "src/ui/tui/input/tests/keys.rs".into(),
                     name: "old_contract".into(),
                     kind: TestKind::Characterization,
+                    change: crate::infra::harness::board::run::TestChange::New,
                     note: "already passed on base".into(),
                 },
             ),
@@ -610,6 +768,7 @@ mod tests {
                     file: "src/ui/tui/terminal.rs".into(),
                     name: "inline_case".into(),
                     kind: TestKind::Characterization,
+                    change: crate::infra::harness::board::run::TestChange::SignatureOnly,
                     note: String::new(),
                 },
             ),
@@ -626,6 +785,7 @@ mod tests {
         assert!(prompt.contains("src/ui/tui/input/tests/keys.rs::old_contract"));
         assert!(prompt.contains("already passed on base"));
         assert!(prompt.contains("in-source file — read-only for PenTrim"));
+        assert!(prompt.contains("change: signature_only — preserve existing test"));
     }
 
     #[test]
@@ -661,11 +821,76 @@ mod tests {
             &["src/ui/tui/input/tests.rs".into()],
             &["cargo test".into()],
             &[],
+            None,
         );
         assert!(prompt.contains("Mode: branch (global deduplication and compression"));
         assert!(prompt.contains("`dev..HEAD`"));
         assert!(prompt.contains("- `cargo test`"));
         assert!(prompt.contains("src/ui/tui/input/tests.rs"));
         assert!(prompt.contains("Deduplicate across deliverables and layers"));
+
+        let inc = build_branch_trim_prompt(
+            "d392fdab",
+            &["src/ui/tui/view/tests.rs".into()],
+            &["cargo test".into()],
+            &[],
+            Some(1),
+        );
+        assert!(inc.contains("incremental follow-up after branch trim #1"));
+        assert!(inc.contains("`d392fdab..HEAD`"));
+        assert!(inc.contains("Changed test files since branch trim #1:"));
+        assert!(inc.contains("do not re-review unchanged files"));
+    }
+
+    #[test]
+    fn plan_branch_trim_skips_same_head_and_runs_incremental_after_new_commits() {
+        let dir = Path::new("/tmp/repo/.penpen/harness");
+        assert_eq!(
+            plan_branch_trim(None, dir, "dev", "aaa"),
+            BranchTrimPlan::Run {
+                diff_base: "dev".into(),
+                pass: 1,
+                prev_pass: None,
+            }
+        );
+
+        let saved = BranchTrimState {
+            dir: dir.to_path_buf(),
+            head: "aaa".into(),
+            pass: 1,
+        };
+        assert_eq!(
+            plan_branch_trim(Some(&saved), dir, "dev", "aaa"),
+            BranchTrimPlan::AlreadyTrimmed
+        );
+        assert_eq!(
+            plan_branch_trim(Some(&saved), dir, "dev", "bbb"),
+            BranchTrimPlan::Run {
+                diff_base: "aaa".into(),
+                pass: 2,
+                prev_pass: Some(1),
+            }
+        );
+        assert_eq!(
+            plan_branch_trim(Some(&saved), Path::new("/tmp/other"), "dev", "bbb"),
+            BranchTrimPlan::Run {
+                diff_base: "dev".into(),
+                pass: 1,
+                prev_pass: None,
+            }
+        );
+    }
+
+    #[test]
+    fn subject_guard_restores_previous_subject_on_drop() {
+        use crate::infra::harness::logs::activity::{current_subject, set_subject};
+        let original = current_subject();
+        set_subject("D-2/T-5");
+        {
+            let _guard = SubjectGuard::set("D-2/trim");
+            assert_eq!(current_subject(), "D-2/trim");
+        }
+        assert_eq!(current_subject(), "D-2/T-5");
+        set_subject(&original);
     }
 }

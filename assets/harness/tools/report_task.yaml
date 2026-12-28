@@ -31,31 +31,6 @@ parameters:
     missing_scope:
       type: string
       description: With `blocked` only, when the task needs a change outside its outline. The files and symbols that the outline misses, and why they must change. The outline is then completed and you go on.
-    tests:
-      type: array
-      description: "Required with `status: done` (pass `[]` if no test was added or updated). Axis-C classification of tests added or updated by this task (stored on the blackboard, no comments in source files). Classify each test by its TDD relation to the change: `spec_or_bugfix` (fails or does not compile before this task's change, passes after), `characterization` (already compiles and passes before this change; guards existing behavior during work), `architecture` (permanent repository invariant), `one_off` (transient check such as rename/migration — prefer running it via oracle and removing any scratch file before closing)."
-      items:
-        type: object
-        properties:
-          file:
-            type: string
-            description: Path of the test file (or source file containing an inline test module).
-          name:
-            type: string
-            description: Optional test function or module name.
-          kind:
-            type: string
-            enum:
-              - spec_or_bugfix
-              - characterization
-              - architecture
-              - one_off
-          note:
-            type: string
-            description: Brief note explaining the behavior covered or why the guard was needed.
-        required:
-          - file
-          - kind
   required:
     - task_id
     - status

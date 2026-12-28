@@ -322,11 +322,11 @@ pub fn final_rejections(dir: &Path) -> Result<usize> {
     Ok(load(dir)?.final_rejections)
 }
 
-pub fn final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
+pub fn final_defects(dir: &Path) -> Result<Vec<super::types::FinalDefect>> {
     Ok(load(dir)?.final_defects)
 }
 
-pub fn set_final_defects(dir: &Path, defects: &[(String, String)]) -> Result<()> {
+pub fn set_final_defects(dir: &Path, defects: &[super::types::FinalDefect]) -> Result<()> {
     let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
     let mut run = load(dir)?;
     run.final_defects = defects.to_vec();
@@ -334,7 +334,7 @@ pub fn set_final_defects(dir: &Path, defects: &[(String, String)]) -> Result<()>
 }
 
 /// Forgets them too.
-pub fn take_final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
+pub fn take_final_defects(dir: &Path) -> Result<Vec<super::types::FinalDefect>> {
     let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
     let mut run = load(dir)?;
     let defects = std::mem::take(&mut run.final_defects);
@@ -342,6 +342,18 @@ pub fn take_final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
         save(dir, &run)?;
     }
     Ok(defects)
+}
+
+pub fn set_deliverable_tests(
+    dir: &Path,
+    id: &str,
+    tests: Vec<super::types::ReportedTest>,
+) -> Result<()> {
+    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+    let mut run = load(dir)?;
+    let entry = run.deliverables.entry(id.to_string()).or_default();
+    entry.tagged_tests = tests;
+    save(dir, &run)
 }
 
 /// Once corrective tasks are asked for.

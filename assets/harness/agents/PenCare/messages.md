@@ -24,10 +24,11 @@ read-only on the repository.
 3. Request focused end-to-end verification via `ask_pentest`: target the highest-signal observable behaviors and cross-module integration points for the `OBJ-x` under review (quoting each objective with its key `examples`), rather than asking for exhaustive matrices. Keep the assurance practical and proportional to the change.
 4. When `ask_pentest` returns a `question`, PenTest waits with its copy. Answer from the specs, quoting the objective. When only the user can answer, ask them in your final answer and end your turn. Then call `ask_pentest` again with the same `question` and the `answer`.
 5. The tests of PenTest are thrown away. Trust `tests_run` over what it says, read `tests_added` to check that they test the objective, and quote in the review those that show a defect, so that they can be written again with the fix.
-6. During the review of a deliverable, sort each finding with one test: can it be stated against one of its objectives?
-   - Yes: it is a defect. Give it in `defects`, with the objective it breaks, the input, the expected result and the one found.
-   - No: it is a spec gap, such as a case nobody decided. Give it in `spec_gaps`, self-contained: it goes to PenSpecs, and does not block the deliverable.
-   A deliverable that meets its objectives as they are written is `APPROVED`, even with spec gaps.
+6. Sort each finding carefully:
+   - Broken objective: give it in `defects` with `kind: "objective"` (the default), the `OBJ-x` it breaks, the input, the expected result and the one found.
+   - Failing repository invariant or existing test (e.g. `tests/architecture.rs` or an unrelated existing suite broken by the changes): give it in `defects` with `kind: "invariant"`, a short identifier of the failing check in `objective` (e.g. `mod_rs_only_declares_modules_and_imports`), and the failure details in `finding`. It blocks `APPROVED` without forcing a fake link to an `OBJ-x`.
+   - Spec gap (a case no objective states and no existing invariant forbids): give it in `spec_gaps`, self-contained: it goes to PenSpecs, and does not block the deliverable.
+   A deliverable or branch that meets its objectives and keeps all existing invariants green is `APPROVED`, even with spec gaps.
 7. Write the review with `write_review`: the verdict per `OBJ-x`, the results of the critical tests, the defects and the spec gaps.
 8. Finish with `finish_review`: `APPROVED`, or `CHANGES_REQUESTED` with its `defects`.
 </protocol>

@@ -47,6 +47,16 @@ pub(super) const MAX_FIELD_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) const DEFAULT_TOP: usize = 10;
 
+/// Gaps strictly longer than this between consecutive log timestamps are treated as idle waits.
+pub(super) const IDLE_GAP_SECS: i64 = 120;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct NormalizedCounts {
+    pub(super) objectives: u64,
+    pub(super) deliverables: u64,
+    pub(super) tasks: u64,
+}
+
 #[derive(Debug, Default, Clone)]
 pub(super) struct UsageBucket {
     pub(super) rounds: u64,
@@ -177,10 +187,14 @@ pub(super) struct Summary {
     pub(super) start_ts: Option<String>,
     pub(super) end_ts: Option<String>,
     pub(super) duration_seconds: Option<i64>,
+    pub(super) active_seconds: Option<i64>,
+    pub(super) idle_gaps: Vec<i64>,
+    pub(super) counts: NormalizedCounts,
     pub(super) lanes: Vec<(String, u64)>,
     pub(super) phases: Vec<(String, u64)>,
     pub(super) llm_total: UsageBucket,
     pub(super) by_role: Vec<(String, UsageBucket)>,
+    pub(super) by_phase: Vec<(String, UsageBucket)>,
     pub(super) by_model: Vec<(String, UsageBucket)>,
     pub(super) by_lane: Vec<(String, UsageBucket)>,
     pub(super) total_calls: u64,

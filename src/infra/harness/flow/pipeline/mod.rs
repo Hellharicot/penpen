@@ -18,6 +18,7 @@ mod prompts;
 mod queue;
 mod reset;
 mod review;
+mod tag;
 mod task;
 #[cfg(test)]
 mod tests;

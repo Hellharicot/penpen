@@ -54,8 +54,8 @@ pub(super) async fn correct_final_review(
                 &format!("{}: corrective deliverable", mode.name()),
             );
         } else {
-            for (objective, finding) in &pending {
-                show!("  {objective}: {finding}");
+            for defect in &pending {
+                show!("  {}: {}", defect.objective, defect.finding);
             }
             let count_label = defect_count_label(pending.len());
             let prompt = format!(
@@ -193,7 +193,11 @@ mod tests {
         ensure_blackboard_file(&dir, "review.md").unwrap();
 
         assert!(!final_review_settled(&dir).unwrap());
-        run::set_final_defects(&dir, &[("OBJ-15".into(), "till repeat bug".into())]).unwrap();
+        run::set_final_defects(
+            &dir,
+            &[run::FinalDefect::objective("OBJ-15", "till repeat bug")],
+        )
+        .unwrap();
         assert!(final_review_settled(&dir).unwrap());
 
         assert_eq!(defect_count_label(1), "1 defect");

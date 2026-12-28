@@ -18,13 +18,19 @@ parameters:
       description: Verdict of the review.
     defects:
       type: array
-      description: For the review of a deliverable. Each thing that one of its objectives states and the code does not do.
+      description: "For a deliverable or final review. Each broken objective (`kind: \"objective\"`, default) or failing repository invariant / existing test (`kind: \"invariant\"`)."
       items:
         type: object
         properties:
+          kind:
+            type: string
+            enum:
+              - objective
+              - invariant
+            description: "Defaults to `objective`. Use `invariant` when an existing repository guard or test fails (for example `tests/architecture.rs` or an unrelated existing suite) without mapping cleanly to one `OBJ-x`."
           objective:
             type: string
-            description: The OBJ-x of the deliverable that it breaks.
+            description: "The `OBJ-x` that the defect breaks (for `kind: \"objective\"`), or a short identifier of the failing invariant/check (for `kind: \"invariant\"`, e.g. `mod_rs_only_declares_modules_and_imports`)."
           finding:
             type: string
             description: What is wrong, with the input, the expected result and the one found, and the test that shows it.

@@ -155,7 +155,7 @@ pub enum AuditMode {
 }
 
 /// The internal agents of CODE mode.
-pub const HARNESS_AGENT_ROLES: [&str; 12] = [
+pub const HARNESS_AGENT_ROLES: [&str; 13] = [
     "PenBuild",
     "PenCare",
     "PenCheck",
@@ -165,6 +165,7 @@ pub const HARNESS_AGENT_ROLES: [&str; 12] = [
     "PenSearch",
     "PenShip",
     "PenSpecs",
+    "PenTag",
     "PenTest",
     "PenTrace",
     "PenTrim",

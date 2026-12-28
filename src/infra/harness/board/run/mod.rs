@@ -14,8 +14,8 @@ pub use self::deliverables::{
     finish_deliverable, finish_without_review, integrated, load_deliverable_runs, mark_merged,
     mark_stale, plan_corrections, record_deliverable, refresh, release_deliverable,
     reopen_deliverable, restore_integration, reviewing_deliverable, set_changed_since_plan,
-    set_deliverable_drafting, set_final_defects, set_integrated, start_review,
-    supersede_deliverable, take_final_defects, try_start_deliverable,
+    set_deliverable_drafting, set_deliverable_tests, set_final_defects, set_integrated,
+    start_review, supersede_deliverable, take_final_defects, try_start_deliverable,
 };
 #[cfg(test)]
 pub use self::deliverables::{build_and_approve, start_deliverable};
@@ -24,6 +24,6 @@ pub use self::tasks::{
     set_task_tests, supersede_task, task_run,
 };
 pub use self::types::{
-    DeliverableRun, DeliverableStatus, Outline, RUN_FILE, ReportedTest, TaskRun, TaskStatus,
-    TestKind,
+    DefectKind, DeliverableRun, DeliverableStatus, FinalDefect, Outline, RUN_FILE, ReportedTest,
+    TaskRun, TaskStatus, TestChange, TestKind,
 };

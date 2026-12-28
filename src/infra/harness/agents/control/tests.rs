@@ -159,6 +159,7 @@ fn a_deliverable_review_sorts_defects_from_spec_gaps() {
     let defect = |objective: &str| Defect {
         objective: objective.into(),
         finding: "an empty cart gives 1".into(),
+        kind: crate::infra::harness::board::run::DefectKind::Objective,
     };
     let review = |verdict, defects: &[Defect]| {
         let gaps = ["two equal prices".to_string()];
@@ -227,6 +228,7 @@ fn the_final_review_has_its_defects_corrected_in_a_new_deliverable() {
     let defect = |objective: &str| Defect {
         objective: objective.into(),
         finding: "the total is off by one".into(),
+        kind: crate::infra::harness::board::run::DefectKind::Objective,
     };
     let gaps = ["rounding".to_string()];
     let err = finish_final_review(&dir, "CHANGES_REQUESTED", &[], &gaps, 2).unwrap_err();
@@ -395,7 +397,10 @@ fn failed_correction_creation_restores_pending_defects() {
         },
     )
     .unwrap();
-    let pending = vec![("OBJ-1".to_string(), "wrong result".to_string())];
+    let pending = vec![crate::infra::harness::board::run::FinalDefect::objective(
+        "OBJ-1",
+        "wrong result",
+    )];
     crate::infra::harness::board::run::set_final_defects(&dir, &pending).unwrap();
 
     let err = settle_final_defects(&dir, true).unwrap_err();
@@ -793,6 +798,7 @@ fn final_review_uses_pinned_increment_and_creates_corrections_while_next_plans()
         &[Defect {
             objective: "OBJ-2".into(),
             finding: "wrong scope".into(),
+            kind: crate::infra::harness::board::run::DefectKind::Objective,
         }],
         &[],
         2,
@@ -807,6 +813,7 @@ fn final_review_uses_pinned_increment_and_creates_corrections_while_next_plans()
         &[Defect {
             objective: "OBJ-1".into(),
             finding: "broken".into(),
+            kind: crate::infra::harness::board::run::DefectKind::Objective,
         }],
         &[],
         2,
@@ -984,6 +991,7 @@ fn set_task_tests_persists_entries_in_run_yaml() {
             file: "src/foo.rs".into(),
             name: "covers_new_branch".into(),
             kind: TestKind::SpecOrBugfix,
+            change: crate::infra::harness::board::run::TestChange::New,
             note: String::new(),
         }],
     )
@@ -996,5 +1004,96 @@ fn set_task_tests_persists_entries_in_run_yaml() {
     set_task_tests(&dir, "T-1", vec![]).unwrap();
     assert!(task_run(&dir, "T-1").unwrap().tests.is_empty());
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn final_defect_invariant_blocks_review_and_legacy_tuple_deserializes() {
+    use crate::infra::harness::board::backlog::{add_deliverable, load_deliverables};
+    use crate::infra::harness::board::run::{DefectKind, FinalDefect};
+    let legacy: FinalDefect = serde_yaml_ng::from_str("- OBJ-15\n- legacy finding\n").unwrap();
+    assert_eq!(legacy, FinalDefect::objective("OBJ-15", "legacy finding"));
+    let inv = FinalDefect::invariant(
+        "mod_rs_only_declares_modules_and_imports",
+        "helper in mod.rs",
+    );
+    assert_eq!(inv.kind, DefectKind::Invariant);
+    let round_trip: FinalDefect =
+        serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&inv).unwrap()).unwrap();
+    assert_eq!(round_trip, inv);
+
+    let dir = temp_dir("invariant-final-review");
+    phase4_blackboard(&dir);
+    crate::infra::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+    crate::infra::harness::board::increments::lock(&dir).unwrap();
+    crate::infra::harness::board::increments::mark_planned(
+        &crate::infra::harness::runtime::actor::capture(),
+        &dir,
+    )
+    .unwrap();
+    add_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
+        &dir,
+        Deliverable {
+            title: "d".into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "cargo test".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let defects = [Defect {
+        objective: "mod_rs_only_declares_modules_and_imports".into(),
+        finding: "helper placed in src/ui/tui/view/mod.rs".into(),
+        kind: DefectKind::Invariant,
+    }];
+    let out = finish_final_review(&dir, "CHANGES_REQUESTED", &defects, &[], 2).unwrap();
+    assert_eq!(out["corrections"], "pending", "{out}");
+    let created = settle_final_defects(&dir, true).unwrap().unwrap();
+    let added = load_deliverables(&dir)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.id == created)
+        .unwrap();
+    assert_eq!(added.acceptance_command(), "true && cargo test");
+    assert!(
+        added
+            .covers
+            .contains(&"mod_rs_only_declares_modules_and_imports".to_string())
+    );
+
+    // Mixed objective + invariant defects must still include branch-wide acceptance checks.
+    let mixed = [
+        Defect {
+            objective: "OBJ-1".into(),
+            finding: "obj broken".into(),
+            kind: DefectKind::Objective,
+        },
+        Defect {
+            objective: "arch_guard".into(),
+            finding: "invariant broken".into(),
+            kind: DefectKind::Invariant,
+        },
+    ];
+    finish_final_review(&dir, "CHANGES_REQUESTED", &mixed, &[], 3).unwrap();
+    let mixed_id = settle_final_defects(&dir, true).unwrap().unwrap();
+    let mixed_d = load_deliverables(&dir)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.id == mixed_id)
+        .unwrap();
+    assert!(mixed_d.acceptance_command().contains("true"), "{mixed_d:?}");
+    assert!(
+        mixed_d.acceptance_command().contains("cargo test"),
+        "{mixed_d:?}"
+    );
+
+    // Invalid defect kind must be rejected instead of silently defaulting to `objective`.
+    assert!(
+        super::types::defects_argument(&serde_json::json!({
+            "defects": [{"objective": "OBJ-1", "finding": "x", "kind": "typo"}]
+        }))
+        .is_err()
+    );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -803,3 +803,113 @@ fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
     assert!(text2.contains("n/a"), "{text2}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn normalized_efficiency_excludes_idle_gaps_and_normalizes_by_units() {
+    let dir = temp_dir("normalized-efficiency");
+    let lines = [
+        ACTIVITY_HEADER.to_string(),
+        activity_row(
+            "2026-12-28T10-00-00",
+            &ActivityRow {
+                lane: "exec",
+                phase: "Phase 4",
+                subject: "D-1/T-1",
+                role: "PenDev",
+                event: "llm_round",
+                detail: "round 1",
+                model: "m",
+                input_tokens: 1000,
+                output_tokens: 100,
+                total_tokens: 1100,
+                cost_usd: 0.01,
+                ..Default::default()
+            },
+        ),
+        // 60s active gap (included)
+        activity_row(
+            "2026-12-28T10-01-00",
+            &ActivityRow {
+                lane: "exec",
+                phase: "Phase 4",
+                subject: "D-1/trim",
+                role: "PenTrim",
+                event: "llm_round",
+                detail: "round 1",
+                model: "m",
+                input_tokens: 1000,
+                output_tokens: 100,
+                total_tokens: 1100,
+                cost_usd: 0.02,
+                ..Default::default()
+            },
+        ),
+        // 15m idle gap (excluded)
+        activity_row(
+            "2026-12-28T10-16-00",
+            &ActivityRow {
+                lane: "review",
+                phase: "Phase 5",
+                subject: "D-2/T-2",
+                role: "PenCare",
+                event: "llm_round",
+                detail: "round 1",
+                model: "m",
+                input_tokens: 1000,
+                output_tokens: 100,
+                total_tokens: 1100,
+                cost_usd: 0.03,
+                ..Default::default()
+            },
+        ),
+    ];
+    let log = dir.join("logs.csv");
+    fs::write(&log, format!("{}\n", lines.join("\n"))).unwrap();
+    fs::write(
+        dir.join("specs.yaml"),
+        "objectives:\n  - id: OBJ-1\n    statement: a\n  - id: OBJ-2\n    statement: b\n",
+    )
+    .unwrap();
+    let text = super::format::summarize_dir(&dir).unwrap().unwrap();
+    assert!(
+        text.contains("Active: 1m 00s (1 idle gap(s) > 2m: 15m 00s)")
+            || text.contains("Active: 1m00s (1 idle gap(s) > 2m: 15m00s)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Throughput: $0.0600/min | 3.0 rounds/min"),
+        "{text}"
+    );
+    assert!(text.contains("Objective"), "{text}");
+    assert!(text.contains("Deliverable        2"), "{text}");
+    assert!(text.contains("Task               2"), "{text}");
+    assert!(text.contains("By phase (per OBJ):"), "{text}");
+    assert!(text.contains("$ 0.0150/OBJ"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn not_created_yet_status_is_counted_without_tool_error() {
+    let dir = temp_dir("not-created-status");
+    let lines = [
+        ACTIVITY_HEADER.to_string(),
+        activity_row(
+            "2026-12-28T10-00-00",
+            &ActivityRow {
+                lane: "design",
+                phase: "Phase 1",
+                role: "PenSearch",
+                event: "tool_result",
+                tool: "read_architecture",
+                detail: r#"{"file":"architecture.md","status":"not_created_yet","phase":"Phase 3"}"#,
+                ..Default::default()
+            },
+        ),
+    ];
+    let log = dir.join("logs.csv");
+    fs::write(&log, format!("{}\n", lines.join("\n"))).unwrap();
+    let summary = summarize_files(&[log]).unwrap();
+    assert_eq!(summary.not_created_yet, 1);
+    assert_eq!(summary.total_errors, 0);
+    let _ = fs::remove_dir_all(&dir);
+}

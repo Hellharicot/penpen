@@ -85,13 +85,122 @@ impl TestKind {
     }
 }
 
-/// A test added or updated by a task, declared at `report_task` time for later trimming.
+/// How a test function was touched in a deliverable's diff.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestChange {
+    #[default]
+    New,
+    ModifiedAssertion,
+    SignatureOnly,
+}
+
+impl TestChange {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim() {
+            "new" => Ok(Self::New),
+            "modified_assertion" => Ok(Self::ModifiedAssertion),
+            "signature_only" => Ok(Self::SignatureOnly),
+            other => anyhow::bail!(
+                "Invalid test change `{other}` (expected new | modified_assertion | signature_only)"
+            ),
+        }
+    }
+
+    pub fn is_new(&self) -> bool {
+        *self == Self::New
+    }
+}
+
+/// Kind of defect recorded by `finish_review`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DefectKind {
+    #[default]
+    Objective,
+    Invariant,
+}
+
+impl DefectKind {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim() {
+            "" | "objective" => Ok(Self::Objective),
+            "invariant" => Ok(Self::Invariant),
+            other => {
+                anyhow::bail!("Invalid defect kind `{other}` (expected objective | invariant)")
+            }
+        }
+    }
+}
+
+/// A defect saved between a rejected final review and the user's decision.
+/// Accepts legacy 2-element `(objective, finding)` entries when reading older `run.yaml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "FinalDefectWire")]
+pub struct FinalDefect {
+    pub objective: String,
+    pub finding: String,
+    #[serde(default)]
+    pub kind: DefectKind,
+}
+
+impl FinalDefect {
+    pub fn objective(objective: impl Into<String>, finding: impl Into<String>) -> Self {
+        Self {
+            objective: objective.into(),
+            finding: finding.into(),
+            kind: DefectKind::Objective,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn invariant(objective: impl Into<String>, finding: impl Into<String>) -> Self {
+        Self {
+            objective: objective.into(),
+            finding: finding.into(),
+            kind: DefectKind::Invariant,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FinalDefectWire {
+    Legacy((String, String)),
+    Tagged {
+        objective: String,
+        finding: String,
+        #[serde(default)]
+        kind: DefectKind,
+    },
+}
+
+impl From<FinalDefectWire> for FinalDefect {
+    fn from(wire: FinalDefectWire) -> Self {
+        match wire {
+            FinalDefectWire::Legacy((objective, finding)) => Self::objective(objective, finding),
+            FinalDefectWire::Tagged {
+                objective,
+                finding,
+                kind,
+            } => Self {
+                objective,
+                finding,
+                kind,
+            },
+        }
+    }
+}
+
+/// A test added or updated by a task (or tagged by `PenTag`), recorded on the blackboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportedTest {
     pub file: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub kind: TestKind,
+    #[serde(default, skip_serializing_if = "TestChange::is_new")]
+    pub change: TestChange,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
 }
@@ -204,6 +313,9 @@ pub struct DeliverableRun {
     /// What the last review found, until corrective tasks are asked for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defects: Vec<String>,
+    /// Neutral test classifications produced by `PenTag` for this deliverable's diff.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tagged_tests: Vec<ReportedTest>,
     /// Changes of status and of acceptance command, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<String>,
@@ -231,9 +343,9 @@ pub(super) struct Run {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(super) integrated: String,
     /// What the last final review found, until a corrective deliverable is made of it or
-    /// the user declines one. Each is `(objective, finding)`.
+    /// the user declines one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) final_defects: Vec<(String, String)>,
+    pub(super) final_defects: Vec<FinalDefect>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) deliverables: BTreeMap<String, DeliverableRun>,
     #[serde(default)]

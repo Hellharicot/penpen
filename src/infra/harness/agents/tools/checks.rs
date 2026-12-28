@@ -233,7 +233,7 @@ pub(super) async fn check_report(
     }
     // Before running the tests for nothing.
     let commit_type = CommitType::parse(str_argument(call, "type"))?;
-    let reported_tests = parse_reported_tests(&call.arguments, true)?;
+    let reported_tests = parse_reported_tests(&call.arguments, false)?;
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     if let Some(refusal) = check_scope(&task)? {
         let files = refusal["outside_outline"].to_string();

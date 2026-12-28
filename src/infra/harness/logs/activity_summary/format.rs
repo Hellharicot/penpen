@@ -13,7 +13,10 @@ pub fn summarize_dir(dir: &Path) -> Result<Option<String>> {
     if files.is_empty() {
         return Ok(None);
     }
-    let summary = summarize_files(&files)?;
+    let mut summary = summarize_files(&files)?;
+    if let Ok(specs) = crate::infra::harness::board::specs::load_specs_yaml(dir) {
+        summary.counts.objectives = specs.objectives.len() as u64;
+    }
     let text = format_text(&summary, DEFAULT_TOP);
     Ok((!text.is_empty()).then_some(text))
 }
@@ -128,6 +131,26 @@ fn push_summary_header(lines: &mut Vec<String>, summary: &Summary) {
             "Window: {start} -> {end} ({})",
             fmt_duration(summary.duration_seconds)
         ));
+        if let Some(active) = summary.active_seconds {
+            if summary.idle_gaps.is_empty() {
+                lines.push(format!(
+                    "Active: {} (no idle gap > 2m)",
+                    fmt_duration(Some(active))
+                ));
+            } else {
+                let gaps = summary
+                    .idle_gaps
+                    .iter()
+                    .map(|g| fmt_duration(Some(*g)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!(
+                    "Active: {} ({} idle gap(s) > 2m: {gaps})",
+                    fmt_duration(Some(active)),
+                    summary.idle_gaps.len()
+                ));
+            }
+        }
     }
 
     if !summary.lanes.is_empty() {
@@ -175,9 +198,89 @@ fn push_llm_usage_section(lines: &mut Vec<String>, summary: &Summary, top: usize
         tot.cost_rounded(),
     ));
     lines.extend(format_usage_table("  By role:", &summary.by_role, top));
+    lines.extend(format_usage_table("  By phase:", &summary.by_phase, top));
     lines.extend(format_usage_table("  By model:", &summary.by_model, top));
     if summary.by_lane.len() > 1 {
         lines.extend(format_usage_table("  By lane:", &summary.by_lane, top));
+    }
+    push_efficiency_section(lines, summary);
+}
+
+fn push_efficiency_section(lines: &mut Vec<String>, summary: &Summary) {
+    let active_secs = summary
+        .active_seconds
+        .or(summary.duration_seconds)
+        .unwrap_or(0);
+    let active_mins = active_secs as f64 / 60.0;
+    let tot = &summary.llm_total;
+    let counts = summary.counts;
+    let has_throughput = active_secs > 0 && tot.rounds > 0;
+    let has_units = counts.objectives > 0 || counts.deliverables > 0 || counts.tasks > 0;
+    if !has_throughput && !has_units {
+        return;
+    }
+
+    lines.push(String::new());
+    lines.push("Normalized Efficiency (active time)".to_string());
+    lines.push("-----------------------------------".to_string());
+    if has_throughput {
+        let cost_flag = if tot.unknown_cost_rounds > 0 { "*" } else { "" };
+        lines.push(format!(
+            "  Throughput: ${:.4}/min{cost_flag} | {:.1} rounds/min",
+            tot.cost_usd / active_mins,
+            tot.rounds as f64 / active_mins,
+        ));
+    }
+    if has_units {
+        lines.push(format!(
+            "  {:<13} {:>6} {:>10} {:>10} {:>9}",
+            "Unit", "Count", "Active/u", "Cost/u", "Rounds/u"
+        ));
+        for (label, count) in [
+            ("Objective", counts.objectives),
+            ("Deliverable", counts.deliverables),
+            ("Task", counts.tasks),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            let active_per = if active_secs > 0 {
+                fmt_duration(Some((active_secs as f64 / count as f64).round() as i64))
+            } else {
+                "n/a".to_string()
+            };
+            let cost_flag = if tot.unknown_cost_rounds > 0 { "*" } else { "" };
+            lines.push(format!(
+                "  {:<13} {:>6} {:>10} {:>9.4}{cost_flag} {:>9.1}",
+                label,
+                count,
+                active_per,
+                tot.cost_usd / count as f64,
+                tot.rounds as f64 / count as f64,
+            ));
+        }
+    }
+    push_efficiency_phase_lines(lines, &summary.by_phase, counts.objectives);
+}
+
+fn push_efficiency_phase_lines(
+    lines: &mut Vec<String>,
+    by_phase: &[(String, super::types::UsageBucket)],
+    objectives: u64,
+) {
+    if objectives == 0 || by_phase.is_empty() {
+        return;
+    }
+    lines.push("  By phase (per OBJ):".to_string());
+    let obj = objectives as f64;
+    for (phase, b) in by_phase {
+        let flag = if b.unknown_cost_rounds > 0 { "*" } else { "" };
+        lines.push(format!(
+            "    {:<16} ${:>7.4}{flag}/OBJ {:>6.1} r/OBJ",
+            truncate_chars(phase, 16),
+            b.cost_usd / obj,
+            b.rounds as f64 / obj,
+        ));
     }
 }
 

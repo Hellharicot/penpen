@@ -31,12 +31,25 @@ pub fn finish_final_review(
         if defect.finding.is_empty() {
             bail!("A defect has no `finding`: say what is wrong, with the input and the result");
         }
-        if !specs.objectives.iter().any(|v| v.id == defect.objective) {
-            bail!(
-                "`{}` is not an objective of the specs. A finding that none states is a spec \
-                 gap: put it in `spec_gaps`",
-                defect.objective
-            );
+        match defect.kind {
+            crate::infra::harness::board::run::DefectKind::Objective => {
+                if !specs.objectives.iter().any(|v| v.id == defect.objective) {
+                    bail!(
+                        "`{}` is not an objective of the specs. A finding that none states is a \
+                         spec gap: put it in `spec_gaps` (or use `kind: \"invariant\"` if an \
+                         existing repository test or architectural invariant fails)",
+                        defect.objective
+                    );
+                }
+            }
+            crate::infra::harness::board::run::DefectKind::Invariant => {
+                if defect.objective.trim().is_empty() {
+                    bail!(
+                        "An invariant defect requires a short identifier in `objective` \
+                         (e.g. `mod_rs_only_declares_modules_and_imports`)"
+                    );
+                }
+            }
         }
     }
     match (verdict, defects.is_empty()) {
@@ -59,9 +72,10 @@ pub fn finish_final_review(
     });
     if verdict == "CHANGES_REQUESTED" && !defects.is_empty() && rejections < review_rounds {
         // Made into a deliverable once the turn ends, as the user may want to choose.
-        let pending: Vec<(String, String)> = defects
+        let pending: Vec<_> = defects
             .iter()
-            .map(|v| (v.objective.clone(), v.finding.clone()))
+            .cloned()
+            .map(Defect::into_final_defect)
             .collect();
         crate::infra::harness::board::run::set_final_defects(dir, &pending)?;
         outcome["corrections"] = "pending".into();
@@ -88,7 +102,7 @@ pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
     let defects: Vec<Defect> = pending
         .iter()
         .cloned()
-        .map(|(objective, finding)| Defect { objective, finding })
+        .map(Defect::from_final_defect)
         .collect();
     match add_corrections(dir, &defects) {
         Ok(id) => {
@@ -125,6 +139,16 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
             commands.push(command);
         }
     }
+    let has_invariant = defects
+        .iter()
+        .any(|d| d.kind == crate::infra::harness::board::run::DefectKind::Invariant);
+    if has_invariant {
+        for command in deliverables.iter().map(|d| d.acceptance_command()) {
+            if !command.is_empty() && !commands.contains(&command) {
+                commands.push(command);
+            }
+        }
+    }
     if commands.is_empty() {
         bail!(
             "No deliverable covers {}: there is no acceptance command to check them",
@@ -133,7 +157,14 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
     }
     let defects: Vec<String> = defects
         .iter()
-        .map(|v| format!("{}: {}", v.objective, v.finding))
+        .map(|v| match v.kind {
+            crate::infra::harness::board::run::DefectKind::Objective => {
+                format!("{}: {}", v.objective, v.finding)
+            }
+            crate::infra::harness::board::run::DefectKind::Invariant => {
+                format!("[invariant] {}: {}", v.objective, v.finding)
+            }
+        })
         .collect();
     let round = crate::infra::harness::board::run::final_rejections(dir)? + 1;
     // Their scope, when they share one.
@@ -219,13 +250,27 @@ pub fn finish_deliverable_review(
         if defect.finding.is_empty() {
             bail!("A defect has no `finding`: say what is wrong, with the input and the result");
         }
-        if !deliverable.covers.contains(&defect.objective) {
-            bail!(
-                "`{}` is not an objective of {id} (it covers {}). A finding that none of them \
-                 states is a spec gap: put it in `spec_gaps`",
-                defect.objective,
-                deliverable.covers.join(", ")
-            );
+        match defect.kind {
+            crate::infra::harness::board::run::DefectKind::Objective => {
+                if !deliverable.covers.contains(&defect.objective) {
+                    bail!(
+                        "`{}` is not an objective of {id} (it covers {}). A finding that none of \
+                         them states is a spec gap: put it in `spec_gaps` (or use \
+                         `kind: \"invariant\"` if an existing repository test or architectural \
+                         invariant fails)",
+                        defect.objective,
+                        deliverable.covers.join(", ")
+                    );
+                }
+            }
+            crate::infra::harness::board::run::DefectKind::Invariant => {
+                if defect.objective.trim().is_empty() {
+                    bail!(
+                        "An invariant defect requires a short identifier in `objective` \
+                         (e.g. `mod_rs_only_declares_modules_and_imports`)"
+                    );
+                }
+            }
         }
     }
     match (verdict, defects.is_empty()) {
@@ -248,7 +293,14 @@ pub fn finish_deliverable_review(
     let gap_ids = crate::infra::harness::board::inbox::add_gaps(dir, id, gaps)?;
     let defects: Vec<String> = defects
         .iter()
-        .map(|v| format!("{}: {}", v.objective, v.finding))
+        .map(|v| match v.kind {
+            crate::infra::harness::board::run::DefectKind::Objective => {
+                format!("{}: {}", v.objective, v.finding)
+            }
+            crate::infra::harness::board::run::DefectKind::Invariant => {
+                format!("[invariant] {}: {}", v.objective, v.finding)
+            }
+        })
         .collect();
     match verdict {
         "APPROVED" => crate::infra::harness::board::run::approve_deliverable(dir, id)?,

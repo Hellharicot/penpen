@@ -97,9 +97,10 @@ pub(super) async fn review_deliverable(
     let message = format!(
         "Review the deliverable {id}, from the context above. Have the tester run one \
          end-to-end scenario per objective against the real deliverable. \
-         Sort each finding with one test: can it be \
-         stated against one of its objectives? Then it is a defect. Otherwise it is a spec gap, \
-         for the specifier, and it does not block {id}. Write your review with \
+         Sort each finding carefully: a broken objective is a defect (`kind: \"objective\"`), \
+         a failing existing repository test or architectural invariant is a blocking defect \
+         (`kind: \"invariant\"`), and anything no objective states and no invariant forbids is a \
+         non-blocking spec gap for the specifier. Write your review with \
          `write_review`, then give the verdict with `finish_review`: `APPROVED`, or \
          `CHANGES_REQUESTED` with the `defects`, and the `spec_gaps` either way."
     );
