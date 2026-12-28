@@ -419,7 +419,7 @@ fn read_commands_find_penpen_and_error_hints() {
             "sed -n '1,5p' -f bad.sed a.txt",
             "`-f` is not an allowed option of `sed`",
         ),
-        ("sed -n '1,5p' /etc/passwd", "outside the project"),
+        ("sed -n '1,5p' ../secret", "outside the project"),
         ("sed -n '1,5p' .env", "is a dotfile"),
         ("head: -n 5 a.txt", "Remove the trailing `:` to run `head`"),
         ("python3 -c 'print(1)'", "not allowed here"),
