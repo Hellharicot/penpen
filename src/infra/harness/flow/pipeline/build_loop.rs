@@ -107,6 +107,24 @@ enum FinishOutcome {
     Done,
 }
 
+fn finish_if_idle() {
+    let _handoff = handoff_lock();
+    match project_harness_dir().and_then(|d| next_deliverable(&d)) {
+        Ok(None) => {
+            clear_pending_build_wake();
+            set_exec_finished(true);
+        }
+        Ok(Some(_)) => set_exec_finished(false),
+        Err(err) => {
+            say!(
+                Warning,
+                "Could not check for queued deliverables before finishing: {err:#}"
+            );
+            set_exec_finished(false);
+        }
+    }
+}
+
 /// The build, until each deliverable is reviewed, the user stops it, or it fails. When the
 /// user stops a task, they say how the lead goes on, and it goes on from there.
 async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: Option<Route>) {
@@ -132,23 +150,7 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                         return;
                     }
                     Ok(FinishOutcome::Done) => {
-                        {
-                            let _handoff = handoff_lock();
-                            match project_harness_dir().and_then(|d| next_deliverable(&d)) {
-                                Ok(None) => {
-                                    clear_pending_build_wake();
-                                    set_exec_finished(true);
-                                }
-                                Ok(Some(_)) => set_exec_finished(false),
-                                Err(err) => {
-                                    say!(
-                                        Warning,
-                                        "Could not check for queued deliverables before finishing: {err:#}"
-                                    );
-                                    set_exec_finished(false);
-                                }
-                            }
-                        }
+                        finish_if_idle();
                         return;
                     }
                     Err(_) if is_aborted(&abort_signal) => {

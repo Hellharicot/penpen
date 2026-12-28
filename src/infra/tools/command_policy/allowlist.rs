@@ -456,32 +456,34 @@ pub(super) fn check_sed(args: &[String]) -> Result<Vec<String>, Reason> {
             end_of_opts = true;
             continue;
         }
-        if !end_of_opts {
-            match arg.as_str() {
-                "-n" | "--quiet" | "--silent" => {
-                    quiet = true;
-                    continue;
-                }
-                "-e" | "--expression" => {
-                    let Some(expr) = iter.next() else {
-                        return Err(format!("`{arg}` needs a script expression. {USAGE}"));
-                    };
-                    has_expr = true;
-                    scripts.push(expr.as_str());
-                    continue;
-                }
-                _ if arg.starts_with("--expression=") => {
-                    has_expr = true;
-                    scripts.push(&arg["--expression=".len()..]);
-                    continue;
-                }
-                _ if arg.starts_with('-') && arg != "-" => {
-                    return Err(format!(
-                        "`{arg}` is not an allowed option of `sed`. {USAGE}"
-                    ));
-                }
-                _ => {}
+        if end_of_opts {
+            positionals.push(arg.clone());
+            continue;
+        }
+        match arg.as_str() {
+            "-n" | "--quiet" | "--silent" => {
+                quiet = true;
+                continue;
             }
+            "-e" | "--expression" => {
+                let Some(expr) = iter.next() else {
+                    return Err(format!("`{arg}` needs a script expression. {USAGE}"));
+                };
+                has_expr = true;
+                scripts.push(expr.as_str());
+                continue;
+            }
+            _ if arg.starts_with("--expression=") => {
+                has_expr = true;
+                scripts.push(&arg["--expression=".len()..]);
+                continue;
+            }
+            _ if arg.starts_with('-') && arg != "-" => {
+                return Err(format!(
+                    "`{arg}` is not an allowed option of `sed`. {USAGE}"
+                ));
+            }
+            _ => {}
         }
         positionals.push(arg.clone());
     }

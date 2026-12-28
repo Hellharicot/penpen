@@ -985,7 +985,7 @@ fn task_diff_stats_and_warnings_stay_descriptive_without_ratio_threshold() {
     assert!(task_diff_warnings(&stats, CommitType::Feat).is_empty());
 
     let net_delete = classify_numstat_z(
-        "10\t0\tsrc/ui/tui/input/keys.rs\02\t10\tsrc/ui/tui/input/tests.rs\0",
+        "10\t0\tsrc/ui/tui/input/keys.rs\x002\t10\tsrc/ui/tui/input/tests.rs\0",
         &[],
     );
     assert!(

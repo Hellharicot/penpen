@@ -121,16 +121,12 @@ pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
     }
 }
 
-/// Adds the deliverable that corrects what the final review found, and starts it.
-fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
-    use crate::infra::harness::board::backlog::{
-        Deliverable, add_followup_deliverable, load_deliverables,
-    };
-    let mut covers: Vec<String> = defects.iter().map(|v| v.objective.clone()).collect();
-    covers.sort();
-    covers.dedup();
-    let deliverables = load_deliverables(dir)?;
-    let mut commands: Vec<&str> = vec![];
+fn collect_correction_commands<'a>(
+    deliverables: &'a [crate::infra::harness::board::backlog::Deliverable],
+    covers: &[String],
+    defects: &[Defect],
+) -> Result<Vec<&'a str>> {
+    let mut commands: Vec<&'a str> = vec![];
     let covering = deliverables
         .iter()
         .filter(|d| d.covers.iter().any(|v| covers.contains(v)));
@@ -155,6 +151,19 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
             covers.join(", ")
         );
     }
+    Ok(commands)
+}
+
+/// Adds the deliverable that corrects what the final review found, and starts it.
+fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
+    use crate::infra::harness::board::backlog::{
+        Deliverable, add_followup_deliverable, load_deliverables,
+    };
+    let mut covers: Vec<String> = defects.iter().map(|v| v.objective.clone()).collect();
+    covers.sort();
+    covers.dedup();
+    let deliverables = load_deliverables(dir)?;
+    let commands = collect_correction_commands(&deliverables, &covers, defects)?;
     let defects: Vec<String> = defects
         .iter()
         .map(|v| match v.kind {

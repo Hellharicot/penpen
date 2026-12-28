@@ -347,6 +347,82 @@ struct TrimRequest<'a> {
     note_target: Option<&'a str>,
 }
 
+async fn verify_trim_acceptance(
+    config: &AppContext,
+    project: &Path,
+    req: &TrimRequest<'_>,
+    changed: &[String],
+    pre_untracked: &BTreeSet<String>,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    for deliverable in req.verify_deliverables {
+        let result = match run_acceptance_command(
+            &config.settings,
+            project,
+            deliverable,
+            Some(abort_signal.clone()),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                revert_trim_edits(project, changed, pre_untracked);
+                return Err(err);
+            }
+        };
+        if result["exit_code"] != 0 {
+            revert_trim_edits(project, changed, pre_untracked);
+            let msg = format!(
+                "PenTrim reverted for {}: acceptance command failed after trimming (`{}`)",
+                req.label,
+                deliverable.acceptance_command()
+            );
+            say!(Warning, "{msg}");
+            note(config, "trim_reverted", &msg);
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn commit_trim_edits(
+    config: &AppContext,
+    project: &Path,
+    req: &TrimRequest<'_>,
+    changed: &[String],
+    pre_untracked: &BTreeSet<String>,
+    summary: &str,
+) -> Result<TrimOutcome> {
+    stamp::use_settings(&config.settings.harness.read());
+    let body = summary.trim();
+    match git_commit_trim(req.scope, req.commit_title, body, changed) {
+        Ok(true) => {
+            if let Some(target) = req.note_target {
+                let harness_dir = project_harness_dir()?;
+                lead::tell(&harness_dir, target, &format!("PenTrim summary:\n{body}"));
+            }
+            note(
+                config,
+                "trim_committed",
+                &format!("{}: {} test file(s)", req.label, changed.len()),
+            );
+            Ok(TrimOutcome::Completed(head_commit()))
+        }
+        Ok(false) => {
+            note(
+                config,
+                "trim_noop",
+                &format!("{}: nothing staged", req.label),
+            );
+            Ok(TrimOutcome::Completed(head_commit()))
+        }
+        Err(err) => {
+            revert_trim_edits(project, changed, pre_untracked);
+            Err(err)
+        }
+    }
+}
+
 async fn run_trim_session(
     config: &AppContext,
     req: TrimRequest<'_>,
@@ -424,62 +500,20 @@ async fn run_trim_session(
         return Ok(TrimOutcome::Skipped);
     }
 
-    for deliverable in req.verify_deliverables {
-        let result = match run_acceptance_command(
-            &config.settings,
-            &project,
-            deliverable,
-            Some(abort_signal.clone()),
-        )
-        .await
-        {
-            Ok(res) => res,
-            Err(err) => {
-                revert_trim_edits(&project, &changed, &pre_untracked);
-                return Err(err);
-            }
-        };
-        if result["exit_code"] != 0 {
-            revert_trim_edits(&project, &changed, &pre_untracked);
-            let msg = format!(
-                "PenTrim reverted for {}: acceptance command failed after trimming (`{}`)",
-                req.label,
-                deliverable.acceptance_command()
-            );
-            say!(Warning, "{msg}");
-            note(config, "trim_reverted", &msg);
-            return Ok(TrimOutcome::Skipped);
-        }
+    if !verify_trim_acceptance(
+        config,
+        &project,
+        &req,
+        &changed,
+        &pre_untracked,
+        abort_signal,
+    )
+    .await?
+    {
+        return Ok(TrimOutcome::Skipped);
     }
 
-    stamp::use_settings(&config.settings.harness.read());
-    let body = summary.trim();
-    match git_commit_trim(req.scope, req.commit_title, body, &changed) {
-        Ok(true) => {
-            if let Some(target) = req.note_target {
-                let harness_dir = project_harness_dir()?;
-                lead::tell(&harness_dir, target, &format!("PenTrim summary:\n{body}"));
-            }
-            note(
-                config,
-                "trim_committed",
-                &format!("{}: {} test file(s)", req.label, changed.len()),
-            );
-            Ok(TrimOutcome::Completed(head_commit()))
-        }
-        Ok(false) => {
-            note(
-                config,
-                "trim_noop",
-                &format!("{}: nothing staged", req.label),
-            );
-            Ok(TrimOutcome::Completed(head_commit()))
-        }
-        Err(err) => {
-            revert_trim_edits(&project, &changed, &pre_untracked);
-            Err(err)
-        }
-    }
+    commit_trim_edits(config, &project, &req, &changed, &pre_untracked, &summary)
 }
 
 /// Runs `PenTrim` once for a deliverable after its acceptance command passes (pure pruning).
@@ -523,6 +557,54 @@ pub(super) async fn trim_deliverable(
     Ok(())
 }
 
+fn dedup_verify_deliverables(dir: &Path) -> Vec<Deliverable> {
+    let mut seen = BTreeSet::new();
+    load_deliverables(dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| {
+            let cmd = d.acceptance_command().trim();
+            !cmd.is_empty() && seen.insert(cmd.to_string())
+        })
+        .collect()
+}
+
+fn resolve_branch_trim_base(
+    config: &AppContext,
+    dir: &Path,
+    base: &str,
+    current_head: &str,
+) -> Option<(String, usize, Option<usize>, Vec<String>)> {
+    let (diff_base, pass, prev_pass) = {
+        let saved = LAST_BRANCH_TRIM.lock();
+        match plan_branch_trim(saved.as_ref(), dir, base, current_head) {
+            BranchTrimPlan::AlreadyTrimmed => return None,
+            BranchTrimPlan::Run {
+                diff_base,
+                pass,
+                prev_pass,
+            } => (diff_base, pass, prev_pass),
+        }
+    };
+    match diff_files_since(&diff_base) {
+        Some(files) => Some((diff_base, pass, prev_pass, files)),
+        None if prev_pass.is_some() => {
+            // Saved head may no longer be an ancestor (e.g. rebase): fall back to full base.
+            let files = diff_files_since(base).unwrap_or_default();
+            Some((base.to_string(), pass, None, files))
+        }
+        None => {
+            let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
+            note(
+                config,
+                "trim_skipped",
+                &format!("branch: could not diff against {diff_base}"),
+            );
+            None
+        }
+    }
+}
+
 /// Runs `PenTrim` across the whole branch before final review (global deduplication
 /// and compression). Subsequent calls after follow-up commits are incremental: they inspect
 /// only `prev_head..HEAD` and skip immediately when no test file changed.
@@ -542,35 +624,10 @@ pub(super) async fn trim_branch(
         return Ok(true);
     }
     let current_head = head_commit();
-    let (diff_base, pass, prev_pass, changed_since_base) = {
-        let (diff_base, pass, prev_pass) = {
-            let saved = LAST_BRANCH_TRIM.lock();
-            match plan_branch_trim(saved.as_ref(), dir, &base, &current_head) {
-                BranchTrimPlan::AlreadyTrimmed => return Ok(true),
-                BranchTrimPlan::Run {
-                    diff_base,
-                    pass,
-                    prev_pass,
-                } => (diff_base, pass, prev_pass),
-            }
-        };
-        match diff_files_since(&diff_base) {
-            Some(files) => (diff_base, pass, prev_pass, files),
-            None if prev_pass.is_some() => {
-                // Saved head may no longer be an ancestor (e.g. rebase): fall back to full base.
-                let files = diff_files_since(&base).unwrap_or_default();
-                (base.clone(), pass, None, files)
-            }
-            None => {
-                let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
-                note(
-                    config,
-                    "trim_skipped",
-                    &format!("branch: could not diff against {diff_base}"),
-                );
-                return Ok(true);
-            }
-        }
+    let Some((diff_base, pass, prev_pass, changed_since_base)) =
+        resolve_branch_trim_base(config, dir, &base, &current_head)
+    else {
+        return Ok(true);
     };
     let reported = collect_reported_tests(dir, None);
     let dirty_tests = working_tree_changed_files()
@@ -608,17 +665,7 @@ pub(super) async fn trim_branch(
         );
         return Ok(true);
     }
-    let deliverables = load_deliverables(dir).unwrap_or_default();
-    let verify_deliverables: Vec<Deliverable> = {
-        let mut seen = BTreeSet::new();
-        deliverables
-            .into_iter()
-            .filter(|d| {
-                let cmd = d.acceptance_command().trim();
-                !cmd.is_empty() && seen.insert(cmd.to_string())
-            })
-            .collect()
-    };
+    let verify_deliverables = dedup_verify_deliverables(dir);
     let acceptance_commands = branch_acceptance_commands(&verify_deliverables);
     if acceptance_commands.is_empty() {
         let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));

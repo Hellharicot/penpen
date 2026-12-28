@@ -54,42 +54,7 @@ pub(super) async fn correct_final_review(
                 &format!("{}: corrective deliverable", mode.name()),
             );
         } else {
-            for defect in &pending {
-                show!("  {}: {}", defect.objective, defect.finding);
-            }
-            let count_label = defect_count_label(pending.len());
-            let prompt = format!(
-                "Review finished: {count_label} found (CHANGES_REQUESTED) · Esc: skip to closing menu"
-            );
-            let options = vec![
-                format!("{READ} Inspect review.md ({count_label})"),
-                format!("{NEXT} Fix the {count_label} now (Phase 4 {NEXT} final review)"),
-                format!("{COMMENT} Skip to closing menu"),
-            ];
-            loop {
-                let p = prompt.clone();
-                let opts = options.clone();
-                match spawn_blocking(move || choose(&p, &opts)).await? {
-                    Some(0) => {
-                        let doc = collect_review_text(dir, true);
-                        show_review_doc(doc).await;
-                    }
-                    Some(1) => {
-                        make = true;
-                        break;
-                    }
-                    Some(2) | None => {
-                        make = false;
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            let choice = match make {
-                true => "corrective deliverable",
-                false => "no corrective deliverable",
-            };
-            note(config, "user_decision", choice);
+            make = ask_fix_defects(config, dir, &pending).await?;
         }
     }
     let id = crate::infra::harness::agents::control::settle_final_defects(dir, make)?;
@@ -101,6 +66,44 @@ pub(super) async fn correct_final_review(
         );
     }
     Ok(id)
+}
+
+async fn ask_fix_defects(
+    config: &AppContext,
+    dir: &Path,
+    pending: &[run::FinalDefect],
+) -> Result<bool> {
+    for defect in pending {
+        show!("  {}: {}", defect.objective, defect.finding);
+    }
+    let count_label = defect_count_label(pending.len());
+    let prompt = format!(
+        "Review finished: {count_label} found (CHANGES_REQUESTED) · Esc: skip to closing menu"
+    );
+    let options = vec![
+        format!("{READ} Inspect review.md ({count_label})"),
+        format!("{NEXT} Fix the {count_label} now (Phase 4 {NEXT} final review)"),
+        format!("{COMMENT} Skip to closing menu"),
+    ];
+    let make = loop {
+        let p = prompt.clone();
+        let opts = options.clone();
+        match spawn_blocking(move || choose(&p, &opts)).await? {
+            Some(0) => {
+                let doc = collect_review_text(dir, true);
+                show_review_doc(doc).await;
+            }
+            Some(1) => break true,
+            Some(2) | None => break false,
+            _ => {}
+        }
+    };
+    let choice = match make {
+        true => "corrective deliverable",
+        false => "no corrective deliverable",
+    };
+    note(config, "user_decision", choice);
+    Ok(make)
 }
 
 /// The final review of the whole branch, in the build: its questions wait for `:answer`.
