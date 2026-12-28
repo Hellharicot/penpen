@@ -143,22 +143,25 @@ pub async fn verify_task(
     }))
 }
 
-pub fn eval_git_diff(settings: &Settings, arguments: &Value) -> Result<Value> {
+pub fn eval_git_diff(
+    settings: &Settings,
+    arguments: &Value,
+    final_review_active: bool,
+) -> Result<Value> {
     let cwd = std::env::current_dir().context("Unable to read current directory")?;
     let max_chars = settings.tools.read().max_tool_output_chars;
     let file = arguments.get("file").and_then(|v| v.as_str());
     let from_line = arguments["from_line"].as_u64().unwrap_or(1) as usize;
-    let base = diff_base_for_current_phase();
+    let base = diff_base_for_current_phase(final_review_active);
     get_git_diff_in(&cwd, file, &base, from_line, max_chars)
 }
 
 /// `HEAD` while tasks are running; the base branch for the final review.
 /// During the review of a deliverable, what changed since it started. During the final
 /// review, what changed since the base branch.
-fn diff_base_for_current_phase() -> String {
+fn diff_base_for_current_phase(final_review_active: bool) -> String {
     if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir() {
-        let active = crate::infra::harness::runtime::build::final_review_active();
-        return diff_base_in(&dir, active);
+        return diff_base_in(&dir, final_review_active);
     }
     "HEAD".to_string()
 }

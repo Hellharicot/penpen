@@ -16,6 +16,7 @@ use crate::infra::chat::{AppContext, NativeToolkit, NativeTools};
 use crate::infra::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};
 use crate::infra::harness::agents::control::is_control_tool;
 use crate::infra::harness::agents::delegate::is_delegate_tool;
+use crate::infra::harness::runtime::build::final_review_active;
 use crate::infra::harness::runtime::routing::ask_caller;
 use crate::infra::harness::sandbox::oracle::eval_git_diff;
 use crate::infra::harness::workspace::project::project_harness_dir;
@@ -196,7 +197,9 @@ async fn eval_tool(
     }
     if is_oracle_tool(&call.name) {
         let result = match call.name.as_str() {
-            "get_git_diff" => eval_git_diff(&context.settings, &call.arguments),
+            "get_git_diff" => {
+                eval_git_diff(&context.settings, &call.arguments, final_review_active())
+            }
             _ => eval_shell_command(context, call, abort_signal).await,
         };
         return Some(to_output(result.map(Some)));
