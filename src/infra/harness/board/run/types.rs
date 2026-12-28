@@ -192,6 +192,39 @@ impl From<FinalDefectWire> for FinalDefect {
     }
 }
 
+/// Factual overlap/scope observations recorded by `PenTag` alongside `TestKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestFlag {
+    LayerMirror,
+    RedundantVariant,
+    PreexistingGuard,
+    DefensiveBoilerplate,
+}
+
+impl TestFlag {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim() {
+            "layer_mirror" => Ok(Self::LayerMirror),
+            "redundant_variant" => Ok(Self::RedundantVariant),
+            "preexisting_guard" => Ok(Self::PreexistingGuard),
+            "defensive_boilerplate" => Ok(Self::DefensiveBoilerplate),
+            other => anyhow::bail!(
+                "Invalid test flag `{other}` (expected layer_mirror | redundant_variant | preexisting_guard | defensive_boilerplate)"
+            ),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LayerMirror => "layer_mirror",
+            Self::RedundantVariant => "redundant_variant",
+            Self::PreexistingGuard => "preexisting_guard",
+            Self::DefensiveBoilerplate => "defensive_boilerplate",
+        }
+    }
+}
+
 /// A test added or updated by a task (or tagged by `PenTag`), recorded on the blackboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportedTest {
@@ -201,6 +234,8 @@ pub struct ReportedTest {
     pub kind: TestKind,
     #[serde(default, skip_serializing_if = "TestChange::is_new")]
     pub change: TestChange,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<TestFlag>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
 }

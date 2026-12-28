@@ -992,6 +992,7 @@ fn set_task_tests_persists_entries_in_run_yaml() {
             name: "covers_new_branch".into(),
             kind: TestKind::SpecOrBugfix,
             change: crate::infra::harness::board::run::TestChange::New,
+            flags: Vec::new(),
             note: String::new(),
         }],
     )

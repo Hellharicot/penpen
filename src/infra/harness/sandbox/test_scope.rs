@@ -85,23 +85,111 @@ pub fn is_test_file(file: &str) -> bool {
         || extension == "snap"
 }
 
+/// Whether inline tests inside a non-test source file can be mechanically isolated from
+/// production lines.
+pub fn supports_inline_test_editing(file: &str) -> bool {
+    file.ends_with(".rs")
+}
+
+/// Whether the isolated inline test block(s) of `file` differ between `before` and `after`
+/// (preserving blank lines so whitespace-only changes are detected).
+pub fn inline_tests_changed(file: &str, before: &str, after: &str) -> bool {
+    if !supports_inline_test_editing(file) {
+        return false;
+    }
+    let (_, _, before_inline) = split_test_modules_exact(before);
+    let (_, _, after_inline) = split_test_modules_exact(after);
+    before_inline != after_inline
+}
+
+/// Returns `(production_text, inline_test_text)` for a file whose inline test sections can be
+/// mechanically isolated from production lines.
+pub fn isolate_inline_tests(file: &str, code: &str) -> Option<(String, String)> {
+    if !supports_inline_test_editing(file) {
+        return None;
+    }
+    let (prod, decls, inline) = split_test_modules_exact(code);
+    let mut non_test = prod;
+    non_test.extend(decls);
+    Some((non_test.join("\n"), inline.join("\n")))
+}
+
+/// Whether writing `after` to `file` (previously `original`) stays strictly inside test scope:
+/// either an existing dedicated test file, or edits limited strictly to existing isolated inline
+/// test block(s) without modifying any production line (including blank lines) or external
+/// test-module declaration (including nested declarations inside inline test blocks).
+pub fn only_changes_tests(file: &str, original: Option<&str>, after: &str) -> bool {
+    let Some(before) = original else {
+        return false;
+    };
+    if is_test_file(file) {
+        return true;
+    }
+    if !supports_inline_test_editing(file) {
+        return false;
+    }
+    let (before_prod, before_decls, before_inline) = split_test_modules_exact(before);
+    if before_inline.is_empty() {
+        return false;
+    }
+    let (after_prod, after_decls, after_inline) = split_test_modules_exact(after);
+    before_prod == after_prod
+        && before_decls == after_decls
+        && nested_external_mod_decls(&before_inline) == nested_external_mod_decls(&after_inline)
+}
+
 /// Rust keeps unit tests in the file that they test. Returns the other lines, without the
 /// empty ones. Relies on the layout of rustfmt: such a module ends at the first `}` that
 /// starts a line.
 fn without_test_modules(code: &str) -> Vec<&str> {
     let lines: Vec<&str> = code.lines().filter(|v| !v.trim().is_empty()).collect();
-    let mut kept = vec![];
+    let (prod, _, _) = split_lines_into_sections(&lines);
+    prod
+}
+
+/// Splits lines preserving blank lines into `(production, test_module_declarations, inline_test_blocks)`.
+fn split_test_modules_exact(code: &str) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
+    let lines: Vec<&str> = code.lines().collect();
+    split_lines_into_sections(&lines)
+}
+
+fn split_lines_into_sections<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>, Vec<&'a str>) {
+    let mut prod = vec![];
+    let mut decls = vec![];
+    let mut inline_tests = vec![];
     let mut i = 0;
     while i < lines.len() {
         match test_module_len(&lines[i..]) {
-            Some(len) => i += len,
+            Some(len) => {
+                if lines[i + len - 1] == "}" {
+                    inline_tests.extend_from_slice(&lines[i..i + len]);
+                } else {
+                    decls.extend_from_slice(&lines[i..i + len]);
+                }
+                i += len;
+            }
             None => {
-                kept.push(lines[i]);
+                prod.push(lines[i]);
                 i += 1;
             }
         }
     }
-    kept
+    (prod, decls, inline_tests)
+}
+
+fn nested_external_mod_decls<'a>(inline_lines: &[&'a str]) -> Vec<&'a str> {
+    inline_lines
+        .iter()
+        .copied()
+        .skip(1)
+        .map(str::trim)
+        .filter(|line| {
+            let is_mod = ["mod ", "pub mod ", "pub(crate) mod ", "pub(super) mod "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix));
+            is_mod && line.ends_with(';')
+        })
+        .collect()
 }
 
 /// The number of lines of the test module that starts here, if one does.
@@ -359,5 +447,91 @@ mod tests {
         let edit = Edit::prepare(&dir, "move_file", &paths).unwrap();
         assert!(!edit_adds_tests(&edit, &original).unwrap());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inline_test_helpers_isolate_rust_blocks_and_protect_prod_and_decls() {
+        use super::{inline_tests_changed, isolate_inline_tests, only_changes_tests};
+
+        let before = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    mod nested_external;\n    #[test]\n    fn a() {}\n    #[test]\n    fn b() {}\n}\n";
+        let trimmed = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    mod nested_external;\n    #[test]\n    fn a() {}\n}\n";
+        let removed_all_with_nested =
+            "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n";
+        let touched_prod = "fn prod() -> i32 {\n\n    2\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    mod nested_external;\n    #[test]\n    fn a() {}\n}\n";
+        let touched_prod_blank = "fn prod() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    mod nested_external;\n    #[test]\n    fn a() {}\n}\n";
+        let dropped_decl = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    mod nested_external;\n    #[test]\n    fn a() {}\n}\n";
+        let dropped_nested_decl = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n";
+        let inline_blank_edit = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    mod nested_external;\n\n    #[test]\n    fn a() {}\n    #[test]\n    fn b() {}\n}\n";
+        let simple_before =
+            "fn prod() -> i32 { 1 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n";
+        let simple_removed = "fn prod() -> i32 { 1 }\n";
+        let no_inline = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n";
+        let added_inline = "fn prod() -> i32 {\n\n    1\n}\n\n#[cfg(test)]\nmod external;\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n";
+
+        assert!(inline_tests_changed("src/lib.rs", before, trimmed));
+        assert!(inline_tests_changed(
+            "src/lib.rs",
+            before,
+            inline_blank_edit
+        ));
+        assert!(!inline_tests_changed("src/lib.rs", no_inline, no_inline));
+        assert!(!inline_tests_changed(
+            "src/lib.rs",
+            "fn prod() {}\n",
+            "fn prod() {}\n#[cfg(test)]\nmod external;\n"
+        ));
+        assert!(inline_tests_changed(
+            "src/lib.rs",
+            "fn prod() { 1 }\n",
+            added_inline
+        ));
+        assert!(!inline_tests_changed("src/lib.py", before, trimmed));
+
+        let (prod_only, test_only) = isolate_inline_tests("src/lib.rs", before).unwrap();
+        assert!(prod_only.contains("fn prod()"));
+        assert!(!prod_only.contains("fn a()"));
+        assert!(test_only.contains("fn a()"));
+        assert!(!test_only.contains("fn prod()"));
+
+        assert!(only_changes_tests("src/lib.rs", Some(before), trimmed));
+        assert!(only_changes_tests(
+            "src/lib.rs",
+            Some(simple_before),
+            simple_removed
+        ));
+        assert!(!only_changes_tests(
+            "src/lib.rs",
+            Some(before),
+            removed_all_with_nested
+        ));
+        assert!(!only_changes_tests(
+            "src/lib.rs",
+            Some(before),
+            touched_prod
+        ));
+        assert!(!only_changes_tests(
+            "src/lib.rs",
+            Some(before),
+            touched_prod_blank
+        ));
+        assert!(!only_changes_tests(
+            "src/lib.rs",
+            Some(before),
+            dropped_decl
+        ));
+        assert!(!only_changes_tests(
+            "src/lib.rs",
+            Some(before),
+            dropped_nested_decl
+        ));
+        assert!(!only_changes_tests(
+            "src/lib.rs",
+            Some(no_inline),
+            added_inline
+        ));
+        assert!(!only_changes_tests("src/lib.rs", None, trimmed));
+        assert!(!only_changes_tests("src/lib.py", Some(before), trimmed));
+        assert!(only_changes_tests("tests/lib.rs", Some("old"), "new"));
+        assert!(!only_changes_tests("tests/new.rs", None, "anything"));
     }
 }

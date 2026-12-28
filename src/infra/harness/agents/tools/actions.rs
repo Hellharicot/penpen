@@ -44,13 +44,10 @@ pub(super) async fn edit(
     }
     let project = context.project()?;
     let edit = Edit::prepare(&project, &call.name, &call.arguments)?;
-    if current_pilot(context).as_deref() == Some("PenTrim")
-        && !edit
-            .target_paths()
-            .into_iter()
-            .all(crate::infra::harness::sandbox::test_scope::is_test_file)
-    {
-        bail!("PenTrim may only edit or delete test files.");
+    if current_pilot(context).as_deref() == Some("PenTrim") && !trim_edit_allowed(&project, &edit) {
+        bail!(
+            "PenTrim may only edit or delete test files, or edit existing isolated inline test sections without changing production code."
+        );
     }
     let refusal = match &context.editor {
         Some(editor) => ask_editor(editor, edit.proposal(), abort_signal.as_ref()).await,
@@ -65,6 +62,23 @@ pub(super) async fn edit(
         return Ok(refusal);
     }
     Ok(json!({"output": edit.apply()?}))
+}
+
+/// Whether `PenTrim` is allowed to apply `edit`: existing dedicated test files may be edited or
+/// deleted, and existing source files with isolated inline test sections may be edited only inside
+/// those sections. New files may never be created.
+fn trim_edit_allowed(project: &Path, edit: &Edit) -> bool {
+    use crate::infra::harness::sandbox::test_scope::{is_test_file, only_changes_tests};
+
+    match edit.proposed_text() {
+        Some((rel_path, after)) => {
+            let Ok(original) = std::fs::read_to_string(project.join(rel_path)) else {
+                return false;
+            };
+            only_changes_tests(rel_path, Some(&original), after)
+        }
+        None => edit.target_paths().into_iter().all(is_test_file),
+    }
 }
 
 /// Nothing to ask: nothing of the user's is there.

@@ -16,7 +16,7 @@ You cover the implementation of a single isolated task. You read the architectur
 
 <protocol>
 1. Start directly from the injected outline (and any `## Referenced explorations` section): inspect the exact `path/file:start-end` ranges listed before reading anything else. Call `read_architecture` only when a contract question remains open after reading the outline and code.
-2. Apply the changes cleanly with `edit_file`, `write_file`, `move_file` and `delete_file` within the files listed in the outline. Focus on the production implementation required by the task; update existing tests when your change updates their contract, or add tests focused on what the task changes (large mocks or setups are fine whenever the changed contract calls for them). Keep `.gitignore` aligned with generated build artifacts.
+2. Apply the changes cleanly with `edit_file`, `write_file`, `move_file` and `delete_file` within the files listed in the outline. Focus on the production implementation required by the task; update existing tests when your change updates their contract, and when adding tests, cover pure logic in its inner layer with one compact table-driven test per contract family (one case per distinct branch, boundary, or error) while outer layers check only their wiring (one nominal case and one error or boundary case). Keep `.gitignore` aligned with generated build artifacts.
 3. Run the `oracle` as you converge and confirm it passes (`exit code 0`).
 4. Close with `report_task`: `done` once the `oracle` passes, or `blocked` with a clear diagnosis (and `missing_scope` when the task needs an additional file in its outline).
 </protocol>

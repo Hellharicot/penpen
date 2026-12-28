@@ -25,5 +25,5 @@ pub use self::tasks::{
 };
 pub use self::types::{
     DefectKind, DeliverableRun, DeliverableStatus, FinalDefect, Outline, RUN_FILE, ReportedTest,
-    TaskRun, TaskStatus, TestChange, TestKind,
+    TaskRun, TaskStatus, TestChange, TestFlag, TestKind,
 };

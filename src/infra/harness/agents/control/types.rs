@@ -133,6 +133,7 @@ pub fn parse_reported_tests(
             name,
             kind,
             change,
+            flags: Vec::new(),
             note,
         });
     }

@@ -9,7 +9,9 @@ use crate::infra::harness::board::backlog::{Deliverable, load_backlog, load_deli
 use crate::infra::harness::board::run::{self, ReportedTest, TestKind};
 use crate::infra::harness::board::state::spec_state;
 use crate::infra::harness::sandbox::oracle::run_acceptance_command;
-use crate::infra::harness::sandbox::test_scope::is_test_file;
+use crate::infra::harness::sandbox::test_scope::{
+    inline_tests_changed, is_test_file, only_changes_tests, supports_inline_test_editing,
+};
 use crate::infra::harness::workspace::commit::git_commit_trim;
 use crate::infra::harness::workspace::git::{head_commit, is_git_dirty};
 use crate::infra::harness::workspace::project::project_harness_dir;
@@ -100,10 +102,12 @@ fn kind_label(kind: TestKind) -> &'static str {
 
 pub(super) fn should_trim_deliverable(
     reported: &[(String, ReportedTest)],
-    changed_since_base: &[String],
+    changed_tests: &[String],
 ) -> bool {
-    reported.iter().any(|(_, t)| is_test_file(&t.file))
-        || changed_since_base.iter().any(|p| is_test_file(p))
+    reported
+        .iter()
+        .any(|(_, t)| is_test_file(&t.file) || supports_inline_test_editing(&t.file))
+        || !changed_tests.is_empty()
 }
 
 pub(super) fn dedupe_reported_tests(
@@ -118,6 +122,140 @@ pub(super) fn dedupe_reported_tests(
     latest.into_values().collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DiffEntry {
+    pub(super) deleted: bool,
+    pub(super) old_path: Option<String>,
+    pub(super) path: String,
+}
+
+impl DiffEntry {
+    pub(super) fn base_path(&self) -> &str {
+        self.old_path.as_deref().unwrap_or(&self.path)
+    }
+}
+
+pub(super) fn parse_name_status_z(raw: &str) -> Vec<DiffEntry> {
+    let mut parts = raw.split('\0').filter(|s| !s.is_empty());
+    let mut out = Vec::new();
+    while let Some(status) = parts.next() {
+        if status.starts_with('R') || status.starts_with('C') {
+            let Some(old_path) = parts.next() else {
+                break;
+            };
+            let Some(new_path) = parts.next() else {
+                break;
+            };
+            out.push(DiffEntry {
+                deleted: false,
+                old_path: status.starts_with('R').then(|| old_path.to_string()),
+                path: new_path.to_string(),
+            });
+        } else if let Some(path) = parts.next() {
+            out.push(DiffEntry {
+                deleted: status.starts_with('D'),
+                old_path: None,
+                path: path.to_string(),
+            });
+        }
+    }
+    out
+}
+
+pub(super) fn diff_status_since(base: &str) -> Option<Vec<DiffEntry>> {
+    if base.is_empty() {
+        return None;
+    }
+    let range = format!("{base}..HEAD");
+    match git(&["diff", "--name-status", "-M", "-z", &range]) {
+        Ok((true, out, _)) => Some(parse_name_status_z(&out)),
+        _ => None,
+    }
+}
+
+pub(super) fn git_show_at(rev: &str, path: &str) -> Option<String> {
+    let spec = format!("{rev}:{path}");
+    match git(&["show", &spec]) {
+        Ok((true, out, _)) => Some(out),
+        _ => None,
+    }
+}
+
+/// Returns changed non-test source files whose isolated inline test block(s) changed in
+/// `base..HEAD`, skipping deletions and comparing across renames.
+pub(super) fn inline_test_files_since(base: &str, entries: &[DiffEntry]) -> Vec<DiffEntry> {
+    if base.is_empty() {
+        return Vec::new();
+    }
+    entries
+        .iter()
+        .filter(|e| !e.deleted && !is_test_file(&e.path) && supports_inline_test_editing(&e.path))
+        .filter(|e| {
+            let before = git_show_at(base, e.base_path()).unwrap_or_default();
+            let after = git_show_at("HEAD", &e.path).unwrap_or_default();
+            inline_tests_changed(&e.path, &before, &after)
+        })
+        .cloned()
+        .collect()
+}
+
+fn trim_target_files(base: &str, entries: &[DiffEntry]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = entries
+        .iter()
+        .filter(|e| is_test_file(&e.path))
+        .map(|e| (e.path.clone(), false))
+        .collect();
+    out.extend(
+        inline_test_files_since(base, entries)
+            .into_iter()
+            .map(|e| (e.path, true)),
+    );
+    out
+}
+
+fn disallowed_trim_paths(project: &Path, pre_head: &str, paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|p| {
+            let full = project.join(p.as_str());
+            let before = git_show_at(pre_head, p);
+            if before.is_none() && full.exists() {
+                // PenTrim may never create new files (even under test directories).
+                return true;
+            }
+            if is_test_file(p) {
+                return false;
+            }
+            if !supports_inline_test_editing(p) {
+                return true;
+            }
+            let Some(before) = before else {
+                return true;
+            };
+            let Ok(after) = std::fs::read_to_string(full) else {
+                return true;
+            };
+            !only_changes_tests(p, Some(&before), &after)
+        })
+        .cloned()
+        .collect()
+}
+
+fn working_tree_has_trim_changes(project: &Path, paths: &[String]) -> bool {
+    paths.iter().any(|p| {
+        if is_test_file(p) {
+            return true;
+        }
+        if !supports_inline_test_editing(p) {
+            return false;
+        }
+        let before = git_show_at("HEAD", p).unwrap_or_default();
+        let after = std::fs::read_to_string(project.join(p.as_str())).unwrap_or_default();
+        inline_tests_changed(p, &before, &after)
+    })
+}
+
+#[cfg(test)]
 pub(super) fn non_test_paths(paths: &[String]) -> Vec<String> {
     paths.iter().filter(|p| !is_test_file(p)).cloned().collect()
 }
@@ -155,8 +293,16 @@ fn push_reported_tests(lines: &mut Vec<String>, reported: &[(String, ReportedTes
                 }
                 crate::infra::harness::board::run::TestChange::New => "",
             };
+            let flags_note = if test.flags.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<&str> = test.flags.iter().map(|f| f.as_str()).collect();
+                format!(" [flags: {}]", names.join(", "))
+            };
             let scope_note = if is_test_file(&test.file) {
                 ""
+            } else if supports_inline_test_editing(&test.file) {
+                " [inline tests only — production lines are read-only and mechanically guarded]"
             } else {
                 " [in-source file — read-only for PenTrim]"
             };
@@ -166,7 +312,7 @@ fn push_reported_tests(lines: &mut Vec<String>, reported: &[(String, ReportedTes
                 format!(" — {}", test.note)
             };
             lines.push(format!(
-                "- [{source}] `{}` (`{}{}`){change_note}{scope_note}{note_suffix}",
+                "- [{source}] `{}` (`{}{}`){change_note}{flags_note}{scope_note}{note_suffix}",
                 kind_label(test.kind),
                 test.file,
                 name
@@ -175,10 +321,27 @@ fn push_reported_tests(lines: &mut Vec<String>, reported: &[(String, ReportedTes
     }
 }
 
+fn push_changed_test_files(lines: &mut Vec<String>, heading: &str, files: &[(String, bool)]) {
+    if files.is_empty() {
+        return;
+    }
+    lines.push(String::new());
+    lines.push(heading.to_string());
+    for (path, inline) in files {
+        if *inline {
+            lines.push(format!(
+                "- `{path}` [inline tests only — production lines are read-only and mechanically guarded]"
+            ));
+        } else {
+            lines.push(format!("- `{path}`"));
+        }
+    }
+}
+
 pub(super) fn build_trim_prompt(
     deliverable: &Deliverable,
     base: &str,
-    changed_tests: &[String],
+    changed_tests: &[(String, bool)],
     reported: &[(String, ReportedTest)],
 ) -> String {
     let mut lines = vec![
@@ -189,24 +352,22 @@ pub(super) fn build_trim_prompt(
     if !base.is_empty() {
         lines.push(format!("Diff range: `{base}..HEAD`"));
     }
-    if !changed_tests.is_empty() {
-        lines.push(String::new());
-        lines.push("Changed test files in this deliverable:".to_string());
-        for path in changed_tests {
-            lines.push(format!("- `{path}`"));
-        }
-    }
+    push_changed_test_files(
+        &mut lines,
+        "Changed test files in this deliverable:",
+        changed_tests,
+    );
     push_reported_tests(&mut lines, reported);
     lines.push(String::new());
     lines.push(
-        "First inspect the actual `git diff` hunks for every changed test file (do not stop at `git diff --stat`). Focus on pure pruning inside this deliverable: remove `characterization` tests (including guards for unchanged behavior misclassified as `spec_or_bugfix`), leftover `one_off` checks, and obvious duplicates within the deliverable. Preserve `architecture` invariants and the behavioral coverage of `spec_or_bugfix` tests. Leave global cross-deliverable deduplication and compression for the pre-review branch pass. Leave production files untouched. If you change any file, run the acceptance command with `run_oracle` before answering.".to_string(),
+        "First inspect the actual `git diff` hunks for every changed test file (including inline test files; do not stop at `git diff --stat`). Focus on pure pruning inside this deliverable: remove `characterization` tests (including tests that exclusively guard unchanged preexisting behavior, even if misclassified as `spec_or_bugfix` or flagged `preexisting_guard`), leftover `one_off` checks, `redundant_variant` permutations covering the same branch, and obvious duplicates within the deliverable. Preserve one representative test per distinct `spec_or_bugfix` behavioral contract (even when an overlap flag is present) and all `architecture` invariants. Leave global cross-deliverable deduplication and compression for the pre-review branch pass. Leave production lines untouched. If you change any file, run the acceptance command with `run_oracle` before answering.".to_string(),
     );
     lines.join("\n")
 }
 
 pub(super) fn build_branch_trim_prompt(
     diff_base: &str,
-    changed_tests: &[String],
+    changed_tests: &[(String, bool)],
     acceptance_commands: &[String],
     reported: &[(String, ReportedTest)],
     prev_pass: Option<usize>,
@@ -227,45 +388,29 @@ pub(super) fn build_branch_trim_prompt(
             lines.push(format!("- `{cmd}`"));
         }
     }
-    if !changed_tests.is_empty() {
-        lines.push(String::new());
-        match prev_pass {
-            None => lines.push("Changed test files on this branch:".to_string()),
-            Some(prev) => {
-                lines.push(format!("Changed test files since branch trim #{prev}:"));
-            }
-        }
-        for path in changed_tests {
-            lines.push(format!("- `{path}`"));
-        }
+    match prev_pass {
+        None => push_changed_test_files(
+            &mut lines,
+            "Changed test files on this branch:",
+            changed_tests,
+        ),
+        Some(prev) => push_changed_test_files(
+            &mut lines,
+            &format!("Changed test files since branch trim #{prev}:"),
+            changed_tests,
+        ),
     }
     push_reported_tests(&mut lines, reported);
     lines.push(String::new());
     match prev_pass {
         None => lines.push(
-            "First inspect the actual `git diff` hunks across every changed test file on this branch (do not stop at `git diff --stat`). Deduplicate across deliverables and layers (pure logic belongs in inner unit tests; outer integration/runner tests verify only their own wiring/contract), remove any remaining `characterization` or `one_off` checks, and compress verbose repetitive single tests or fragmented micro-tests into compact table-driven tests or local helpers without dropping any asserted case. Preserve `architecture` invariants and full behavioral coverage of `spec_or_bugfix` tests. Leave production files untouched. If you change any file, run every verification command listed above with `run_oracle` before answering.".to_string(),
+            "First inspect the actual `git diff` hunks across every changed test file on this branch (including inline test files; do not stop at `git diff --stat`). Deduplicate across deliverables and layers: keep the full input matrix in the inner unit/logic layer, and in outer adapter/integration/runner layers keep only the wiring contract (typically one nominal case and one error or boundary case), removing `layer_mirror` matrices. Remove remaining `characterization` or `one_off` checks, and `preexisting_guard` tests only when they exclusively guard unchanged preexisting behavior. Collapse fragmented micro-tests and verbose repetitive tests for the same contract family into compact table-driven tests or local helpers, preserving one representative case per distinct branch, boundary, or error path, and hoist or drop repeated `defensive_boilerplate` checks of untouched unrelated state. Preserve changed `spec_or_bugfix` coverage (even when an overlap flag is present) and `architecture` invariants. Leave production lines untouched. If you change any file, run every verification command listed above with `run_oracle` before answering.".to_string(),
         ),
         Some(prev) => lines.push(format!(
-            "First inspect the actual `git diff {diff_base}..HEAD` hunks for the test file(s) changed since branch trim #{prev} (do not stop at `git diff --stat`, and do not re-review unchanged files already trimmed in earlier passes). Check only these new test hunks for duplication against existing tests in the branch, `characterization` or `one_off` leftovers, or verbose repetition that can be compacted without dropping any asserted case. Preserve `architecture` invariants and full behavioral coverage of `spec_or_bugfix` tests. Leave production files untouched. If you change any file, run every verification command listed above with `run_oracle` before answering."
+            "First inspect the actual `git diff {diff_base}..HEAD` hunks for the test file(s) changed since branch trim #{prev} (including inline test files; do not stop at `git diff --stat`, and do not re-review unchanged files already trimmed in earlier passes). Check only these new test hunks for duplication against existing tests in the branch, `layer_mirror` matrices, `characterization` or `one_off` leftovers, `preexisting_guard` tests that exclusively guard unchanged behavior, repeated `defensive_boilerplate` assertions, or verbose repetition that can be compacted to one representative case per distinct branch, boundary, or error path. Preserve changed `spec_or_bugfix` coverage (even when an overlap flag is present) and `architecture` invariants. Leave production lines untouched. If you change any file, run every verification command listed above with `run_oracle` before answering."
         )),
     }
     lines.join("\n")
-}
-
-pub(super) fn diff_files_since(base: &str) -> Option<Vec<String>> {
-    if base.is_empty() {
-        return None;
-    }
-    let range = format!("{base}..HEAD");
-    match git(&["diff", "--name-only", "-z", &range]) {
-        Ok((true, out, _)) => Some(
-            out.split('\0')
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect(),
-        ),
-        _ => None,
-    }
 }
 
 fn working_tree_changed_files() -> Vec<String> {
@@ -487,11 +632,11 @@ async fn run_trim_session(
         note(config, "trim_noop", &format!("{}: no edits", req.label));
         return Ok(TrimOutcome::Completed(head_commit()));
     }
-    let bad = non_test_paths(&changed);
+    let bad = disallowed_trim_paths(&project, &pre_head, &changed);
     if !bad.is_empty() {
         revert_trim_edits(&project, &changed, &pre_untracked);
         let msg = format!(
-            "PenTrim reverted for {}: non-test path(s) modified ({})",
+            "PenTrim reverted for {}: non-test code modified ({})",
             req.label,
             bad.join(", ")
         );
@@ -528,16 +673,14 @@ pub(super) async fn trim_deliverable(
     let base = run::deliverable_run(dir, id)
         .map(|d| d.base)
         .unwrap_or_default();
-    let changed_since_base = diff_files_since(&base).unwrap_or_default();
+    let changed_since_base = diff_status_since(&base).unwrap_or_default();
+    let changed_tests = trim_target_files(&base, &changed_since_base);
+    let changed_test_paths: Vec<String> = changed_tests.iter().map(|(p, _)| p.clone()).collect();
     let reported = collect_reported_tests(dir, Some(id));
-    if !should_trim_deliverable(&reported, &changed_since_base) {
+    if !should_trim_deliverable(&reported, &changed_test_paths) {
         note(config, "trim_skipped", &format!("{id}: no tests to review"));
         return Ok(());
     }
-    let changed_tests: Vec<String> = changed_since_base
-        .into_iter()
-        .filter(|p| is_test_file(p))
-        .collect();
     let prompt = build_trim_prompt(deliverable, &base, &changed_tests, &reported);
     let _ = run_trim_session(
         config,
@@ -574,7 +717,7 @@ fn resolve_branch_trim_base(
     dir: &Path,
     base: &str,
     current_head: &str,
-) -> Option<(String, usize, Option<usize>, Vec<String>)> {
+) -> Option<(String, usize, Option<usize>, Vec<DiffEntry>)> {
     let (diff_base, pass, prev_pass) = {
         let saved = LAST_BRANCH_TRIM.lock();
         match plan_branch_trim(saved.as_ref(), dir, base, current_head) {
@@ -586,11 +729,11 @@ fn resolve_branch_trim_base(
             } => (diff_base, pass, prev_pass),
         }
     };
-    match diff_files_since(&diff_base) {
+    match diff_status_since(&diff_base) {
         Some(files) => Some((diff_base, pass, prev_pass, files)),
         None if prev_pass.is_some() => {
             // Saved head may no longer be an ancestor (e.g. rebase): fall back to full base.
-            let files = diff_files_since(base).unwrap_or_default();
+            let files = diff_status_since(base).unwrap_or_default();
             Some((base.to_string(), pass, None, files))
         }
         None => {
@@ -630,14 +773,15 @@ pub(super) async fn trim_branch(
         return Ok(true);
     };
     let reported = collect_reported_tests(dir, None);
-    let dirty_tests = working_tree_changed_files()
-        .into_iter()
-        .any(|p| is_test_file(&p));
-    let changed_tests: Vec<String> = changed_since_base
-        .iter()
-        .filter(|p| is_test_file(p))
-        .cloned()
-        .collect();
+    let project = dir
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let dirty_files = working_tree_changed_files();
+    let dirty_tests = working_tree_has_trim_changes(&project, &dirty_files);
+    let changed_tests = trim_target_files(&diff_base, &changed_since_base);
+    let changed_test_paths: Vec<String> = changed_tests.iter().map(|(p, _)| p.clone()).collect();
     if prev_pass.is_some() && changed_tests.is_empty() && !dirty_tests {
         if !current_head.is_empty() {
             let mut saved = LAST_BRANCH_TRIM.lock();
@@ -656,7 +800,7 @@ pub(super) async fn trim_branch(
         );
         return Ok(true);
     }
-    if prev_pass.is_none() && !should_trim_deliverable(&reported, &changed_since_base) {
+    if prev_pass.is_none() && !should_trim_deliverable(&reported, &changed_test_paths) {
         let _subject_guard = SubjectGuard::set("branch/trim#1");
         note(
             config,
@@ -720,22 +864,34 @@ mod tests {
 
     #[test]
     fn should_trim_only_when_tests_exist_or_were_reported() {
-        assert!(!should_trim_deliverable(&[], &["src/main.rs".into()]));
+        use crate::infra::harness::board::run::TestFlag;
+
+        assert!(!should_trim_deliverable(&[], &[]));
         assert!(should_trim_deliverable(&[], &["src/foo/tests.rs".into()]));
-        let in_source_only = vec![(
+        let non_isolated_inline = vec![(
+            "T-1".into(),
+            ReportedTest {
+                file: "src/foo.py".into(),
+                name: "t".into(),
+                kind: TestKind::Characterization,
+                change: crate::infra::harness::board::run::TestChange::New,
+                flags: Vec::new(),
+                note: String::new(),
+            },
+        )];
+        assert!(!should_trim_deliverable(&non_isolated_inline, &[]));
+        let isolated_inline = vec![(
             "T-1".into(),
             ReportedTest {
                 file: "src/foo.rs".into(),
                 name: "t".into(),
                 kind: TestKind::Characterization,
                 change: crate::infra::harness::board::run::TestChange::New,
+                flags: vec![TestFlag::PreexistingGuard],
                 note: String::new(),
             },
         )];
-        assert!(!should_trim_deliverable(
-            &in_source_only,
-            &["src/foo.rs".into()]
-        ));
+        assert!(should_trim_deliverable(&isolated_inline, &[]));
         let test_file = vec![(
             "T-1".into(),
             ReportedTest {
@@ -743,10 +899,11 @@ mod tests {
                 name: "t".into(),
                 kind: TestKind::Characterization,
                 change: crate::infra::harness::board::run::TestChange::New,
+                flags: Vec::new(),
                 note: String::new(),
             },
         )];
-        assert!(should_trim_deliverable(&test_file, &["src/foo.rs".into()]));
+        assert!(should_trim_deliverable(&test_file, &[]));
     }
 
     #[test]
@@ -759,6 +916,7 @@ mod tests {
                     name: "case".into(),
                     kind: TestKind::Characterization,
                     change: crate::infra::harness::board::run::TestChange::New,
+                    flags: Vec::new(),
                     note: "old".into(),
                 },
             ),
@@ -769,6 +927,7 @@ mod tests {
                     name: "case".into(),
                     kind: TestKind::SpecOrBugfix,
                     change: crate::infra::harness::board::run::TestChange::New,
+                    flags: Vec::new(),
                     note: "revised".into(),
                 },
             ),
@@ -791,6 +950,8 @@ mod tests {
 
     #[test]
     fn build_trim_prompt_lists_classified_tests_and_range() {
+        use crate::infra::harness::board::run::TestFlag;
+
         let d = Deliverable {
             id: "D-1".into(),
             title: "Vim motions".into(),
@@ -806,6 +967,7 @@ mod tests {
                     name: "old_contract".into(),
                     kind: TestKind::Characterization,
                     change: crate::infra::harness::board::run::TestChange::New,
+                    flags: vec![TestFlag::PreexistingGuard, TestFlag::DefensiveBoilerplate],
                     note: "already passed on base".into(),
                 },
             ),
@@ -816,6 +978,18 @@ mod tests {
                     name: "inline_case".into(),
                     kind: TestKind::Characterization,
                     change: crate::infra::harness::board::run::TestChange::SignatureOnly,
+                    flags: Vec::new(),
+                    note: String::new(),
+                },
+            ),
+            (
+                "T-4".into(),
+                ReportedTest {
+                    file: "src/app.py".into(),
+                    name: "py_inline".into(),
+                    kind: TestKind::Characterization,
+                    change: crate::infra::harness::board::run::TestChange::New,
+                    flags: Vec::new(),
                     note: String::new(),
                 },
             ),
@@ -823,14 +997,19 @@ mod tests {
         let prompt = build_trim_prompt(
             &d,
             "abc123",
-            &["src/ui/tui/input/tests/keys.rs".into()],
+            &[
+                ("src/ui/tui/input/tests/keys.rs".into(), false),
+                ("src/ui/tui/terminal.rs".into(), true),
+            ],
             &reported,
         );
         assert!(prompt.contains("Mode: deliverable (pure pruning)"));
         assert!(prompt.contains("abc123..HEAD"));
         assert!(prompt.contains("[T-2] `characterization`"));
         assert!(prompt.contains("src/ui/tui/input/tests/keys.rs::old_contract"));
+        assert!(prompt.contains("flags: preexisting_guard, defensive_boilerplate"));
         assert!(prompt.contains("already passed on base"));
+        assert!(prompt.contains("inline tests only — production lines are read-only"));
         assert!(prompt.contains("in-source file — read-only for PenTrim"));
         assert!(prompt.contains("change: signature_only — preserve existing test"));
     }
@@ -862,10 +1041,30 @@ mod tests {
     }
 
     #[test]
+    fn parse_name_status_z_handles_renames_copies_deletes_and_modifications() {
+        let raw = "M\0src/a.rs\0D\0src/deleted.rs\0R100\0src/old.rs\0src/new.rs\0C090\0src/orig.rs\0src/copy.rs\0";
+        let parsed = parse_name_status_z(raw);
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed[0].path, "src/a.rs");
+        assert!(!parsed[0].deleted);
+        assert_eq!(parsed[0].old_path, None);
+        assert_eq!(parsed[1].path, "src/deleted.rs");
+        assert!(parsed[1].deleted);
+        assert_eq!(parsed[2].path, "src/new.rs");
+        assert_eq!(parsed[2].old_path.as_deref(), Some("src/old.rs"));
+        assert_eq!(parsed[2].base_path(), "src/old.rs");
+        assert_eq!(parsed[3].path, "src/copy.rs");
+        assert_eq!(parsed[3].old_path, None);
+    }
+
+    #[test]
     fn build_branch_trim_prompt_sets_branch_mode_and_commands() {
         let prompt = build_branch_trim_prompt(
             "dev",
-            &["src/ui/tui/input/tests.rs".into()],
+            &[
+                ("src/ui/tui/input/tests.rs".into(), false),
+                ("src/ui/tui/terminal.rs".into(), true),
+            ],
             &["cargo test".into()],
             &[],
             None,
@@ -874,11 +1073,14 @@ mod tests {
         assert!(prompt.contains("`dev..HEAD`"));
         assert!(prompt.contains("- `cargo test`"));
         assert!(prompt.contains("src/ui/tui/input/tests.rs"));
+        assert!(prompt.contains("`src/ui/tui/terminal.rs` [inline tests only"));
         assert!(prompt.contains("Deduplicate across deliverables and layers"));
+        assert!(prompt.contains("one representative case per distinct branch, boundary, or error"));
+        assert!(!prompt.contains("without dropping any asserted case"));
 
         let inc = build_branch_trim_prompt(
             "d392fdab",
-            &["src/ui/tui/view/tests.rs".into()],
+            &[("src/ui/tui/view/tests.rs".into(), false)],
             &["cargo test".into()],
             &[],
             Some(1),
@@ -887,6 +1089,7 @@ mod tests {
         assert!(inc.contains("`d392fdab..HEAD`"));
         assert!(inc.contains("Changed test files since branch trim #1:"));
         assert!(inc.contains("do not re-review unchanged files"));
+        assert!(!inc.contains("without dropping any asserted case"));
     }
 
     #[test]
