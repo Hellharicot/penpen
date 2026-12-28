@@ -76,7 +76,7 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 61] = [
+pub const HARNESS_TOOLS: [&str; 62] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -85,6 +85,7 @@ pub const HARNESS_TOOLS: [&str; 61] = [
     "read_audit",
     "read_review",
     "read_exploration",
+    "read_trace",
     "read_fix",
     "read_architecture",
     "read_tasks",
@@ -151,6 +152,7 @@ harness_asset!(TOOL_REMOVE_SPEC, "tools/remove_spec.yaml");
 harness_asset!(TOOL_READ_AUDIT, "tools/read_audit.yaml");
 harness_asset!(TOOL_READ_REVIEW, "tools/read_review.yaml");
 harness_asset!(TOOL_READ_EXPLORATION, "tools/read_exploration.yaml");
+harness_asset!(TOOL_READ_TRACE, "tools/read_trace.yaml");
 harness_asset!(TOOL_READ_FIX, "tools/read_fix.yaml");
 harness_asset!(TOOL_WRITE_ARCHITECTURE, "tools/write_architecture.yaml");
 harness_asset!(TOOL_WRITE_AUDIT, "tools/write_audit.yaml");
@@ -212,6 +214,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "read_audit" => Some(TOOL_READ_AUDIT),
         "read_review" => Some(TOOL_READ_REVIEW),
         "read_exploration" => Some(TOOL_READ_EXPLORATION),
+        "read_trace" => Some(TOOL_READ_TRACE),
         "read_fix" => Some(TOOL_READ_FIX),
         "read_architecture" => Some(TOOL_READ_ARCHITECTURE),
         "read_tasks" => Some(TOOL_READ_TASKS),
@@ -316,6 +319,7 @@ const AUDITOR_TOOLS: &[&str] = &[
 ];
 
 const EXPLORER_TOOLS: &[&str] = &[
+    "read_spec",
     "read_architecture",
     "read_exploration",
     "run_read",
@@ -329,6 +333,8 @@ const EXPLORER_TOOLS: &[&str] = &[
 
 const OUTLINER_TOOLS: &[&str] = &[
     "read_architecture",
+    "read_exploration",
+    "read_trace",
     "run_read",
     "outline_file",
     "find_symbol",
@@ -513,7 +519,13 @@ mod tests {
             (
                 "read_spec",
                 &[
-                    "PenSpecs", "PenCheck", "PenPlan", "PenShip", "PenBuild", "PenCare",
+                    "PenSpecs",
+                    "PenCheck",
+                    "PenSearch",
+                    "PenPlan",
+                    "PenShip",
+                    "PenBuild",
+                    "PenCare",
                 ],
             ),
             (
@@ -535,10 +547,12 @@ mod tests {
                     "PenCheck",
                     "PenSearch",
                     "PenPlan",
+                    "PenTrace",
                     "PenBuild",
                     "PenFix",
                 ],
             ),
+            ("read_trace", &["PenTrace"]),
             ("read_fix", &["PenBuild"]),
             (
                 "read_architecture",

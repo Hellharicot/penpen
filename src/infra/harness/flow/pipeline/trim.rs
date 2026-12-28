@@ -321,6 +321,159 @@ fn push_reported_tests(lines: &mut Vec<String>, reported: &[(String, ReportedTes
     }
 }
 
+fn skip_branch_trim(config: &AppContext, pass: usize, message: &str) {
+    let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
+    note(config, "trim_skipped", message);
+}
+
+fn format_branch_trim_prompt(
+    config: &AppContext,
+    diff_base: &str,
+    changed_tests: &[(String, bool)],
+    acceptance_commands: &[String],
+    reported: &[(String, ReportedTest)],
+    prev_pass: Option<usize>,
+) -> String {
+    with_numstat_budget(
+        build_branch_trim_prompt(
+            diff_base,
+            changed_tests,
+            acceptance_commands,
+            reported,
+            prev_pass,
+        ),
+        diff_base,
+        config,
+    )
+}
+
+fn with_numstat_budget(mut prompt: String, diff_base: &str, config: &AppContext) -> String {
+    let ratios = config.settings.harness.read().tests;
+    if let Some(budget) = format_numstat_budget(diff_base, ratios) {
+        prompt.push_str("\n\n");
+        prompt.push_str(&budget);
+    }
+    prompt
+}
+
+fn format_numstat_budget(
+    diff_base: &str,
+    ratios: crate::domain::config::settings::TestRatioSettings,
+) -> Option<String> {
+    if diff_base.is_empty() {
+        return None;
+    }
+    let range = format!("{diff_base}..HEAD");
+    let (ok, out, _) = git(&["diff", "--numstat", "--no-renames", "-z", &range]).ok()?;
+    if !ok || out.is_empty() {
+        return None;
+    }
+    Some(format_numstat_budget_from_z(&out, ratios))
+}
+
+pub(super) fn format_numstat_budget_from_z(
+    numstat: &str,
+    ratios: crate::domain::config::settings::TestRatioSettings,
+) -> String {
+    #[derive(Default)]
+    struct Counts {
+        prod_add: usize,
+        prod_del: usize,
+        test_add: usize,
+        test_del: usize,
+    }
+    let mut total = Counts::default();
+    let mut by_module: BTreeMap<String, Counts> = BTreeMap::new();
+    for entry in numstat.split('\0').filter(|e| !e.is_empty()) {
+        let mut parts = entry.splitn(3, '\t');
+        let (Some(add_raw), Some(del_raw), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (Ok(add), Ok(del)) = (add_raw.parse::<usize>(), del_raw.parse::<usize>()) else {
+            continue;
+        };
+        let module = path
+            .rsplit_once('/')
+            .map_or(".", |(dir, _)| dir)
+            .to_string();
+        let m = by_module.entry(module).or_default();
+        if is_test_file(path) {
+            total.test_add += add;
+            total.test_del += del;
+            m.test_add += add;
+            m.test_del += del;
+        } else {
+            total.prod_add += add;
+            total.prod_del += del;
+            m.prod_add += add;
+            m.prod_del += del;
+        }
+    }
+    let mut header =
+        "Test/prod diff budget (by file path; inline tests in source files count as source)"
+            .to_string();
+    let mut goals = Vec::new();
+    if ratios.ratio_target > 0.0 {
+        goals.push(format!("target: {:.1}x", ratios.ratio_target));
+    }
+    if ratios.ratio_max > 0.0 {
+        goals.push(format!("max: {:.1}x", ratios.ratio_max));
+    }
+    if !goals.is_empty() {
+        header.push_str(&format!(" — {}", goals.join(", ")));
+    }
+    header.push(':');
+
+    let mut lines = vec![header];
+    let ratio_note = if total.prod_add > 0 {
+        let r = total.test_add as f64 / total.prod_add as f64;
+        if ratios.ratio_max > 0.0 && r > ratios.ratio_max {
+            format!(" (ratio: {r:.2}x — above {:.1}x ceiling)", ratios.ratio_max)
+        } else {
+            format!(" (ratio: {r:.2}x)")
+        }
+    } else if total.test_add > 0 {
+        if ratios.ratio_max > 0.0 {
+            format!(" (tests only — above {:.1}x ceiling)", ratios.ratio_max)
+        } else {
+            " (tests only)".to_string()
+        }
+    } else {
+        String::new()
+    };
+    lines.push(format!(
+        "- Global: prod +{}/-{}, tests +{}/-{}{ratio_note}",
+        total.prod_add, total.prod_del, total.test_add, total.test_del
+    ));
+
+    let mut modules: Vec<(String, Counts)> = by_module
+        .into_iter()
+        .filter(|(_, c)| c.test_add > 0 || c.test_del > 0)
+        .collect();
+    modules.sort_by(|a, b| b.1.test_add.cmp(&a.1.test_add).then_with(|| a.0.cmp(&b.0)));
+    if !modules.is_empty() {
+        lines.push("- By module (prioritize compaction on heavy modules above max):".to_string());
+        for (module, c) in modules.into_iter().take(12) {
+            let ratio_tag = if c.prod_add > 0 {
+                format!(" ({:.2}x)", c.test_add as f64 / c.prod_add as f64)
+            } else if c.test_add > 0 {
+                " (tests only)".to_string()
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "  - `{module}`: prod +{}/-{}, tests +{}/-{}{ratio_tag}",
+                c.prod_add, c.prod_del, c.test_add, c.test_del
+            ));
+        }
+    }
+    lines.push(
+        "- Always prune dev-only (`characterization`, `one_off`) and redundant tests regardless of ratio; preserve non-regression (`spec_or_bugfix`, `architecture`) coverage.".to_string(),
+    );
+    lines.join("\n")
+}
+
 fn push_changed_test_files(lines: &mut Vec<String>, heading: &str, files: &[(String, bool)]) {
     if files.is_empty() {
         return;
@@ -681,7 +834,11 @@ pub(super) async fn trim_deliverable(
         note(config, "trim_skipped", &format!("{id}: no tests to review"));
         return Ok(());
     }
-    let prompt = build_trim_prompt(deliverable, &base, &changed_tests, &reported);
+    let prompt = with_numstat_budget(
+        build_trim_prompt(deliverable, &base, &changed_tests, &reported),
+        &base,
+        config,
+    );
     let _ = run_trim_session(
         config,
         TrimRequest {
@@ -801,26 +958,17 @@ pub(super) async fn trim_branch(
         return Ok(true);
     }
     if prev_pass.is_none() && !should_trim_deliverable(&reported, &changed_test_paths) {
-        let _subject_guard = SubjectGuard::set("branch/trim#1");
-        note(
-            config,
-            "trim_skipped",
-            "branch: no tests to deduplicate or compress",
-        );
+        skip_branch_trim(config, 1, "branch: no tests to deduplicate or compress");
         return Ok(true);
     }
     let verify_deliverables = dedup_verify_deliverables(dir);
     let acceptance_commands = branch_acceptance_commands(&verify_deliverables);
     if acceptance_commands.is_empty() {
-        let _subject_guard = SubjectGuard::set(&format!("branch/trim#{pass}"));
-        note(
-            config,
-            "trim_skipped",
-            "branch: no acceptance command available",
-        );
+        skip_branch_trim(config, pass, "branch: no acceptance command available");
         return Ok(true);
     }
-    let prompt = build_branch_trim_prompt(
+    let prompt = format_branch_trim_prompt(
+        config,
         &diff_base,
         &changed_tests,
         &acceptance_commands,
@@ -1142,5 +1290,73 @@ mod tests {
         }
         assert_eq!(current_subject(), "D-2/T-5");
         set_subject(&original);
+    }
+
+    #[test]
+    fn numstat_budget_reports_configured_ratios_and_modules() {
+        use crate::domain::config::settings::TestRatioSettings;
+
+        let numstat = "100\t10\tsrc/ui/tui/input/keys.rs\0\
+                       120\t0\tsrc/ui/tui/input/tests.rs\0\
+                       20\t5\tsrc/ui/tui/runner/ui_loop.rs\0\
+                       90\t0\tsrc/ui/tui/runner/tests.rs\0";
+        let out = format_numstat_budget_from_z(
+            numstat,
+            TestRatioSettings {
+                ratio_target: 1.0,
+                ratio_max: 1.5,
+            },
+        );
+        assert!(out.contains("target: 1.0x, max: 1.5x"), "out: {out}");
+        assert!(
+            out.contains("ratio: 1.75x — above 1.5x ceiling"),
+            "out: {out}"
+        );
+        assert!(
+            out.contains("`src/ui/tui/runner`: prod +20/-5, tests +90/-0 (4.50x)"),
+            "out: {out}"
+        );
+        assert!(out.contains("Always prune dev-only"), "out: {out}");
+    }
+
+    #[test]
+    fn test_ratio_settings_and_heavy_setup_flag_validate() {
+        use crate::domain::config::settings::TestRatioSettings;
+        use crate::infra::harness::board::run::TestFlag;
+
+        assert!(TestRatioSettings::default().check().is_ok());
+        assert!(
+            TestRatioSettings {
+                ratio_target: 2.0,
+                ratio_max: 1.5,
+            }
+            .check()
+            .is_err()
+        );
+        assert!(
+            TestRatioSettings {
+                ratio_target: -1.0,
+                ratio_max: 1.5,
+            }
+            .check()
+            .is_err()
+        );
+        assert_eq!(
+            TestFlag::parse("heavy_setup").unwrap(),
+            TestFlag::HeavySetup
+        );
+        assert_eq!(TestFlag::HeavySetup.as_str(), "heavy_setup");
+
+        // Zero-production diff still flags ceiling breach.
+        let test_only = "40\t0\tsrc/ui/tui/runner/tests.rs\0";
+        let out = format_numstat_budget_from_z(test_only, TestRatioSettings::default());
+        assert!(
+            out.contains("(tests only — above 1.5x ceiling)"),
+            "out: {out}"
+        );
+        assert!(
+            out.contains("`src/ui/tui/runner`: prod +0/-0, tests +40/-0 (tests only)"),
+            "out: {out}"
+        );
     }
 }

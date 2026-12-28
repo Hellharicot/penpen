@@ -1,11 +1,11 @@
 name: read_exploration
-description: "Reads explorations from the explorations/ folder of the harness blackboard (plus durable files in explorations/pinned/ when `include_durable` is true, the default). Without `name`, concatenates all `.md` files (sorted by name); with `list_only: true` and no `name`, returns only a lightweight index (`name`, `file`, `heading`, `durable`). With `name`, reads the single file explorations/<name>.md (or explorations/pinned/<name>.md when `durable: true` or absent from ephemeral files)."
+description: "Reads explorations from the explorations/ folder of the harness blackboard (plus durable files in explorations/pinned/ when `include_durable` is true, the default, and read-only Phase 3 notes under `plan/` when called from the Build lane). Without `name`, concatenates all `.md` files (sorted by name); with `list_only: true` and no `name`, returns only a lightweight index (`name`, `file`, `heading`, `durable`). With `name`, reads explorations/<name>.md (or explorations/pinned/<name>.md when `durable: true` or absent from ephemeral files, or `explorations/plan/<stem>.md` when using `plan/<stem>` in the Build lane)."
 parameters:
   type: object
   properties:
     name:
       type: string
-      description: Optional name of a single file (without extension or slash) to read instead of all files.
+      description: Optional plain file name (without extension). In the Build lane, `plan/<name>` explicitly selects a Phase 3 planning note without shadowing.
     durable:
       type: boolean
       description: "Optional with `name`: true reads only explorations/pinned/<name>.md, false reads only explorations/<name>.md."

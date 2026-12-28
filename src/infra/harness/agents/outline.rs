@@ -21,20 +21,24 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-const OUTLINE_CACHE_FILE: &str = "outline_cache.yaml";
+const TRACE_INDEX_FILE: &str = "traces/index.yaml";
+const LEGACY_OUTLINE_CACHE_FILE: &str = "outline_cache.yaml";
 const MAX_FILE_NOTE_CHARS: usize = 800;
 const MAX_CACHED_FILES: usize = 6;
 const MAX_CACHED_NOTES_CHARS: usize = 3000;
+const MAX_TRACE_DIFF_CHARS: usize = 4000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct OutlineCache {
+struct TraceIndex {
     #[serde(default)]
-    files: BTreeMap<String, CachedFileNote>,
+    files: BTreeMap<String, TracedFileEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct CachedFileNote {
+struct TracedFileEntry {
     blob: String,
+    #[serde(default)]
+    commit: String,
     task_id: String,
     note: String,
 }
@@ -80,7 +84,7 @@ pub fn describe_request(task: &BacklogTask, changed: &[String]) -> String {
     request
 }
 
-/// Same as [`describe_request`], plus fresh per-file notes from `outline_cache.yaml` for
+/// Same as [`describe_request`], plus fresh per-file notes and stale pointers from `traces/index.yaml` for
 /// files referenced by the task whose git blob hash has not changed since they were outlined.
 pub fn describe_request_with_cache(
     dir: &Path,
@@ -109,12 +113,59 @@ fn file_blob_hash(project: &Path, rel_path: &str) -> Option<String> {
     }
 }
 
-fn load_outline_cache(dir: &Path) -> OutlineCache {
-    let path = dir.join(OUTLINE_CACHE_FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return OutlineCache::default();
+fn load_trace_index(dir: &Path) -> TraceIndex {
+    let path = dir.join(TRACE_INDEX_FILE);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        return serde_yaml_ng::from_str(&text).unwrap_or_default();
+    }
+    let legacy = dir.join(LEGACY_OUTLINE_CACHE_FILE);
+    let Ok(text) = std::fs::read_to_string(&legacy) else {
+        return TraceIndex::default();
     };
     serde_yaml_ng::from_str(&text).unwrap_or_default()
+}
+
+fn project_head_commit(project: &Path) -> String {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(project)
+        .output();
+    match output {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        _ => String::new(),
+    }
+}
+
+fn trace_entry_status(project: &Path, file: &str, entry: &TracedFileEntry) -> &'static str {
+    match file_blob_hash(project, file) {
+        None => "deleted",
+        Some(blob) if blob == entry.blob => "fresh",
+        Some(_) => "stale",
+    }
+}
+
+fn diff_since_trace(project: &Path, file: &str, commit: &str) -> Option<String> {
+    if commit.is_empty() {
+        return None;
+    }
+    let output = std::process::Command::new("git")
+        .args(["diff", "--no-color", commit, "--", file])
+        .current_dir(project)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out: String = trimmed.chars().take(MAX_TRACE_DIFF_CHARS).collect();
+    if trimmed.chars().count() > MAX_TRACE_DIFF_CHARS {
+        out.push_str("\n... (truncated)");
+    }
+    Some(out)
 }
 
 fn contains_path_exact(line: &str, file: &str) -> bool {
@@ -153,7 +204,8 @@ fn extract_file_note(file: &str, body: &str) -> Option<String> {
 
 fn update_outline_cache(dir: &Path, project: &Path, task_id: &str, files: &[String], body: &str) {
     let _guard = lock::hold(&lock::RUN);
-    let mut cache = load_outline_cache(dir);
+    let mut cache = load_trace_index(dir);
+    let commit = project_head_commit(project);
     let mut changed = false;
     for file in files {
         let Some(blob) = file_blob_hash(project, file) else {
@@ -162,8 +214,9 @@ fn update_outline_cache(dir: &Path, project: &Path, task_id: &str, files: &[Stri
         let Some(note) = extract_file_note(file, body) else {
             continue;
         };
-        let entry = CachedFileNote {
+        let entry = TracedFileEntry {
             blob,
+            commit: commit.clone(),
             task_id: task_id.to_string(),
             note,
         };
@@ -174,15 +227,15 @@ fn update_outline_cache(dir: &Path, project: &Path, task_id: &str, files: &[Stri
     }
     if changed
         && let Ok(yaml) = serde_yaml_ng::to_string(&cache)
-        && let Some(parent) = dir.join(OUTLINE_CACHE_FILE).parent()
+        && let Some(parent) = dir.join(TRACE_INDEX_FILE).parent()
     {
         let _ = std::fs::create_dir_all(parent);
-        let _ = lock::write_whole(&dir.join(OUTLINE_CACHE_FILE), &yaml);
+        let _ = lock::write_whole(&dir.join(TRACE_INDEX_FILE), &yaml);
     }
 }
 
 fn describe_cached_notes(dir: &Path, project: &Path, task: &BacklogTask) -> String {
-    let cache = load_outline_cache(dir);
+    let cache = load_trace_index(dir);
     if cache.files.is_empty() {
         return String::new();
     }
@@ -204,32 +257,154 @@ fn describe_cached_notes(dir: &Path, project: &Path, task: &BacklogTask) -> Stri
         }
     }
     let mut section = String::new();
-    let mut count = 0usize;
+    let mut stale_list = Vec::new();
+    let mut deleted_list = Vec::new();
+    let mut fresh_count = 0usize;
     for file in candidates {
-        if count >= MAX_CACHED_FILES || section.chars().count() >= MAX_CACHED_NOTES_CHARS {
-            break;
-        }
         let Some(entry) = cache.files.get(file) else {
             continue;
         };
-        if file_blob_hash(project, file).as_deref() != Some(entry.blob.as_str()) {
-            continue;
+        match trace_entry_status(project, file, entry) {
+            "fresh" => {
+                if fresh_count >= MAX_CACHED_FILES
+                    || section.chars().count() >= MAX_CACHED_NOTES_CHARS
+                {
+                    continue;
+                }
+                let block = format!("### `{file}` (from {})\n{}\n\n", entry.task_id, entry.note);
+                if section.chars().count() + block.chars().count() > MAX_CACHED_NOTES_CHARS
+                    && fresh_count > 0
+                {
+                    continue;
+                }
+                section.push_str(&block);
+                fresh_count += 1;
+            }
+            "stale" if stale_list.len() < MAX_CACHED_FILES => {
+                let at = if entry.commit.is_empty() {
+                    " (legacy trace: no commit recorded)".to_string()
+                } else {
+                    format!(" at `{}`", entry.commit)
+                };
+                stale_list.push(format!("- `{file}` (last traced by {}{at})", entry.task_id));
+            }
+            "deleted" if deleted_list.len() < MAX_CACHED_FILES => {
+                deleted_list.push(format!(
+                    "- `{file}` (deleted since trace by {})",
+                    entry.task_id
+                ));
+            }
+            _ => {}
         }
-        let block = format!("### `{file}` (from {})\n{}\n\n", entry.task_id, entry.note);
-        if section.chars().count() + block.chars().count() > MAX_CACHED_NOTES_CHARS && count > 0 {
-            break;
+    }
+    let mut out = String::new();
+    if !section.is_empty() {
+        out.push_str(&format!(
+            "\n## Cached file notes (unchanged since last outline)\n\n\
+             These files have not changed since an earlier task outlined them. Reuse these facts \
+             and only inspect what else this task needs:\n\n{section}"
+        ));
+    }
+    if !stale_list.is_empty() {
+        out.push_str(&format!(
+            "\n## Stale traces (call `read_trace` for delta)\n\n\
+             These files changed since they were last traced. Call `read_trace` with `file` to get \
+             the previous note plus only the diff since that trace (when a commit was recorded):\n\n{}\n",
+            stale_list.join("\n")
+        ));
+    }
+    if !deleted_list.is_empty() {
+        out.push_str(&format!(
+            "\n## Deleted traced files\n\n\
+             These previously traced files no longer exist in the repository:\n\n{}\n",
+            deleted_list.join("\n")
+        ));
+    }
+    out
+}
+
+pub fn eval_read_trace(dir: &Path, project: &Path, arguments: &Value) -> Result<Value> {
+    let index = load_trace_index(dir);
+    let file = arguments
+        .get("file")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(file) = file else {
+        let entries: Vec<Value> = index
+            .files
+            .iter()
+            .map(|(path, entry)| {
+                let status = trace_entry_status(project, path, entry);
+                json!({
+                    "file": path,
+                    "task_id": entry.task_id,
+                    "commit": entry.commit,
+                    "status": status,
+                })
+            })
+            .collect();
+        let list_only = arguments
+            .get("list_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if list_only || entries.is_empty() {
+            return Ok(json!({
+                "index": TRACE_INDEX_FILE,
+                "count": entries.len(),
+                "traces": entries,
+            }));
         }
-        section.push_str(&block);
-        count += 1;
+        let full: Vec<Value> = index
+            .files
+            .iter()
+            .map(|(path, entry)| {
+                let status = trace_entry_status(project, path, entry);
+                json!({
+                    "file": path,
+                    "task_id": entry.task_id,
+                    "commit": entry.commit,
+                    "status": status,
+                    "note": entry.note,
+                })
+            })
+            .collect();
+        return Ok(json!({
+            "index": TRACE_INDEX_FILE,
+            "count": full.len(),
+            "traces": full,
+        }));
+    };
+    let normalized = file.replace('\\', "/");
+    let (key, entry) = index
+        .files
+        .get_key_value(file)
+        .or_else(|| index.files.get_key_value(&normalized))
+        .unzip();
+    let (Some(key), Some(entry)) = (key, entry) else {
+        return Ok(json!({
+            "status": "not_traced_yet",
+            "file": file,
+        }));
+    };
+    let status = trace_entry_status(project, key, entry);
+    let mut payload = json!({
+        "file": key,
+        "task_id": entry.task_id,
+        "commit": entry.commit,
+        "blob": entry.blob,
+        "status": status,
+        "note": entry.note,
+    });
+    if status == "stale" {
+        if let Some(diff) = diff_since_trace(project, key, &entry.commit) {
+            payload["diff_since_trace"] = Value::String(diff);
+        } else if entry.commit.is_empty() {
+            payload["diff_unavailable_reason"] =
+                Value::String("legacy trace has no recorded commit".to_string());
+        }
     }
-    if section.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n## Cached file notes (unchanged since last outline)\n\n\
-         These files have not changed since an earlier task outlined them. Reuse these facts \
-         and only inspect what else this task needs:\n\n{section}"
-    )
+    Ok(payload)
 }
 
 pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Result<Value> {
@@ -596,11 +771,32 @@ mod tests {
         assert!(req.contains("fn alpha()"), "req: {req}");
         assert!(req.contains("fn beta()"), "req: {req}");
 
-        // Modifying src/b.rs invalidates only src/b.rs; src/a.rs stays cached.
+        // Modifying src/b.rs marks src/b.rs stale (pointing to `read_trace`) while src/a.rs stays fresh.
         fs::write("src/b.rs", "b modified").unwrap();
         let req_after = describe_request_with_cache(&project.base, &repo, &task2, &[]);
         assert!(req_after.contains("fn alpha()"), "req: {req_after}");
         assert!(!req_after.contains("fn beta()"), "req: {req_after}");
+        assert!(req_after.contains("Stale traces"), "req: {req_after}");
+        assert!(req_after.contains("`src/b.rs`"), "req: {req_after}");
+
+        let index =
+            super::eval_read_trace(&project.base, &repo, &json!({"list_only": true})).unwrap();
+        assert_eq!(index["count"], 2);
+        let stale_trace =
+            super::eval_read_trace(&project.base, &repo, &json!({"file": "src/b.rs"})).unwrap();
+        assert_eq!(stale_trace["status"], "stale");
+        assert!(
+            stale_trace["diff_since_trace"]
+                .as_str()
+                .is_some_and(|d| d.contains("b modified")),
+            "stale trace: {stale_trace}"
+        );
+        let fresh_trace =
+            super::eval_read_trace(&project.base, &repo, &json!({"file": "src/a.rs"})).unwrap();
+        assert_eq!(fresh_trace["status"], "fresh");
+        let missing =
+            super::eval_read_trace(&project.base, &repo, &json!({"file": "src/nope.rs"})).unwrap();
+        assert_eq!(missing["status"], "not_traced_yet");
 
         // A file listed in `files` but absent from `body` must not inherit another file's note.
         let id3 = "T-9106";
@@ -618,7 +814,7 @@ mod tests {
         save_tasks(&project.base, &[t1, t2, t3]).unwrap();
         fs::write("src/b.rs", "b fresh").unwrap();
         project.commit();
-        let _ = fs::remove_file(project.base.join("outline_cache.yaml"));
+        let _ = fs::remove_file(project.base.join(super::TRACE_INDEX_FILE));
         project
             .write(json!({
                 "task_id": id3,

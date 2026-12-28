@@ -51,6 +51,10 @@ pub(super) fn eval_blackboard_tool_in_with_role(
     if matches!(tool, "read_exploration" | "write_exploration") {
         return eval_exploration_tool_in(dir, tool, arguments);
     }
+    if tool == "read_trace" {
+        let project = std::env::current_dir().context("Unable to read current directory")?;
+        return crate::infra::harness::agents::outline::eval_read_trace(dir, &project, arguments);
+    }
     if matches!(tool, "read_fix" | "write_fix") {
         return eval_fix_tool_in(dir, tool, arguments);
     }

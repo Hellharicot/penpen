@@ -200,6 +200,7 @@ pub enum TestFlag {
     RedundantVariant,
     PreexistingGuard,
     DefensiveBoilerplate,
+    HeavySetup,
 }
 
 impl TestFlag {
@@ -209,8 +210,9 @@ impl TestFlag {
             "redundant_variant" => Ok(Self::RedundantVariant),
             "preexisting_guard" => Ok(Self::PreexistingGuard),
             "defensive_boilerplate" => Ok(Self::DefensiveBoilerplate),
+            "heavy_setup" => Ok(Self::HeavySetup),
             other => anyhow::bail!(
-                "Invalid test flag `{other}` (expected layer_mirror | redundant_variant | preexisting_guard | defensive_boilerplate)"
+                "Invalid test flag `{other}` (expected layer_mirror | redundant_variant | preexisting_guard | defensive_boilerplate | heavy_setup)"
             ),
         }
     }
@@ -221,6 +223,7 @@ impl TestFlag {
             Self::RedundantVariant => "redundant_variant",
             Self::PreexistingGuard => "preexisting_guard",
             Self::DefensiveBoilerplate => "defensive_boilerplate",
+            Self::HeavySetup => "heavy_setup",
         }
     }
 }

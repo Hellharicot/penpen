@@ -12,6 +12,48 @@ pub const DEFAULT_MAX_ROUNDS_BEFORE_NUDGE: usize = 0;
 pub const DEFAULT_ACTIVITY_LOG: bool = false;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const DEFAULT_MAX_COMMAND_LENGTH: usize = 500;
+pub const DEFAULT_TEST_RATIO_TARGET: f64 = 1.0;
+pub const DEFAULT_TEST_RATIO_MAX: f64 = 1.5;
+
+/// User-configurable test-to-production line ratio targets used by `PenTrim`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TestRatioSettings {
+    /// Target test-to-production line ratio (e.g. `1.0`). `0.0` omits the target.
+    pub ratio_target: f64,
+    /// Upper tolerance for the test-to-production line ratio (e.g. `1.5`). `0.0` omits the ceiling.
+    pub ratio_max: f64,
+}
+
+impl Default for TestRatioSettings {
+    fn default() -> Self {
+        Self {
+            ratio_target: DEFAULT_TEST_RATIO_TARGET,
+            ratio_max: DEFAULT_TEST_RATIO_MAX,
+        }
+    }
+}
+
+impl TestRatioSettings {
+    pub fn check(&self) -> Result<()> {
+        for (name, value) in [
+            ("code.tests.ratio_target", self.ratio_target),
+            ("code.tests.ratio_max", self.ratio_max),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                bail!("`{name}` must be a finite number >= 0");
+            }
+        }
+        if self.ratio_target > 0.0 && self.ratio_max > 0.0 && self.ratio_max < self.ratio_target {
+            bail!(
+                "`code.tests.ratio_max` ({}) must be >= `code.tests.ratio_target` ({})",
+                self.ratio_max,
+                self.ratio_target
+            );
+        }
+        Ok(())
+    }
+}
 
 /// A program that understands the code, started when an agent first needs it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -182,6 +224,7 @@ pub struct AgentSettings {
     pub compress_threshold: Option<usize>,
     pub compress_keep_last: Option<usize>,
     pub compress_merge: Option<bool>,
+    pub keep_last_turns: Option<usize>,
     pub max_rounds_before_nudge: Option<usize>,
 }
 
@@ -231,6 +274,10 @@ pub struct HarnessSettings {
     pub language_server_timeout_secs: u64,
     /// Rounds per invocation before sending a wrap-up nudge (`0` disables the nudge).
     pub max_rounds_before_nudge: usize,
+    /// Tool-output masking window for CODE agents (`0` disables masking). Overrides `tools.keep_last_turns`.
+    pub keep_last_turns: Option<usize>,
+    /// Test-to-production line ratio targets shared with `PenTrim`.
+    pub tests: TestRatioSettings,
     pub activity_log: bool,
     pub activity_log_max_lines: usize,
     /// Longest command line the harness accepts, in characters.
@@ -274,6 +321,16 @@ impl HarnessSettings {
             .get(role)
             .and_then(|v| v.max_rounds_before_nudge)
             .unwrap_or(self.max_rounds_before_nudge)
+    }
+
+    /// Tool-output masking window for an internal CODE agent (`code.agents.<role>.keep_last_turns`,
+    /// else `code.keep_last_turns`, else `fallback` from `tools.keep_last_turns`). `0` disables masking.
+    pub fn keep_last_turns_for(&self, role: &str, fallback: usize) -> usize {
+        self.agents
+            .get(role)
+            .and_then(|v| v.keep_last_turns)
+            .or(self.keep_last_turns)
+            .unwrap_or(fallback)
     }
 
     /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
@@ -322,6 +379,8 @@ impl Default for HarnessSettings {
             language_servers: vec![],
             language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
             max_rounds_before_nudge: DEFAULT_MAX_ROUNDS_BEFORE_NUDGE,
+            keep_last_turns: None,
+            tests: TestRatioSettings::default(),
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
             max_command_length: DEFAULT_MAX_COMMAND_LENGTH,

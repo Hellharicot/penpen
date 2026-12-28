@@ -223,6 +223,71 @@ fn durable_explorations_survive_clear_and_respect_include_durable() {
 }
 
 #[test]
+fn build_lane_reads_plan_explorations_and_rejects_traversal() {
+    let dir = temp_harness_dir("build-plan-explorations");
+    let plan_dir = crate::infra::harness::board::folders::plan_explorations_dir(&dir);
+    fs::create_dir_all(&plan_dir).unwrap();
+    fs::write(
+        plan_dir.join("explorations-1.md"),
+        "# Plan note\nplan detail\n",
+    )
+    .unwrap();
+    // Shadow with an ephemeral note of the same name.
+    eval_blackboard_tool_in(
+        &dir,
+        "write_exploration",
+        &json!({"name": "explorations-1", "body": "ephemeral note"}),
+    )
+    .unwrap();
+
+    let prev_lane = crate::infra::harness::lane::current();
+    crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Build);
+    let build_list =
+        eval_blackboard_tool_in(&dir, "read_exploration", &json!({"list_only": true})).unwrap();
+    let plan_note = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": "plan/explorations-1"}),
+    )
+    .unwrap();
+    let win_abs = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": r"C:\outside\secret"}),
+    );
+    let plan_traversal =
+        eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "plan/../secret"}));
+    let bad_write = eval_blackboard_tool_in(
+        &dir,
+        "write_exploration",
+        &json!({"name": "plan/shadow", "body": "nope"}),
+    );
+    let auto =
+        eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "next"})).unwrap();
+    crate::infra::harness::lane::set_current_for_test(prev_lane);
+
+    let files = build_list["files"].as_array().unwrap();
+    assert!(
+        files.iter().any(|v| v == "plan/explorations-1.md"),
+        "{build_list}"
+    );
+    assert_eq!(plan_note["file"], "explorations/plan/explorations-1.md");
+    assert_eq!(plan_note["durable"], false);
+    assert!(
+        plan_note["content"]
+            .as_str()
+            .unwrap()
+            .contains("plan detail")
+    );
+    assert!(win_abs.is_err(), "windows absolute path must be rejected");
+    assert!(plan_traversal.is_err(), "plan traversal must be rejected");
+    assert!(bad_write.is_err(), "writes to plan/ must be rejected");
+    assert_eq!(auto["file"], "explorations/explorations-2.md");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "test scenario kept intact for readability"

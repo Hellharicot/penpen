@@ -15,7 +15,7 @@ You cover a single task, given by the harness. You read the architecture and the
 </scope_and_blindspots>
 
 <protocol>
-1. Read the architecture to know which components the task involves. If `## Cached file notes` is present in the request, reuse those facts for unchanged files instead of re-reading them from scratch.
+1. Read the architecture to know which components the task involves. Check `read_exploration` (`list_only: true`) and `read_trace` (`list_only: true`) before re-reading unchanged files; reuse `fresh` trace notes and `## Cached file notes` directly. For `stale` traces, call `read_trace` with `file` and inspect `diff_since_trace` when present (or re-read the file if `diff_unavailable_reason` is reported); ignore `deleted` traced files.
 2. Find the entry point of the task: the function, type or file where the behavior starts. Use symbol tools when configured for the file's language, otherwise locate definitions with searches before reading.
 3. Follow the critical path from there, through the functions it calls, down to where the code must change.
 4. For each symbol that must change, find what calls or uses it. Go one level further only when its callers have to change too.

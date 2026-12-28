@@ -1,0 +1,12 @@
+name: read_trace
+description: "Reads the harness trace index (`traces/index.yaml`) produced by previous `write_outline` calls. With `list_only: true` and no `file`, returns every traced file with `task_id`, `commit`, and freshness `status` (`fresh`, `stale`, or `deleted`). With `file`, returns the stored trace note, its freshness `status`, and when `stale`, a compact `diff_since_trace` showing only what changed since the recorded commit so unchanged areas do not need to be re-read."
+parameters:
+  type: object
+  properties:
+    file:
+      type: string
+      description: Repo-relative file path to inspect in the trace index.
+    list_only:
+      type: boolean
+      description: When true and `file` is omitted, returns the lightweight index of traced files with freshness metadata.
+  required: []

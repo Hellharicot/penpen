@@ -213,16 +213,25 @@ pub(super) fn build_subagent_completion_data(
     messages: &[Message],
     functions: &[FunctionDeclaration],
 ) -> ChatCompletionsData {
-    let (stream, temperature, top_p) = {
+    let (stream, temperature, top_p, pilot) = {
         let cfg = config.conversation.read();
+        let state = dev_state(&cfg);
         (
             cfg.settings.run.read().stream,
-            dev_state(&cfg).pilot_temperature,
-            dev_state(&cfg).pilot_top_p,
+            state.pilot_temperature,
+            state.pilot_top_p,
+            state.pilot.clone(),
         )
     };
     let mut masked = messages.to_vec();
-    let keep = config.settings.tools.read().tool_output_mask_keep_last;
+    let fallback = config.settings.tools.read().tool_output_mask_keep_last;
+    let keep = {
+        let harness = config.settings.harness.read();
+        pilot.as_deref().map_or_else(
+            || harness.keep_last_turns.unwrap_or(fallback),
+            |role| harness.keep_last_turns_for(role, fallback),
+        )
+    };
     crate::domain::session::messages::mask_old_tool_outputs(&mut masked, keep);
     ChatCompletionsData {
         messages: masked,

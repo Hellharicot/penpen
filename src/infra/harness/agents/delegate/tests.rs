@@ -736,6 +736,83 @@ fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
     );
 }
 
+#[test]
+fn build_subagent_completion_data_respects_per_agent_keep_last_turns() {
+    use crate::domain::client::{MessageContentToolCalls, ToolCall, ToolResult};
+    use crate::domain::config::settings::AgentSettings;
+
+    let mut messages: Vec<Message> = Vec::new();
+    for i in 0..8 {
+        messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text(format!("q {i}")),
+        ));
+        let output = serde_json::Value::String(format!("out {i} {}", "x".repeat(120)));
+        let call = ToolCall::new(format!("t_{i}"), serde_json::json!({}), None);
+        messages.push(Message::new(
+            MessageRole::Tool,
+            MessageContent::ToolCalls(MessageContentToolCalls::new(
+                vec![ToolResult::new(call, output)],
+                String::new(),
+            )),
+        ));
+    }
+
+    let config = AppContext::default();
+    config.settings.tools.write().tool_output_mask_keep_last = 2;
+    {
+        let mut harness = config.settings.harness.write();
+        harness.keep_last_turns = Some(0);
+        harness.agents.insert(
+            "PenDev".to_string(),
+            AgentSettings {
+                keep_last_turns: Some(6),
+                ..Default::default()
+            },
+        );
+    }
+
+    // Harness-level 0 disables masking for roles without an override.
+    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenTrace");
+    let trace_data = build_subagent_completion_data(&config, &messages, &[]);
+    let trace_masked = trace_data
+        .messages
+        .iter()
+        .filter(|m| m.role == MessageRole::Tool)
+        .filter(|m| match &m.content {
+            MessageContent::ToolCalls(tc) => tc.tool_results[0]
+                .output
+                .as_str()
+                .is_some_and(|s| s.starts_with("[MASKED: output of ")),
+            _ => false,
+        })
+        .count();
+    assert_eq!(
+        trace_masked, 0,
+        "harness keep_last_turns=0 disables masking"
+    );
+
+    // Per-agent override takes precedence over harness-level setting.
+    crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenDev");
+    let dev_data = build_subagent_completion_data(&config, &messages, &[]);
+    let dev_masked = dev_data
+        .messages
+        .iter()
+        .filter(|m| m.role == MessageRole::Tool)
+        .filter(|m| match &m.content {
+            MessageContent::ToolCalls(tc) => tc.tool_results[0]
+                .output
+                .as_str()
+                .is_some_and(|s| s.starts_with("[MASKED: output of ")),
+            _ => false,
+        })
+        .count();
+    assert_eq!(
+        dev_masked, 2,
+        "agent keep_last_turns=6 masks oldest 2 turns"
+    );
+}
+
 #[derive(Debug)]
 struct FixedSummaryClient {
     model: Model,

@@ -35,6 +35,7 @@ For each distinct test function added or modified in the diff, compare it agains
    - `redundant_variant`: exercises a minor input variation of a contract/branch already covered by another test in this diff.
    - `preexisting_guard`: checks behavior that predates the production changes in this diff, even when an `OBJ-x` cites it as unchanged.
    - `defensive_boilerplate`: repeats assertions on untouched unrelated state alongside the primary behavior under test.
+   - `heavy_setup`: duplicates lengthy setup or fixture construction that already exists in a helper or sibling test in this file.
 </classification>
 
 <output_contract>

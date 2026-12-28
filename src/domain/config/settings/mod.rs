@@ -24,5 +24,5 @@ pub use self::display::{
 pub use self::harness::{AgentSettings, MergeAfter};
 pub use self::harness::{
     AskBefore, AuditMode, CodePane, CommitSignature, HARNESS_AGENT_ROLES, HarnessLimits,
-    HarnessSettings, History, LanguageServerConfig,
+    HarnessSettings, History, LanguageServerConfig, TestRatioSettings,
 };
