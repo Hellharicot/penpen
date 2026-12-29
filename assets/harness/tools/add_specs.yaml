@@ -1,0 +1,37 @@
+name: add_specs
+description: Add multiple numbered objectives (OBJ-1, OBJ-2, ...) to specs.yaml in one atomic write, assigning IDs in order. Prefer this over repeated add_spec calls when creating several objectives at once.
+parameters:
+  type: object
+  properties:
+    specs:
+      type: array
+      description: Objectives to append, in order.
+      items:
+        type: object
+        properties:
+          title:
+            type: string
+            description: Short label (a few words).
+          given:
+            type: string
+            description: Precondition / initial state.
+          when:
+            type: string
+            description: Action or trigger.
+          then:
+            type: string
+            description: Observable outcome / acceptance criterion.
+          examples:
+            type: array
+            items:
+              type: string
+            description: Concrete examples when the criterion is subtle (optional).
+          covers:
+            type: array
+            items:
+              type: string
+            description: Keys, modes, or states covered (optional).
+        required: [title, given, when, then]
+        additionalProperties: false
+  required: [specs]
+  additionalProperties: false

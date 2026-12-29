@@ -49,8 +49,7 @@ fn build_pane_extra_lines(
     } else if let Some((phase, since)) = buf.live_stream_status() {
         Some((phase.to_string(), since))
     } else {
-        buf.active_tool()
-            .map(|(tool_name, since)| (format!("Running {tool_name}"), since))
+        format_active_tools(&buf.active_tools())
     };
     if let Some((msg, since)) = live_activity {
         let elapsed = since.elapsed();
@@ -151,4 +150,73 @@ pub(super) fn draw_circuit_pane(
         inner.width
     };
     Rect::new(inner.x, inner.y, selectable_w, inner.height)
+}
+
+/// Formats active tool calls for the live spinner line.
+/// A single active tool keeps `Running <name>`; concurrent calls are grouped with counts
+/// and use the earliest start time so the elapsed timer tracks the longest-running call.
+pub(crate) fn format_active_tools(active: &[(&str, Instant)]) -> Option<(String, Instant)> {
+    match active {
+        [] => None,
+        [(name, since)] => Some((format!("Running {name}"), *since)),
+        _ => {
+            let mut earliest = active[0].1;
+            let mut counts: Vec<(&str, usize)> = Vec::new();
+            for &(name, since) in active {
+                if since < earliest {
+                    earliest = since;
+                }
+                if let Some((_, count)) = counts.iter_mut().find(|(n, _)| *n == name) {
+                    *count += 1;
+                } else {
+                    counts.push((name, 1));
+                }
+            }
+            let summary = counts
+                .into_iter()
+                .map(|(name, count)| {
+                    if count > 1 {
+                        format!("{name} ×{count}")
+                    } else {
+                        name.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some((format!("{} running: {summary}", active.len()), earliest))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_active_tools;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn format_active_tools_groups_parallel_runs_and_uses_earliest_start() {
+        let base = Instant::now();
+        let later = base + Duration::from_secs(5);
+        assert!(format_active_tools(&[]).is_none());
+        assert_eq!(
+            format_active_tools(&[("run_read", later)]),
+            Some(("Running run_read".to_string(), later))
+        );
+        assert_eq!(
+            format_active_tools(&[
+                ("ask_pensearch", later),
+                ("ask_pensearch", base),
+                ("ask_pensearch", later),
+            ]),
+            Some(("3 running: ask_pensearch ×3".to_string(), base))
+        );
+        assert_eq!(
+            format_active_tools(&[
+                ("run_read", later),
+                ("ask_pensearch", base),
+                ("run_read", later),
+            ]),
+            Some(("3 running: run_read ×2, ask_pensearch".to_string(), base))
+        );
+    }
 }

@@ -41,7 +41,21 @@ pub fn set_subject(subject: &str) {
     SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane] = subject.to_string();
 }
 
+// Per-task subject override used by speculative sub-tasks running concurrently on the same lane,
+// so their activity rows attribute to the traced task without overwriting the lane's shared subject.
+tokio::task_local! {
+    static SUBJECT_OVERRIDE: String;
+}
+
+/// Runs `fut` with `subject` stamped on every activity row logged inside this async task.
+pub async fn with_subject<F: std::future::Future>(subject: String, fut: F) -> F::Output {
+    SUBJECT_OVERRIDE.scope(subject, fut).await
+}
+
 pub fn current_subject() -> String {
+    if let Ok(subject) = SUBJECT_OVERRIDE.try_with(Clone::clone) {
+        return subject;
+    }
     let lane = crate::infra::harness::lane::current().index();
     SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane].clone()
 }
@@ -737,5 +751,17 @@ mod tests {
 
         let _ = fs::remove_dir_all(&project);
         let _ = fs::remove_dir_all(&archive);
+    }
+
+    #[tokio::test]
+    async fn with_subject_overrides_only_current_task() {
+        super::set_subject("D-1/T-1");
+        let (speculative, shared) = tokio::join!(
+            super::with_subject("D-1/T-2".to_string(), async { super::current_subject() }),
+            async { super::current_subject() }
+        );
+        assert_eq!(speculative, "D-1/T-2");
+        assert_eq!(shared, "D-1/T-1");
+        assert_eq!(super::current_subject(), "D-1/T-1");
     }
 }

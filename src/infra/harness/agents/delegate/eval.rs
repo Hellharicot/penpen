@@ -142,7 +142,7 @@ async fn outline_task(
         return Ok(Some(closed));
     }
     loop {
-        let task = write_outline(config, &dir, task_id, abort_signal).await?;
+        let task = write_outline(config, &dir, task_id, false, abort_signal).await?;
         let signal = abort_signal.clone();
         let closed = close_if_already_done(&config.settings, &dir, &task, signal).await?;
         if closed.is_some() || is_outlined_in(&project, &task) {
@@ -152,8 +152,9 @@ async fn outline_task(
 }
 
 /// Traces `task_id` speculatively while the previous task is coded. Never runs the task's
-/// oracle or edits the worktree; discards the outline if any worktree write occurred while
-/// tracing so saved blob hashes always match the snapshot PenTrace read.
+/// oracle or edits the worktree; discards the outline only if a global write or a write to one
+/// of its snapshotted files occurred while tracing so saved blob hashes always match what
+/// PenTrace read.
 pub async fn speculate_outline(
     config: &AppContext,
     task_id: &str,
@@ -168,9 +169,20 @@ pub async fn speculate_outline(
     {
         return Ok(());
     }
+    let subject = format!("{}/{}", task.deliverable, task.id);
     let gen_before = crate::infra::harness::board::lock::worktree_gen();
-    let _ = write_outline(config, &dir, task_id, &Some(abort_signal)).await?;
-    if crate::infra::harness::board::lock::worktree_gen() != gen_before {
+    let traced = crate::infra::harness::logs::activity::with_subject(
+        subject,
+        write_outline(config, &dir, task_id, true, &Some(abort_signal)),
+    )
+    .await?;
+    let paths: Vec<&str> = traced
+        .run
+        .outline
+        .as_ref()
+        .map(|outline| outline.blobs.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    if crate::infra::harness::board::lock::worktree_changed_since(gen_before, paths) {
         invalidate_outline(&dir, task_id)?;
     }
     Ok(())
@@ -180,6 +192,7 @@ async fn write_outline(
     config: &AppContext,
     dir: &Path,
     task_id: &str,
+    speculative: bool,
     abort_signal: &Option<AbortSignal>,
 ) -> Result<BacklogTask> {
     let mut task = validate_dispatch_task(dir, task_id)?;
@@ -187,7 +200,11 @@ async fn write_outline(
     if is_outlined_in(&project, &task) {
         return Ok(task);
     }
-    say!(Next, "PenTrace traces the scope of {task_id}");
+    if speculative {
+        say!(Next, "PenTrace speculatively traces {task_id}");
+    } else {
+        say!(Next, "PenTrace traces the scope of {task_id}");
+    }
     let session_name = format!("outliner-{task_id}");
     let run = crate::infra::harness::board::run::deliverable_run(dir, &task.deliverable)?;
     let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan)

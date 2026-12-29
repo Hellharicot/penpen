@@ -7,6 +7,90 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::fs::read_to_string;
 
+struct ParsedSpec {
+    title: String,
+    given: String,
+    when: String,
+    then: String,
+    examples: Vec<String>,
+    covers: Vec<String>,
+}
+
+impl ParsedSpec {
+    fn as_new_spec(&self) -> crate::infra::harness::board::specs::NewSpec<'_> {
+        crate::infra::harness::board::specs::NewSpec {
+            title: &self.title,
+            given: &self.given,
+            when: &self.when,
+            then: &self.then,
+            examples: &self.examples,
+            covers: &self.covers,
+        }
+    }
+}
+
+fn parse_spec_batch_item(tool: &str, idx: usize, item: &Value) -> Result<ParsedSpec> {
+    let obj = item
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("Parameter `specs[{idx}]` for {tool} must be an object"))?;
+    for key in obj.keys() {
+        if !matches!(
+            key.as_str(),
+            "title" | "given" | "when" | "then" | "examples" | "covers"
+        ) {
+            bail!("Unknown field `specs[{idx}].{key}` for {tool}");
+        }
+    }
+    let ctx = format!("{tool} specs[{idx}]");
+    Ok(ParsedSpec {
+        title: req_spec_str(obj, tool, idx, "title")?,
+        given: req_spec_str(obj, tool, idx, "given")?,
+        when: req_spec_str(obj, tool, idx, "when")?,
+        then: req_spec_str(obj, tool, idx, "then")?,
+        examples: opt_strict_str_vec_arg(item, &ctx, "examples")?.unwrap_or_default(),
+        covers: opt_strict_str_vec_arg(item, &ctx, "covers")?.unwrap_or_default(),
+    })
+}
+
+fn req_spec_str(
+    obj: &serde_json::Map<String, Value>,
+    tool: &str,
+    idx: usize,
+    name: &str,
+) -> Result<String> {
+    obj.get(name)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            anyhow::anyhow!("Missing required parameter `specs[{idx}].{name}` for {tool}")
+        })
+}
+
+fn eval_add_specs(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    let raw_items = arguments
+        .get("specs")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `specs` for {tool}"))?;
+    if raw_items.is_empty() {
+        bail!("Parameter `specs` for {tool} must contain at least one objective");
+    }
+    let parsed = raw_items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| parse_spec_batch_item(tool, idx, item))
+        .collect::<Result<Vec<_>>>()?;
+    let refs: Vec<crate::infra::harness::board::specs::NewSpec<'_>> =
+        parsed.iter().map(ParsedSpec::as_new_spec).collect();
+    let ids = crate::infra::harness::board::specs::add_specs(dir, &refs)?;
+    Ok(json!({
+        "tool": tool,
+        "file": crate::infra::harness::board::specs::SPECS_FILE,
+        "ids": ids,
+        "status": "added"
+    }))
+}
+
 pub(super) fn eval_specs_tool_in(
     dir: &std::path::Path,
     tool: &str,
@@ -62,6 +146,7 @@ pub(super) fn eval_specs_tool_in(
             )?;
             Ok(json!({"tool": tool, "file": hs::SPECS_FILE, "id": id, "status": "added"}))
         }
+        "add_specs" => eval_add_specs(dir, tool, arguments),
         "update_spec" => {
             let id = str_arg("id")?;
             let opt_list_arg = |name: &str| arguments.get(name)?.as_array().map(|_| list_arg(name));

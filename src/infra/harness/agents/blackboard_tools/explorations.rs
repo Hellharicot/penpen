@@ -213,12 +213,13 @@ pub(super) fn eval_exploration_tool_in(
         Some((shelf, rest)) => (vec![shelf], rest, None),
         None => (shelves(&actor, dir), name.to_string(), durable),
     };
-    if !is_plain_component(&name) {
+    let name = name.strip_suffix(".md").unwrap_or(&name);
+    if name.ends_with(".md") || !is_plain_component(name) {
         bail!(
-            "Invalid `name` for {tool}: must be a plain file name without path separators or `..`"
+            "Invalid `name` for {tool}: must be a plain file name without path separators, `..`, or repeated `.md` suffixes"
         );
     }
-    read_single_exploration(&project, &searched, &name, durable)
+    read_single_exploration(&project, &searched, name, durable)
 }
 
 fn list_md_files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {

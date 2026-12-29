@@ -27,16 +27,66 @@ pub static EXPLORATIONS: ReentrantMutex<()> = ReentrantMutex::new(());
 /// Async so a lane can hold it across an awaited tool without blocking its runtime thread.
 pub static WORKTREE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
-/// Monotonic counter incremented whenever a mutating tool or Git operation writes the worktree.
-/// Speculative traces check this counter across their run to discard inconsistent snapshots.
-static WORKTREE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub fn worktree_gen() -> u64 {
-    WORKTREE_GEN.load(std::sync::atomic::Ordering::SeqCst)
+/// Monotonic write log tracking worktree mutations globally and per normalized relative path.
+/// Speculative traces compare their start generation against only the files they snapshotted
+/// (plus unattributed global writes such as `run_write` or Git operations), so disjoint edits
+/// do not discard unrelated speculative outlines.
+#[derive(Default)]
+struct WorktreeWrites {
+    seq: u64,
+    global_seq: u64,
+    file_seqs: std::collections::HashMap<String, u64>,
 }
 
+static WORKTREE_WRITES: std::sync::LazyLock<parking_lot::Mutex<WorktreeWrites>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn normalize_worktree_path(path: &str) -> String {
+    let replaced = path.replace('\\', "/");
+    replaced
+        .strip_prefix("./")
+        .unwrap_or(&replaced)
+        .trim_start_matches('/')
+        .to_string()
+}
+
+pub fn worktree_gen() -> u64 {
+    WORKTREE_WRITES.lock().seq
+}
+
+/// Records an unattributed worktree write (e.g. `run_write` or Git operations).
 pub fn note_worktree_write() {
-    WORKTREE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let mut state = WORKTREE_WRITES.lock();
+    state.seq += 1;
+    state.global_seq = state.seq;
+}
+
+/// Records writes scoped to the given project-relative paths.
+pub fn note_worktree_file_writes<'a>(paths: impl IntoIterator<Item = &'a str>) {
+    let mut state = WORKTREE_WRITES.lock();
+    state.seq += 1;
+    let seq = state.seq;
+    for path in paths {
+        let key = normalize_worktree_path(path);
+        if !key.is_empty() {
+            state.file_seqs.insert(key, seq);
+        }
+    }
+}
+
+/// Returns whether a global write or a write to any path in `paths` occurred after `gen_before`.
+pub fn worktree_changed_since<'a>(
+    gen_before: u64,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let state = WORKTREE_WRITES.lock();
+    if state.global_seq > gen_before {
+        return true;
+    }
+    paths.into_iter().any(|path| {
+        let key = normalize_worktree_path(path);
+        state.file_seqs.get(&key).is_some_and(|&s| s > gen_before)
+    })
 }
 
 pub fn hold(lock: &'static ReentrantMutex<()>) -> Guard {
@@ -106,5 +156,26 @@ mod tests {
         assert_eq!(runs["T-1"].history.len(), 50);
         assert_eq!(runs["T-2"].history.len(), 50);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn worktree_invalidation_tracks_files_and_global_writes() {
+        let start = super::worktree_gen();
+        super::note_worktree_file_writes(["./src/disjoint_a.rs"]);
+        assert!(!super::worktree_changed_since(start, ["src/other_b.rs"]));
+        assert!(super::worktree_changed_since(start, ["src/disjoint_a.rs"]));
+        assert!(super::worktree_changed_since(start, ["src\\disjoint_a.rs"]));
+
+        let after_file = super::worktree_gen();
+        assert!(!super::worktree_changed_since(
+            after_file,
+            ["src/disjoint_a.rs"]
+        ));
+
+        super::note_worktree_write();
+        assert!(super::worktree_changed_since(
+            after_file,
+            ["src/untouched.rs"]
+        ));
     }
 }

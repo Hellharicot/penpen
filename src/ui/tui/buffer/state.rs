@@ -176,18 +176,21 @@ impl CircuitBuffer {
         }
     }
 
-    /// Returns the innermost currently running tool call `(name, started_at)`, if any.
-    pub fn active_tool(&self) -> Option<(&str, Instant)> {
-        self.entries.iter().rev().find_map(|entry| match entry {
-            Entry::ToolCall {
-                name,
-                started_at,
-                duration: None,
-                historical: false,
-                ..
-            } => Some((name.as_str(), *started_at)),
-            _ => None,
-        })
+    /// Returns all currently running non-historical tool calls `(name, started_at)` in start order.
+    pub fn active_tools(&self) -> Vec<(&str, Instant)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::ToolCall {
+                    name,
+                    started_at,
+                    duration: None,
+                    historical: false,
+                    ..
+                } => Some((name.as_str(), *started_at)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns live streaming phase label and start time when a reply is actively streaming.

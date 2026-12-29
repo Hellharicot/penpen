@@ -76,10 +76,11 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 62] = [
+pub const HARNESS_TOOLS: [&str; 63] = [
     "read_spec",
     "read_specs",
     "add_spec",
+    "add_specs",
     "update_spec",
     "remove_spec",
     "read_audit",
@@ -147,6 +148,7 @@ harness_asset!(TOOL_READ_DELIVERABLE, "tools/read_deliverable.yaml");
 harness_asset!(TOOL_READ_SPEC, "tools/read_spec.yaml");
 harness_asset!(TOOL_READ_SPECS, "tools/read_specs.yaml");
 harness_asset!(TOOL_ADD_SPEC, "tools/add_spec.yaml");
+harness_asset!(TOOL_ADD_SPECS, "tools/add_specs.yaml");
 harness_asset!(TOOL_UPDATE_SPEC, "tools/update_spec.yaml");
 harness_asset!(TOOL_REMOVE_SPEC, "tools/remove_spec.yaml");
 harness_asset!(TOOL_READ_AUDIT, "tools/read_audit.yaml");
@@ -209,6 +211,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "read_spec" => Some(TOOL_READ_SPEC),
         "read_specs" => Some(TOOL_READ_SPECS),
         "add_spec" => Some(TOOL_ADD_SPEC),
+        "add_specs" => Some(TOOL_ADD_SPECS),
         "update_spec" => Some(TOOL_UPDATE_SPEC),
         "remove_spec" => Some(TOOL_REMOVE_SPEC),
         "read_audit" => Some(TOOL_READ_AUDIT),
@@ -291,6 +294,7 @@ const SPECIFIER_TOOLS: &[&str] = &[
     "read_spec",
     "read_specs",
     "add_spec",
+    "add_specs",
     "update_spec",
     "remove_spec",
     "finish_specs",
@@ -535,6 +539,7 @@ mod tests {
                 ],
             ),
             ("add_spec", &["PenSpecs"]),
+            ("add_specs", &["PenSpecs"]),
             ("update_spec", &["PenSpecs"]),
             ("remove_spec", &["PenSpecs"]),
             ("finish_specs", &["PenSpecs"]),
@@ -747,7 +752,7 @@ mod tests {
         }
         assert!(!harness_role_tool_cap("PenDev").contains(&"read_tasks"));
         assert!(!harness_role_tool_cap("PenFix").contains(&"read_tasks"));
-        for tool in ["add_spec", "update_spec", "remove_spec"] {
+        for tool in ["add_spec", "add_specs", "update_spec", "remove_spec"] {
             for role in HARNESS_ROLES {
                 let has = harness_role_tool_cap(role).contains(&tool);
                 assert_eq!(has, role == "PenSpecs", "{tool} for {role}");

@@ -327,7 +327,13 @@ fn tracks_reply_and_tool_elapsed_durations() {
         name: "run_read".into(),
         detail: "ls".into(),
     });
-    assert_eq!(buf.active_tool().map(|(n, _)| n), Some("run_read"));
+    assert_eq!(
+        buf.active_tools()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>(),
+        vec!["run_read"]
+    );
     let palette = Palette::default();
     let running_lines: Vec<String> = buf
         .render_lines(60, 40, &palette, true, true)
@@ -347,8 +353,21 @@ fn tracks_reply_and_tool_elapsed_durations() {
         "{running_lines:?}"
     );
 
+    buf.push_message(Message::ToolCall {
+        name: "ask_pensearch".into(),
+        detail: "q".into(),
+    });
+    assert_eq!(
+        buf.active_tools()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>(),
+        vec!["run_read", "ask_pensearch"]
+    );
     buf.tool_end();
-    assert!(buf.active_tool().is_none());
+
+    buf.tool_end();
+    assert!(buf.active_tools().is_empty());
     let done_lines: Vec<String> = buf
         .render_lines(60, 40, &palette, true, true)
         .iter()

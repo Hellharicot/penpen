@@ -114,7 +114,7 @@ impl NativeTools for HarnessTools {
             )
         } else {
             let guard = crate::infra::harness::board::lock::WORKTREE.write().await;
-            if call.name != "run_oracle" {
+            if call.name == "run_write" {
                 crate::infra::harness::board::lock::note_worktree_write();
             }
             (None, Some(guard))

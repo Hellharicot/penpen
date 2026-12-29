@@ -56,6 +56,8 @@ fn commit_working_tree(
             args.push(path.as_str());
         }
     }
+    // Invalidate speculative traces whenever a Git commit advances HEAD / runs hooks.
+    crate::infra::harness::board::lock::note_worktree_write();
     let (ok, _, stderr) = git(&args)?;
     if !ok {
         bail!("Automatic commit `{subject}` failed: {stderr}");

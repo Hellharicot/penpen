@@ -31,7 +31,7 @@ fn current_deliverable_yaml(dir: &Path) -> Result<Option<(String, String)>> {
 /// The document that a tool replaces or changes.
 fn written_by(tool: &str) -> Option<&'static str> {
     match tool {
-        "add_spec" | "update_spec" | "remove_spec" => Some("specs.yaml"),
+        "add_spec" | "add_specs" | "update_spec" | "remove_spec" => Some("specs.yaml"),
         "write_audit" => Some("audit.md"),
         "write_architecture" => Some("architecture.md"),
         // Otherwise what the backlogger writes would pass for a change of the user.

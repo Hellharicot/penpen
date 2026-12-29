@@ -98,6 +98,15 @@ pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
+pub struct NewSpec<'a> {
+    pub title: &'a str,
+    pub given: &'a str,
+    pub when: &'a str,
+    pub then: &'a str,
+    pub examples: &'a [String],
+    pub covers: &'a [String],
+}
+
 pub fn add_spec(
     dir: &Path,
     title: &str,
@@ -107,21 +116,44 @@ pub fn add_spec(
     examples: &[String],
     covers: &[String],
 ) -> Result<String> {
+    let ids = add_specs(
+        dir,
+        &[NewSpec {
+            title,
+            given,
+            when,
+            then,
+            examples,
+            covers,
+        }],
+    )?;
+    Ok(ids.into_iter().next().expect("one spec inserted"))
+}
+
+/// Appends several objectives under one lock and atomic write, assigning sequential `OBJ-N` ids.
+pub fn add_specs(dir: &Path, items: &[NewSpec<'_>]) -> Result<Vec<String>> {
+    if items.is_empty() {
+        bail!("`specs` must contain at least one objective");
+    }
     let _lock =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
     let mut specs = load_specs_yaml(dir)?;
-    let id = specs.allocate_id();
-    specs.objectives.push(SpecObjective {
-        id: id.clone(),
-        title: title.to_string(),
-        given: given.to_string(),
-        when: when.to_string(),
-        then: then.to_string(),
-        examples: examples.to_vec(),
-        covers: covers.to_vec(),
-    });
+    let mut ids = Vec::with_capacity(items.len());
+    for item in items {
+        let id = specs.allocate_id();
+        specs.objectives.push(SpecObjective {
+            id: id.clone(),
+            title: item.title.to_string(),
+            given: item.given.to_string(),
+            when: item.when.to_string(),
+            then: item.then.to_string(),
+            examples: item.examples.to_vec(),
+            covers: item.covers.to_vec(),
+        });
+        ids.push(id);
+    }
     persist_specs_yaml(dir, &specs)?;
-    Ok(id)
+    Ok(ids)
 }
 
 #[derive(Default)]

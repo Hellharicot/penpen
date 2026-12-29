@@ -32,7 +32,7 @@ pub(super) fn eval_blackboard_tool_in_with_role(
     }
     if matches!(
         tool,
-        "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec"
+        "read_spec" | "read_specs" | "add_spec" | "add_specs" | "update_spec" | "remove_spec"
     ) {
         return eval_specs_tool_in(dir, tool, arguments);
     }

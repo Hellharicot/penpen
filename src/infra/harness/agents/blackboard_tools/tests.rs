@@ -1106,3 +1106,87 @@ fn plan_reads_what_spec_explored_and_names_never_collide() {
     assert_eq!(super::shelves::next_file_name(&dir), "explorations-11.md");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn read_exploration_accepts_single_md_suffix_and_rejects_double_md() {
+    let dir = temp_harness_dir("read-exploration-md-suffix");
+    let written =
+        eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Note"})).unwrap();
+    let rel = written["file"].as_str().unwrap();
+    fs::write(dir.join(format!("{rel}.md")), "# Double").unwrap();
+    let with_md = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": "spec/explorations-1.md"}),
+    )
+    .unwrap();
+    let bare_md = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": "explorations-1.md"}),
+    )
+    .unwrap();
+    let double_md = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": "spec/explorations-1.md.md"}),
+    );
+    let only_md = eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "spec/.md"}));
+    assert_eq!(with_md["content"], "# Note");
+    assert_eq!(bare_md["content"], "# Note");
+    assert!(double_md.is_err());
+    assert!(only_md.is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn add_specs_appends_batch_with_sequential_ids() {
+    let dir = temp_harness_dir("add-specs-batch");
+    let added = eval_blackboard_tool_in(
+        &dir,
+        "add_specs",
+        &json!({
+            "specs": [
+                {
+                    "title": "First",
+                    "given": "g1",
+                    "when": "w1",
+                    "then": "t1",
+                    "examples": ["ex1"]
+                },
+                {
+                    "title": "Second",
+                    "given": "g2",
+                    "when": "w2",
+                    "then": "t2",
+                    "covers": ["c2"]
+                }
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(added["ids"], json!(["OBJ-1", "OBJ-2"]));
+    assert_eq!(added["status"], "added");
+    assert!(eval_blackboard_tool_in(&dir, "add_specs", &json!({"specs": []})).is_err());
+    assert!(
+        eval_blackboard_tool_in(
+            &dir,
+            "add_specs",
+            &json!({"specs": [{"title": "x", "given": "g", "when": "w", "then": "t", "extra": 1}]})
+        )
+        .is_err()
+    );
+    assert!(
+        eval_blackboard_tool_in(
+            &dir,
+            "add_specs",
+            &json!({"specs": [{"title": "x", "given": "g", "when": "w", "then": "t", "examples": ["ok", 7]}]})
+        )
+        .is_err()
+    );
+    let specs = crate::infra::harness::board::specs::read_specs(&dir).unwrap();
+    assert_eq!(specs.len(), 2);
+    assert_eq!(specs[0].examples, vec!["ex1"]);
+    assert_eq!(specs[1].covers, vec!["c2"]);
+    let _ = fs::remove_dir_all(&dir);
+}
