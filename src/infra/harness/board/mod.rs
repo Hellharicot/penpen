@@ -3,6 +3,7 @@
 pub mod attempts;
 pub mod backlog;
 pub mod copies;
+pub mod final_checks;
 pub mod folders;
 pub mod inbox;
 pub mod increments;

@@ -12,10 +12,10 @@ pub use self::deliverables::{
     accept_after_review, allocate_deliverable_id, approve_deliverable, backup_integration,
     building_deliverable, clear_defects, deliverable_run, final_defects, final_rejections,
     finish_deliverable, finish_without_review, integrated, load_deliverable_runs, mark_merged,
-    mark_stale, plan_corrections, record_deliverable, refresh, release_deliverable,
-    reopen_deliverable, restore_integration, reviewing_deliverable, set_changed_since_plan,
-    set_deliverable_drafting, set_deliverable_tests, set_final_defects, set_integrated,
-    start_review, supersede_deliverable, take_final_defects, try_start_deliverable,
+    mark_stale, plan_check_corrections, plan_corrections, record_deliverable, refresh,
+    release_deliverable, reopen_deliverable, restore_integration, reviewing_deliverable,
+    set_changed_since_plan, set_deliverable_drafting, set_deliverable_tests, set_final_defects,
+    set_integrated, start_review, supersede_deliverable, take_final_defects, try_start_deliverable,
 };
 #[cfg(test)]
 pub use self::deliverables::{build_and_approve, start_deliverable};

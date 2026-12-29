@@ -8,6 +8,7 @@ mod close_menu;
 mod closing_choices;
 mod deliverable;
 mod escalation;
+mod final_checks;
 mod final_review;
 mod journal;
 mod pilot_loop;
@@ -19,10 +20,12 @@ mod queue;
 mod reset;
 mod review;
 mod tag;
+mod tag_objectives;
 mod task;
 #[cfg(test)]
 mod tests;
 mod trim;
+mod trim_state;
 mod turn;
 
 #[cfg(test)]

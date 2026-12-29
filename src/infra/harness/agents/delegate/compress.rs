@@ -1,5 +1,7 @@
 use super::stream::{SubagentPilotGuard, resolve_subagent_model, wait_optional_abort};
+use super::waits::log_waits;
 use crate::base::AbortSignal;
+use crate::base::request_wait::watch_waits;
 use crate::domain::client::Model;
 use crate::domain::session::state::Session;
 use crate::infra::chat::{AppContext, compress_code_session};
@@ -54,7 +56,10 @@ pub(super) async fn maybe_compress_code_session(
             }
             bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
         }
-        ret = compress_code_session(config, role, session, model, in_tool_loop, Some(&log_call)) => ret,
+        ret = watch_waits(
+            log_waits(config, role, attempted_model.clone()),
+            compress_code_session(config, role, session, model, in_tool_loop, Some(&log_call)),
+        ) => ret,
     };
     match outcome {
         Ok(Some(report)) => {

@@ -74,7 +74,7 @@ Then `:CodeCompanionChat`. `/acp_session_options` in the chat changes the agent 
 | Asks, each time | Does not ask |
 | --- | --- |
 | Changes of files | Reading, without [dotfiles](tools.md#dotfiles) |
-| Commands that you did not list | Your `test_commands` |
+| Commands that you did not list | Your `test_commands` and `final_checks` |
 | Your own tools, which do not ask in the TUI | `web_search`, `web_fetch`, `delegate` |
 
 PenPen remembers no answer: the rules are those of your editor. For them, each request has:

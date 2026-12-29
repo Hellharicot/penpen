@@ -1,4 +1,5 @@
 use super::output::collect_output;
+use super::watch::Watch;
 use crate::base::{AbortSignal, PRIVATE_FOLDER, wait_abort_signal};
 use crate::infra::storage::private_variables;
 use crate::infra::sys::{SAFE_GIT, SHELL};
@@ -115,9 +116,11 @@ fn run_blocking(
         deadline: Instant::now() + timeout,
         cancelled,
         stopped: false,
+        without_tests: vec![],
     };
     let codes = runner.run_all()?;
     let timed_out = runner.stopped;
+    let without_tests = std::mem::take(&mut runner.without_tests);
     drop(runner);
     let _ = output_done.recv_timeout(OUTPUT_GRACE);
 
@@ -137,6 +140,9 @@ fn run_blocking(
         .collect();
     if commands.len() > 1 {
         result["commands"] = commands.into();
+    }
+    if !timed_out && !without_tests.is_empty() {
+        result["no_tests_ran"] = without_tests.into();
     }
     Ok(result)
 }
@@ -169,7 +175,10 @@ pub(super) fn normalize_shell_line(shell_name: &str, line: String) -> String {
 
 fn shell_plan(line: String, cwd: PathBuf, env: Vec<(String, String)>) -> Plan {
     let line = normalize_shell_line(&SHELL.name, line);
+    // A filter may keep the empty summary of one binary and not that of the tests that ran.
+    let counts_tests = !line.replace("||", "").contains('|');
     let step = Step {
+        counts_tests,
         argv: vec![SHELL.cmd.clone(), SHELL.arg.clone(), line],
         stdout: Stream::Out,
         stderr: Stream::Err,
@@ -251,6 +260,8 @@ struct Runner<'a> {
     deadline: Instant,
     cancelled: &'a AtomicBool,
     stopped: bool,
+    /// The commands that succeeded without running any of the tests they were to run.
+    without_tests: Vec<String>,
 }
 
 impl Runner<'_> {
@@ -277,6 +288,7 @@ impl Runner<'_> {
 
     fn run_pipeline(&mut self, steps: &[Step]) -> Result<Vec<i32>> {
         let mut children: Vec<Option<Child>> = vec![];
+        let mut watches = vec![];
         let mut input = Stdio::null();
         for (i, step) in steps.iter().enumerate() {
             let (next_input, stdout) = if i + 1 == steps.len() {
@@ -284,13 +296,6 @@ impl Runner<'_> {
             } else {
                 let (reader, writer) = pipe()?;
                 (reader.into(), writer)
-            };
-            let stdio = |stream| -> Result<Stdio> {
-                Ok(match stream {
-                    Stream::Out => stdout.try_clone()?.into(),
-                    Stream::Err => self.sink.try_clone()?.into(),
-                    Stream::Null => Stdio::null(),
-                })
             };
             let mut command = match self.command(step) {
                 Ok(command) => command,
@@ -305,11 +310,13 @@ impl Runner<'_> {
             if !self.is_approved {
                 strip_private_env(&mut command);
             }
+            let (out, err, watch) = self.streams(step, stdout, i + 1 == steps.len())?;
+            watches.extend(watch.map(|watch| (i, watch)));
             command
                 .envs(self.plan.env.iter().map(|(name, value)| (name, value)))
                 .stdin(std::mem::replace(&mut input, next_input))
-                .stdout(stdio(step.stdout)?)
-                .stderr(stdio(step.stderr)?);
+                .stdout(out)
+                .stderr(err);
             #[cfg(unix)]
             if !self.is_approved {
                 crate::infra::sys::detach(&mut command);
@@ -322,7 +329,45 @@ impl Runner<'_> {
                 }
             });
         }
-        self.wait(children)
+        let codes = self.wait(children)?;
+        for (i, watch) in watches {
+            // Also waits for what it printed, which comes before that of the next command.
+            if watch.has_no_test(OUTPUT_GRACE) && codes[i] == 0 {
+                self.without_tests.push(shown(&steps[i]));
+            }
+        }
+        Ok(codes)
+    }
+
+    /// Where `step` writes, through a watch when it may run tests.
+    fn streams(
+        &self,
+        step: &Step,
+        stdout: PipeWriter,
+        is_last: bool,
+    ) -> Result<(Stdio, Stdio, Option<Watch>)> {
+        let destination = |stream| -> Result<Option<PipeWriter>> {
+            Ok(match stream {
+                Stream::Out => Some(stdout.try_clone()?),
+                Stream::Err => Some(self.sink.try_clone()?),
+                Stream::Null => None,
+            })
+        };
+        let (out, err) = (destination(step.stdout)?, destination(step.stderr)?);
+        if !step.counts_tests {
+            let stdio = |to: Option<PipeWriter>| to.map_or_else(Stdio::null, Stdio::from);
+            return Ok((stdio(out), stdio(err), None));
+        }
+        // One reader for what goes to one place, which keeps its order.
+        let is_one_place = step.stdout == step.stderr
+            || (is_last && step.stdout != Stream::Null && step.stderr != Stream::Null);
+        let mut watch = Watch::new(shown(step).matches("cargo test").count() > 1);
+        let watched_out = watch.stream(out)?;
+        let watched_err = match is_one_place {
+            true => watched_out.try_clone()?,
+            false => watch.stream(err)?,
+        };
+        Ok((watched_out.into(), watched_err.into(), Some(watch)))
     }
 
     fn command(&self, step: &Step) -> Result<Command> {
@@ -393,6 +438,14 @@ impl Runner<'_> {
         for child in children.iter_mut().flatten() {
             let _ = child.kill();
         }
+    }
+}
+
+/// As it was written: for a shell, the line it was given.
+fn shown(step: &Step) -> String {
+    match step.is_oracle {
+        true => step.argv.join(" "),
+        false => step.argv.last().cloned().unwrap_or_default(),
     }
 }
 

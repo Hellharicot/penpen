@@ -25,7 +25,7 @@ parameters:
       description: Free-form notes for the implementer.
     validation_only:
       type: boolean
-      description: Set to true when the task only checks existing behavior via its oracle and needs no code edits unless the oracle fails (skips PenTrace and PenDev when the oracle already passes on a clean tree).
+      description: Set to true when the task only checks existing behavior via its oracle and needs no code edits unless the oracle fails (skips PenTrace and PenDev when the oracle already passes on a clean tree). Its oracle names tests that exist already, as a test command that runs no test fails.
     covers:
       type: array
       items:

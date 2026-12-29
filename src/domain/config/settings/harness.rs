@@ -268,6 +268,9 @@ pub struct HarnessSettings {
     /// in a review, listed or not. A command whose success is required is stated in the
     /// specs' success criteria.
     pub test_commands: Vec<String>,
+    /// Commands that must pass on the whole branch before it is merged: PenPen runs them once
+    /// all is built. They are listed as the `test_commands` are.
+    pub final_checks: Vec<String>,
     pub oracle_timeout_secs: u64,
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
     pub language_servers: Vec<LanguageServerConfig>,
@@ -333,6 +336,17 @@ impl HarnessSettings {
             .unwrap_or(fallback)
     }
 
+    /// What runs without asking to check the work: the `test_commands` and the `final_checks`.
+    pub fn listed_checks(&self) -> Vec<String> {
+        let mut listed = self.test_commands.clone();
+        for check in &self.final_checks {
+            if !listed.contains(check) {
+                listed.push(check.clone());
+            }
+        }
+        listed
+    }
+
     /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
     pub fn reviews_enabled(&self) -> bool {
         self.review_deliverables || self.effective_review_global()
@@ -375,6 +389,7 @@ impl Default for HarnessSettings {
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],
+            final_checks: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             language_servers: vec![],
             language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,

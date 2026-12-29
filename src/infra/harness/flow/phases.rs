@@ -64,7 +64,6 @@ fn prepare_audit_phase(dir: &Path) -> Result<()> {
         dir, "plan",
     );
     ensure_blackboard_file(dir, "audit.md")?;
-    crate::infra::harness::board::folders::clear_plan_explorations(dir);
     update_state_typed(&actor, dir, "specs.yaml", &[("status", "LOCKED")])?;
     update_state_typed(
         &actor,
@@ -89,7 +88,6 @@ fn prepare_planning_phase(dir: &Path) -> Result<()> {
     );
     crate::infra::harness::board::backlog::ensure_backlog_file(dir)?;
     ensure_blackboard_file(dir, "architecture.md")?;
-    crate::infra::harness::board::folders::clear_plan_explorations(dir);
     update_state_typed(&actor, dir, "specs.yaml", &[("status", "LOCKED")])?;
     let audit = crate::infra::harness::board::state::audit_state(dir)?;
     let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
@@ -111,7 +109,7 @@ fn prepare_planning_phase(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Prepares the blackboard files, locks, and Plan-lane sessions/explorations for the
+/// Prepares the blackboard files, locks, and Plan-lane sessions for the
 /// background Plan lane (`"audit"` or `"plan"`) without touching Design or Build state.
 pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
     check_blackboard(dir)?;
@@ -165,10 +163,6 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             ensure_blackboard_file(&dir, f)?;
         }
     }
-    crate::infra::harness::board::folders::clear_explorations(
-        &crate::infra::harness::runtime::actor::capture(),
-        &dir,
-    );
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
@@ -320,10 +314,6 @@ mod tests {
                 ensure_blackboard_file(dir, f)?;
             }
         }
-        crate::infra::harness::board::folders::clear_explorations(
-            &crate::infra::harness::runtime::actor::capture(),
-            dir,
-        );
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(
                 &crate::infra::harness::runtime::actor::capture(),
@@ -419,8 +409,8 @@ mod tests {
         assert!(expl.is_dir());
         assert_eq!(
             std::fs::read_dir(&expl).unwrap().count(),
-            0,
-            "explorations/ emptied on phase transition"
+            1,
+            "explorations/ kept for the phases that follow"
         );
 
         apply_phase_command_in(&dir, "review").unwrap();

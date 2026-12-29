@@ -27,7 +27,7 @@ The harness is the answer to both: a fixed pipeline of narrow agents. They share
 4. **Single shared memory, clean slate.** The blackboard is the only memory agents share: noiseless, lossless documents with a known format (`specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml`, `execution.md`, `review.md`, plus `fix.md` and the explorations). Everything else is forgotten at each phase change (`purge_ram`), and each phase restarts from the blackboard alone. Shorter-lived memories exist within a phase, each with a stated end:
    - the lead has one conversation per task, until the end of the execution;
    - the dev and the outliner have one per task;
-   - the explorations are cleared at each new task;
+   - the explorations last as long as the feature, and their citations are checked against the code when read;
    - the tester keeps its copy only while it waits for an answer.
 
 5. **One task at a time, inside its outline.** The execution runs the backlog one task at a time, in dependency order. Before a task starts, the outliner traces its scope in the current code, and the dev reads and changes only what the outline lists. Each finished task is committed on its own.

@@ -1,3 +1,5 @@
+use super::waits::log_waits;
+use crate::base::request_wait::watch_waits;
 use crate::base::{AbortSignal, wait_abort_signal};
 use crate::domain::client::{ChatCompletionsData, Client, Model, StreamSink};
 use crate::infra::chat::{AppContext, sse_handler};
@@ -92,7 +94,8 @@ pub(super) async fn wait_optional_abort(abort_signal: &Option<AbortSignal>) {
     }
 }
 
-/// Streams when the global `stream` flag is on. Transient errors are retried.
+/// Streams when the global `stream` flag is on. Transient errors are retried here, and 429s
+/// by the client, which knows when to.
 pub(super) async fn subagent_chat_completions(
     client: &dyn Client,
     config: &AppContext,
@@ -103,19 +106,21 @@ pub(super) async fn subagent_chat_completions(
     let mut attempt: u32 = 0;
     loop {
         attempt += 1;
+        let watcher = log_waits(config, role, client.model().id());
         let result = if !data.stream {
             tokio::select! {
                 biased;
                 _ = wait_optional_abort(&abort_signal) => {
                     bail!("Sub-agent interrupted (CTRL+C)");
                 }
-                res = client.chat_completions(data.clone()) => {
+                res = watch_waits(watcher, client.chat_completions(data.clone())) => {
                     res.context("Failed to call chat-completions api")
                         .context("Sub-agent chat-completions call failed")
                 }
             }
         } else {
-            subagent_stream_once(client, config, data.clone(), abort_signal.clone()).await
+            let once = subagent_stream_once(client, config, data.clone(), abort_signal.clone());
+            watch_waits(watcher, once).await
         };
         match result {
             Ok(output) => return Ok(output),

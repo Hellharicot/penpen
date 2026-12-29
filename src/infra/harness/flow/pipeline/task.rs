@@ -42,7 +42,6 @@ pub async fn run_tasks(
 ) -> Result<bool> {
     crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
     let dir = project_harness_dir()?;
-    let mut current_task: Option<String> = None;
     while let Some(task) = next_task_in(&dir, deliverable)? {
         if is_aborted(&abort_signal) {
             bail!("interrupted (CTRL+C)");
@@ -51,13 +50,6 @@ pub async fn run_tasks(
         say!(Next, "task {}: {}", task.id, task.title);
         attempts::use_limits(&config.settings.harness_limits());
         crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
-        if current_task.as_deref() != Some(task.id.as_str()) {
-            crate::infra::harness::board::folders::clear_explorations(
-                &crate::infra::harness::runtime::actor::capture(),
-                &dir,
-            );
-            current_task = Some(task.id.clone());
-        }
         let subject = lead::Subject::task(&task);
         if let Some(route) = route.take() {
             // Stopping forgot the attempts, and advice goes with one.

@@ -57,6 +57,7 @@ struct ModelOptions {
     top_p: Option<f64>,
     reasoning: Option<Value>,
     price: Price,
+    tokens_per_minute: Option<u64>,
     extensions: Map<String, Value>,
     params: Map<String, Value>,
     /// Of the input and the output together. Instead of `max_input_tokens`.
@@ -175,6 +176,7 @@ impl ModelOptions {
             real_name: self.real_name,
             max_input_tokens: self.max_input_tokens.or(self.max_context_tokens),
             shares_context: self.max_input_tokens.is_none() && self.max_context_tokens.is_some(),
+            tokens_per_minute: self.tokens_per_minute,
             input_price: self.price.input,
             output_price: self.price.output,
             cache_read_price: self.price.cached,

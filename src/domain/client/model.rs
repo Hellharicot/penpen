@@ -161,6 +161,11 @@ impl Model {
         self.data.max_output_tokens
     }
 
+    /// `None` for no limit.
+    pub fn tokens_per_minute(&self) -> Option<u64> {
+        self.data.tokens_per_minute.filter(|v| *v > 0)
+    }
+
     pub fn no_stream(&self) -> bool {
         self.data.no_stream
     }

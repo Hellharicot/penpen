@@ -7,3 +7,4 @@ pub mod lead;
 pub mod outline;
 pub mod tester_turn;
 pub mod tools;
+pub mod trace_notes;

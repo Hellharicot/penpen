@@ -1,11 +1,13 @@
 use super::close_menu::{
-    confirm_merge_or_quit, ensure_close_menu_ready, merge_and_keep_open, prompt_closing_choice,
-    run_close_action_locked, show_feature_diff, show_review_doc, summarize_and_announce_close,
+    confirm_merge_or_quit, confirm_unchecked_merge, ensure_close_menu_ready, final_checks_problem,
+    merge_and_keep_open, prompt_closing_choice, run_close_action_locked, show_feature_diff,
+    show_review_doc, summarize_and_announce_close,
 };
 use super::closing_choices::{Closing, collect_review_text};
 use super::journal::note;
 use super::reset::{back_to_specs, purge_ram};
 use crate::base::AbortSignal;
+use crate::domain::config::settings::History;
 use crate::domain::ui_port::{choose, say};
 use crate::infra::chat::AppContext;
 use crate::infra::harness::board::state::Verdict;
@@ -13,6 +15,8 @@ use crate::infra::harness::flow::close::{CloseAction, CloseOutcome, Feature};
 use crate::infra::harness::workspace::project::project_harness_dir;
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;
+
+use std::path::Path;
 
 /// The end-of-work menu, once the build (and any configured review) is done: read the review
 /// when there was one, merge into the user's branch, inspect the diff, continue working
@@ -40,6 +44,7 @@ pub(super) async fn close_pipeline_menu_raw(
         let parent = feature.parent.as_str();
         let merges_each = config.settings.harness.read().merges_each();
         let review_doc = collect_review_text(&dir, global_review_ran);
+        let unchecked = final_checks_problem(config, &dir)?;
         let (choices, title) = prompt_closing_choice(
             &feature,
             merges_each,
@@ -47,11 +52,17 @@ pub(super) async fn close_pipeline_menu_raw(
             global_verdict,
             review_doc.is_some(),
         )?;
+        let title = flag_unchecked(title, unchecked.as_deref());
         let labels: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
         let picked = spawn_blocking(move || choose(&title, &labels)).await?;
         let closing = picked.map_or(Closing::Later, |v| choices[v].0);
         if !matches!(closing, Closing::ShowDiff | Closing::ReadReview) {
             note(config, "user_decision", &format!("closing: {closing:?}"));
+        }
+        if matches!(closing, Closing::Merge | Closing::MergeAndContinue)
+            && !confirm_unchecked_merge(unchecked.as_deref(), parent).await
+        {
+            continue;
         }
         let quit = closing == Closing::Quit;
         let action = match closing {
@@ -83,14 +94,7 @@ pub(super) async fn close_pipeline_menu_raw(
                 continue;
             }
             Closing::Continue => {
-                run_close_action_locked(&dir, CloseAction::BackToSpecs, history, None, None)
-                    .await?;
-                say!(
-                    Done,
-                    "Nothing was merged — back to the specs, no questions asked."
-                );
-                crate::domain::ui_port::select_design();
-                back_to_specs(config, &dir)?;
+                go_back_to_specs(config, &dir, history).await?;
                 return Ok(None);
             }
             Closing::Merge | Closing::Quit => {
@@ -124,6 +128,26 @@ pub(super) async fn close_pipeline_menu_raw(
             Err(err) => say!(Warning, "{err:#}"),
         }
     }
+}
+
+fn flag_unchecked(title: String, problem: Option<&str>) -> String {
+    match problem {
+        Some(problem) => {
+            say!(Warning, "{problem}.");
+            format!("Final checks not passed · {title}")
+        }
+        None => title,
+    }
+}
+
+async fn go_back_to_specs(config: &AppContext, dir: &Path, history: History) -> Result<()> {
+    run_close_action_locked(dir, CloseAction::BackToSpecs, history, None, None).await?;
+    say!(
+        Done,
+        "Nothing was merged — back to the specs, no questions asked."
+    );
+    crate::domain::ui_port::select_design();
+    back_to_specs(config, dir)
 }
 
 /// With an empty blackboard: nothing is left of the previous one.

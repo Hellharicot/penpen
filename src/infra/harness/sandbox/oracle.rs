@@ -5,11 +5,10 @@ use crate::base::{AbortSignal, dimmed_text};
 use crate::domain::config::settings::Settings;
 use crate::domain::ui_port::{confirm, say, show};
 use crate::infra::harness::board::backlog::{BacklogTask, Deliverable};
+use crate::infra::tools::checking::run_checking_command;
 use crate::infra::tools::command_policy::{CommandPolicy, Plan};
 use crate::infra::tools::command_runner::Job;
-pub use crate::infra::tools::shell::{
-    Decision, decide, get_git_diff_in, run_command, touches_git_branch,
-};
+pub use crate::infra::tools::shell::{Decision, decide, get_git_diff_in, touches_git_branch};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -92,7 +91,7 @@ pub async fn run_acceptance_command(
                 cwd: project.to_path_buf(),
                 env: vec![],
             };
-            let result = run_command(settings, job, None, abort_signal).await?;
+            let result = run_checking_command(settings, job, None, abort_signal).await?;
             match result["exit_code"] == 0 {
                 true => say!(Done, "`{line}` passes."),
                 false => say!(Failed, "`{line}` fails."),
@@ -113,7 +112,7 @@ async fn run_check(
         "{}",
         dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
     );
-    let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
+    let result = run_checking_command(settings, Job::Plan(plan), None, abort_signal).await?;
     match result["exit_code"] == 0 {
         true => say!(Done, "`{line}` passes."),
         false => say!(Failed, "`{line}` fails."),

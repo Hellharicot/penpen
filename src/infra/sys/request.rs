@@ -37,18 +37,25 @@ pub async fn fetch_with_loaders(
         Err(ref err) => bail!("{err}"),
     };
     let res = client.get(path).send().await?;
-    read_response(res, loaders, path, allow_media).await
+    read_response(res, loaders, path, allow_media, None).await
 }
 
-/// Its text and its extension, with the loader of its type if there is one.
+/// Its text and its extension, with the loader of its type if there is one. `max_bytes` is
+/// for what is downloaded, whether the server gives its length or not.
 pub async fn read_response(
     mut res: reqwest::Response,
     loaders: &HashMap<String, String>,
     path: &str,
     allow_media: bool,
+    max_bytes: Option<u64>,
 ) -> Result<(String, String)> {
     if !res.status().is_success() {
         bail!("Invalid status: {}", res.status());
+    }
+    let max_bytes = max_bytes.unwrap_or(u64::MAX);
+    let too_big = || anyhow::anyhow!("{path} is too big to read");
+    if res.content_length().is_some_and(|v| v > max_bytes) {
+        return Err(too_big());
     }
     let content_type = res
         .headers()
@@ -95,7 +102,7 @@ pub async fn read_response(
         if !allow_media {
             bail!("Unexpected media type")
         }
-        let image_bytes = res.bytes().await?;
+        let image_bytes = read_body(&mut res, max_bytes).await?.ok_or_else(too_big)?;
         let image_base64 = base64_encode(&image_bytes);
         let contents = format!("data:{content_type};base64,{image_base64}");
         (contents, extension)
@@ -106,11 +113,11 @@ pub async fn read_response(
                     .display()
                     .to_string();
                 let mut save_file = tokio::fs::File::create(&save_path).await?;
-                let mut size = 0;
-                while let Some(chunk) = res.chunk().await? {
-                    size += chunk.len();
-                    save_file.write_all(&chunk).await?;
-                }
+                let Some(size) = save_body(&mut res, &mut save_file, max_bytes).await? else {
+                    drop(save_file);
+                    let _ = tokio::fs::remove_file(&save_path).await;
+                    return Err(too_big());
+                };
                 let contents = if size == 0 {
                     crate::domain::ui_port::note(
                         crate::domain::ui_port::Kind::Warning,
@@ -123,7 +130,8 @@ pub async fn read_response(
                 (contents, DEFAULT_EXTENSION.into())
             }
             None => {
-                let contents = res.text().await?;
+                let body = read_body(&mut res, max_bytes).await?.ok_or_else(too_big)?;
+                let contents = String::from_utf8_lossy(&body).into_owned();
                 if extension == "html" {
                     (html_to_md(&contents), "md".into())
                 } else {
@@ -133,4 +141,35 @@ pub async fn read_response(
         }
     };
     Ok(result)
+}
+
+/// `None` past `max_bytes`: the rest is not downloaded.
+async fn read_body(res: &mut reqwest::Response, max_bytes: u64) -> Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await? {
+        if (body.len() + chunk.len()) as u64 > max_bytes {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
+}
+
+/// The same in a file, for what a loader reads.
+async fn save_body(
+    res: &mut reqwest::Response,
+    file: &mut tokio::fs::File,
+    max_bytes: u64,
+) -> Result<Option<usize>> {
+    let mut size = 0;
+    while let Some(chunk) = res.chunk().await? {
+        size += chunk.len();
+        if size as u64 > max_bytes {
+            return Ok(None);
+        }
+        file.write_all(&chunk).await?;
+    }
+    // The loader reads the file: all of it is to be there.
+    file.flush().await?;
+    Ok(Some(size))
 }

@@ -67,6 +67,7 @@ pub trait Provider: Send + Sync {
 }
 
 /// An HTTP request, ready to be sent.
+#[derive(Clone)]
 pub struct RequestData {
     pub url: String,
     pub headers: IndexMap<String, String>,

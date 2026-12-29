@@ -6,6 +6,7 @@ mod dispatch;
 mod docs;
 mod explorations;
 mod mutations;
+mod shelves;
 #[cfg(test)]
 mod tests;
 
@@ -14,5 +15,5 @@ pub(crate) use self::args::{
 };
 pub use self::dispatch::eval_blackboard_tool;
 pub use self::explorations::{
-    describe_deliverable_explorations, read_explorations_for_reply, snapshot_pinned_explorations,
+    describe_deliverable_explorations, read_explorations_for_reply, snapshot_explorations,
 };

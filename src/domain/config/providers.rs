@@ -85,6 +85,9 @@ pub struct ModelData {
     /// providers only have one limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_context: bool,
+    /// The limit of the account, input (cached or not) and output: PenPen waits to stay in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_minute: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +167,7 @@ impl ModelData {
             params: std::mem::take(&mut self.params),
             temperature: self.temperature,
             top_p: self.top_p,
+            tokens_per_minute: self.tokens_per_minute,
             no_stream: self.no_stream,
             no_system_message: self.no_system_message,
             system_prompt_prefix: self.system_prompt_prefix.take(),

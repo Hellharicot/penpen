@@ -157,14 +157,13 @@ pub(super) async fn follow_route(
                 attempts::describe_failures(id)
             );
             let args = json!({"question": question});
-            let pinned_before =
-                crate::infra::harness::agents::blackboard_tools::snapshot_pinned_explorations(dir);
+            let before =
+                crate::infra::harness::agents::blackboard_tools::snapshot_explorations(dir);
             let reply = ask_agent(config, "ask_pensearch", &args, abort_signal).await?;
-            // The reply is only a summary: include ephemeral files plus any pinned file just written.
+            // The reply is only a summary: the files that it just wrote say the rest.
             let files =
                 crate::infra::harness::agents::blackboard_tools::read_explorations_for_reply(
-                    dir,
-                    &pinned_before,
+                    dir, &before,
                 );
             ("PenSearch", with_document(reply, files))
         }

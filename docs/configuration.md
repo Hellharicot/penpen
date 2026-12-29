@@ -24,6 +24,10 @@ PenPen speaks the own API of each provider: Mistral, OpenAI, Azure OpenAI, Anthr
 
 A model's `reasoning` in `clients.yaml` is its default in both CHAT and CODE. A CHAT `agent.md` or a CODE `code.agents.<role>.reasoning` entry overrides it for that agent only, so the same model can use different reasoning levels in different agents.
 
+A model's `tokens_per_minute` in `clients.yaml` is the limit of your account for it: input, cached or not, plus output. All the requests of this PenPen for that model and key then share it, in their order, in CHAT, CODE and compressions alike: a request waits until it has room in the last minute. Before a reply, its tokens are estimated from the previous ones. Unset, nothing waits ahead. Give the same limit to each name you gave one model. Another program with the same key is not counted.
+
+With or without it, a request that a provider refuses with 429 is sent again, after what its `retry-after` asks or after 2s, 4s, 8s and up to about a minute, and all the requests for that model and key wait with it. PenPen gives up after 5 minutes, or at once when waiting cannot help, such as without credit.
+
 `endpoint` is the address PenPen contacts, where a provider has several:
 
 | Provider | Endpoints |

@@ -251,12 +251,7 @@ pub(super) async fn correct_defects(
         }
     }
     say!(Next, "PenShip writes corrective tasks for {id}");
-    let question = format!(
-        "The review of {id} found these defects, each against one of its objectives:\n\n\
-         {defects}\n\nAdd to {id} the corrective tasks that fix them, each with a success \
-         command that fails until it is fixed. The review that found them is in its folder, \
-         and the code of {id} is already there: change only what the defects need."
-    );
+    let question = corrections_request(id, &run.defects, &defects);
     let args = json!({"deliverable": id, "question": question});
     let count = |dir: &Path| -> Result<usize> {
         Ok(load_backlog(dir)?
@@ -280,4 +275,18 @@ pub(super) async fn correct_defects(
         std::fs::remove_file(&summary)?;
     }
     Ok(true)
+}
+
+/// What `PenShip` is asked, whether a review found them or the final checks did.
+fn corrections_request(id: &str, found: &[String], defects: &str) -> String {
+    crate::infra::harness::agents::control::check_corrections_request(id, found).unwrap_or_else(
+        || {
+            format!(
+                "The review of {id} found these defects, each against one of its objectives:\n\n\
+         {defects}\n\nAdd to {id} the corrective tasks that fix them, each with a success \
+         command that fails until it is fixed. The review that found them is in its folder, \
+         and the code of {id} is already there: change only what the defects need."
+            )
+        },
+    )
 }

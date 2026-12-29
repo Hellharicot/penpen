@@ -16,6 +16,16 @@ pub fn catch_error(data: &Value, status: u16) -> Result<()> {
     }
 }
 
+/// What the body of an error says.
+pub(super) fn error_text(body: &str) -> String {
+    let described = serde_json::from_str(body).ok();
+    let described = described.and_then(|data: Value| describe_error(&data));
+    described.unwrap_or_else(|| match body.trim() {
+        "" => "Too many requests".to_string(),
+        text => text.chars().take(500).collect(),
+    })
+}
+
 /// Covers the error shapes of all the supported providers.
 fn describe_error(data: &Value) -> Option<String> {
     let error = &data["error"];

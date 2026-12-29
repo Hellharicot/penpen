@@ -1,11 +1,13 @@
 //! The client the rest of PenPen talks to, and the one implementation that builds,
 //! sends and reads a request.
 use super::providers::find_provider;
-use super::providers::provider::{Api, Provider};
+use super::providers::provider::{Api, Provider, RequestData};
 use super::providers::stream_writer::StreamWriter;
 use super::providers::wire_format::StreamParser;
+use super::rate_limit::{CountUsage, Turn};
 use super::transport::extensions::{apply_extensions, merge};
 use super::transport::framing::sse_stream;
+use super::transport::rate_limited::RateLimited;
 use super::transport::request::into_builder;
 use super::transport::response::catch_error;
 use crate::domain::client::{
@@ -16,7 +18,7 @@ use crate::domain::config::settings::{ProviderSettings, Shared};
 
 use anyhow::{Context, Result, anyhow, bail};
 use log::debug;
-use reqwest::{Client as ReqwestClient, RequestBuilder};
+use reqwest::{Client as ReqwestClient, RequestBuilder, StatusCode};
 use serde_json::{Map, Value};
 
 use std::time::Duration;
@@ -73,7 +75,7 @@ impl ApiClient {
         }
     }
 
-    fn request(&self, api: Api, mut body: Value) -> Result<RequestBuilder> {
+    fn request(&self, api: Api, mut body: Value) -> Result<(RequestData, ReqwestClient)> {
         let no_extensions = Map::new();
         let provider_extensions = match api {
             Api::Chat { .. } => &self.entry.extensions,
@@ -83,11 +85,7 @@ impl ApiClient {
         apply_extensions(&mut body, provider_extensions, model_extensions)?;
         let http = http_client(&self.entry, self.user_agent.as_deref())?;
         let request = self.provider.request(&self.entry, &self.model, api, body)?;
-        Ok(into_builder(request, &http))
-    }
-
-    async fn send(&self, api: Api, body: Value) -> Result<Value> {
-        read_reply(self.request(api, body)?).await
+        Ok((request, http))
     }
 }
 
@@ -120,6 +118,12 @@ fn http_client(entry: &ProviderEntry, user_agent: Option<&str>) -> Result<Reqwes
 async fn read_reply(request: RequestBuilder) -> Result<Value> {
     let response = request.send().await?;
     let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let headers = response.headers().clone();
+        // Often not JSON.
+        let text = response.text().await.unwrap_or_default();
+        return Err(RateLimited::new(&headers, &text).into());
+    }
     let reply: Value = response.json().await?;
     catch_error(&reply, status.as_u16())?;
     debug!("non-stream-data: {reply}");
@@ -160,8 +164,22 @@ impl Client for ApiClient {
         let data = self.with_model_defaults(data);
         let format = self.provider.chat_format(&self.entry);
         let body = format.build_body(data, &self.params, &self.model)?;
-        let reply = self.send(Api::Chat { stream: false }, body).await?;
-        format.parse_reply(&reply)
+        let (request, http) = self.request(Api::Chat { stream: false }, body)?;
+        let mut turn = Turn::new(&request, &self.model);
+        let reply = loop {
+            turn.wait().await;
+            match read_reply(into_builder(request.clone(), &http)).await {
+                Ok(reply) => break reply,
+                Err(err) => turn.failed(err)?,
+            }
+        };
+        let output = format.parse_reply(&reply);
+        let used = output
+            .as_ref()
+            .ok()
+            .and_then(|v| Some((v.input_tokens?, v.output_tokens.unwrap_or_default())));
+        turn.answered(used);
+        output
     }
 
     async fn chat_completions_streaming(
@@ -172,12 +190,21 @@ impl Client for ApiClient {
         let data = self.with_model_defaults(data);
         let format = self.provider.chat_format(&self.entry);
         let body = format.build_body(data, &self.params, &self.model)?;
-        let request = self.request(Api::Chat { stream: true }, body)?;
-        let mut parser = format.stream_parser();
-        let mut writer = StreamWriter::new(handler);
-        read_stream(request, parser.as_mut(), &mut writer).await?;
-        parser.on_end(&mut writer)?;
-        writer.finish()
+        let (request, http) = self.request(Api::Chat { stream: true }, body)?;
+        let mut turn = Turn::new(&request, &self.model);
+        let mut sink = CountUsage::new(handler);
+        let ended = loop {
+            turn.wait().await;
+            let mut parser = format.stream_parser();
+            let mut writer = StreamWriter::new(&mut sink);
+            let builder = into_builder(request.clone(), &http);
+            match read_stream(builder, parser.as_mut(), &mut writer).await {
+                Ok(()) => break parser.on_end(&mut writer).and_then(|()| writer.finish()),
+                Err(err) => turn.failed(err)?,
+            }
+        };
+        turn.answered(sink.used());
+        ended
     }
 }
 

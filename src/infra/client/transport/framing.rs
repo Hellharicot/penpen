@@ -1,4 +1,5 @@
 //! Cuts a streamed reply into its server-sent events.
+use super::rate_limited::RateLimited;
 use super::response::catch_error;
 
 use anyhow::{Result, bail};
@@ -44,6 +45,11 @@ fn is_event_stream(content_type: Option<&HeaderValue>) -> bool {
 
 async fn explain_status_error(response: Response) -> Result<()> {
     let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let headers = response.headers().clone();
+        let text = response.text().await.unwrap_or_default();
+        return Err(RateLimited::new(&headers, &text).into());
+    }
     let text = response.text().await?;
     let status = status.as_u16();
     let Ok(data) = text.parse::<Value>() else {

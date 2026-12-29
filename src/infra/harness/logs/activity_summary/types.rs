@@ -27,10 +27,12 @@ pub(super) const EXPECTED_COLUMNS: &[&str] = &[
 /// Events worth surfacing explicitly when triaging bugs or regressions.
 pub(super) const ANOMALY_EVENTS: &[&str] = &[
     "llm_retry",
+    "llm_throttled",
     "max_rounds_nudge",
     "compress",
     "interrupted",
     "acceptance_failed",
+    "final_checks_failed",
     "task_failed",
     "review_changes",
     "merge_failed",

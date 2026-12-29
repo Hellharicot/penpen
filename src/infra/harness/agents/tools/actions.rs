@@ -20,10 +20,12 @@ use crate::infra::harness::runtime::approval::{
     printable, tell_refused,
 };
 use crate::infra::harness::runtime::routing::Caller;
+use crate::infra::harness::sandbox::test_guard::refuse_guard_changes;
 use crate::infra::harness::sandbox::test_scope::{edit_adds_tests, undo_changes};
 use crate::infra::harness::sandbox::tester::TesterCopy;
 use crate::infra::harness::workspace::git::BranchGuard;
 use crate::infra::harness::workspace::project::project_harness_dir;
+use crate::infra::tools::checking::run_checking_command;
 use crate::infra::tools::command_runner::Job;
 use crate::infra::tools::edit::{Edit, is_ignored, risk};
 use crate::infra::tools::lsp::prepare_rename;
@@ -48,6 +50,9 @@ pub(super) async fn edit(
         bail!(
             "PenTrim may only edit or delete test files, or edit existing isolated inline test sections without changing production code."
         );
+    }
+    if current_pilot(context).as_deref() == Some("PenTrim") {
+        refuse_guard_changes(&project_harness_dir()?, &project, &edit)?;
     }
     let refusal = match &context.editor {
         Some(editor) => ask_editor(editor, edit.proposal(), abort_signal.as_ref()).await,
@@ -446,18 +451,19 @@ pub(super) async fn eval_shell_command(
         _ => base_branch(context).and_then(|base| BranchGuard::new(&project, &base)),
     };
     let settings = &context.settings;
-    let result = match job {
+    let job = match job {
         Ok(mut plan) => {
             plan.env = env;
-            run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await
+            Job::Plan(plan)
         }
-        Err((line, cwd)) => {
-            let job = match context.editor {
-                Some(_) => Job::unattended(line, cwd),
-                None => Job::Approved { line, cwd, env },
-            };
-            run_command(settings, job, timeout_secs, abort_signal).await
-        }
+        Err((line, cwd)) => match context.editor {
+            Some(_) => Job::unattended(line, cwd),
+            None => Job::Approved { line, cwd, env },
+        },
+    };
+    let result = match call.name.as_str() {
+        "run_oracle" => run_checking_command(settings, job, timeout_secs, abort_signal).await,
+        _ => run_command(settings, job, timeout_secs, abort_signal).await,
     };
     let problem = guard.map(|v| v.restore()).transpose()?.flatten();
     if let Some(problem) = &problem {

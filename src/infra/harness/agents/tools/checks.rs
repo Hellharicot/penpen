@@ -46,9 +46,9 @@ pub(super) fn check_review(context: &AppContext, call: &ToolCall) -> Result<Opti
 
 /// Any oracle run by the tester counts, listed in `test_commands` or not: the allowlist only
 /// spares the user from approving each command. A test that fails is a result: the reviewer
-/// decides.
+/// decides. One that ran no test is none.
 pub(super) fn is_test_run(tool: &str, output: &Value) -> bool {
-    tool == "run_oracle" && output["exit_code"].is_number()
+    tool == "run_oracle" && output["exit_code"].is_number() && output["no_tests_ran"].is_null()
 }
 
 /// Line-count split between production and test files for a task diff.

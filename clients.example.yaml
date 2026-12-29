@@ -17,6 +17,8 @@ llm:
         top_p: 0.95
         price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
         params: { random_seed: 7 } # Settings of the provider, named as in its API. Also on a client
+        # tokens_per_minute: 2600000 # The limit of your account: input, cached or not, and output.
+                                  # PenPen waits to stay in it, all agents together. Unset: none
 
   gemini:
     # read_timeout: 300           # Max seconds of silence between streaming chunks (per client)

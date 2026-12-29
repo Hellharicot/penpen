@@ -19,7 +19,7 @@ work into deliverables (`add_deliverable`, `update_deliverable`,
 
 <protocol>
 1. Read the increment you plan (`read_increment`): what it added, changed and removed since the one before. The first increment adds every objective. Then read the specs and the existing architecture. What did not change was designed and built before: plan only what changed.
-2. Question PenSearch (`ask_pensearch`), and use `run_read` as needed, to **verify each `OBJ-x` in the current repository** (`file:line` paths, real behavior, tests and oracle binaries). Classify each `OBJ-x` with evidence:
+2. Read what was already explored (`read_exploration` with `list_only: true`, where `spec/` is the research of Specification), question PenSearch (`ask_pensearch`) on what is left, and use `run_read` as needed, to **verify each `OBJ-x` in the current repository** (`file:line` paths, real behavior, tests and oracle binaries). Classify each `OBJ-x` with evidence:
    - `ALREADY_IMPLEMENTED`: fully satisfied by the existing code (`file:line` + evidence).
    - `PARTIAL`: partially present (state exactly what exists and what is missing).
    - `MISSING`: absent from the repository.

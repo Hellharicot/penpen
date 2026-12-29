@@ -26,7 +26,7 @@ The model gets the options of the one in use, such as the sites, the dates, the 
 
 ## Web Pages
 
-`web_fetch` reads a page, and gives its text. It refuses addresses on your machine or your local network, and long URLs, through which a model could send data out.
+`web_fetch` reads a part of a page as text: the first 4000 characters, a range (`line` and `lines`, or `offset` and `limit`), or the lines that match a regular expression, with their numbers and context (`find`, `context`). A page is kept for 30 minutes in memory, so reading on does not fetch it again, and one over 10 MB is not read. `limit` cannot pass `tools.max_output_chars`. It refuses addresses on your machine or your local network, and long URLs, through which a model could send data out.
 
 ## Commands Agents Can Run
 
@@ -44,6 +44,8 @@ code:
 ```
 
 Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of Git. Entries of `test_commands` are only an allowlist of convenience: `run_oracle` runs them without asking you. Any test the tester runs counts in a review, listed or not; a command whose success is required belongs in the specs' success criteria.
+
+The `final_checks` of [CODE mode](code-mode.md) are listed the same way.
 
 PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
 
@@ -63,7 +65,7 @@ A repository can have settings that make Git run programs. When Git runs without
 
 ### Isolation
 
-PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself, when it does more than [read](#git-without-asking), can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
+PenPen does not isolate what it runs. Your `test_commands` and `final_checks`, your language servers, your Git hooks and Git itself, when it does more than [read](#git-without-asking), can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
 
 The rules above, and the copy in which `_tester` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
 

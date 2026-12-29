@@ -8,6 +8,7 @@ mod pipeline;
 #[cfg(test)]
 mod provider_traffic_tests;
 mod providers;
+mod rate_limit;
 mod runtime;
 mod transport;
 

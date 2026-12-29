@@ -11,6 +11,7 @@ mod session;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod waits;
 
 pub(crate) use self::compress::compress_after_code_turn;
 pub use self::eval::eval_delegate_tool;

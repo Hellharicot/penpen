@@ -10,12 +10,18 @@ use crate::infra::tools::dotfiles;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one step of a command"
+)]
 pub struct Step {
     pub argv: Vec<String>,
     pub stdout: Stream,
     pub stderr: Stream,
     /// From the user's `test_commands`: its exit code is the result of the line.
     pub is_oracle: bool,
+    /// It may run tests: whether it ran any is then read in what it prints.
+    pub counts_tests: bool,
     /// Git that runs without asking, so only to read: see `reading_git`.
     pub is_reading_git: bool,
     /// An agent reads with it: see `dotfiles`.
@@ -59,7 +65,11 @@ impl CommandPolicy {
             hides_dotfiles: !settings.read_dotfiles,
             root,
             read: parse_entries("read_commands", &settings.read_commands)?,
-            oracle: parse_entries("test_commands", &settings.test_commands)?,
+            oracle: [
+                parse_entries("test_commands", &settings.test_commands)?,
+                parse_entries("final_checks", &settings.final_checks)?,
+            ]
+            .concat(),
             max_command_length: settings.max_command_length,
         })
     }
@@ -123,6 +133,7 @@ impl CommandPolicy {
             stdout: command.stdout,
             stderr: command.stderr,
             is_oracle,
+            counts_tests: is_oracle,
         })
     }
 

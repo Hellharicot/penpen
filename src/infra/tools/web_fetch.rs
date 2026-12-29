@@ -3,13 +3,15 @@
 use crate::domain::client::FunctionDeclaration;
 use crate::domain::config::settings::{FileSettings, Shared, ToolSettings};
 use crate::infra::sys::read_response;
+use crate::infra::tools::web_page::{Cached, PageRequest, cached_page, keep_page, show_page};
 
 use anyhow::{Context, Result, bail};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,11 +42,30 @@ pub async fn eval_web_fetch(
     if url.is_empty() {
         bail!("Missing required parameter `url` for {WEB_FETCH}");
     }
-    let offset = match &arguments["offset"] {
-        Value::String(text) => text.trim().parse().ok(),
-        value => value.as_u64(),
+    let asked = PageRequest::read(arguments)?;
+    let mut url = check_url(url)?;
+    // It is not sent: the page is the same.
+    url.set_fragment(None);
+    let loaders = files.read().loaders.clone();
+    // With other loaders, the text would be another.
+    let key = format!("{url} {:?}", loaders.iter().collect::<BTreeMap<_, _>>());
+    let page = match cached_page(&key) {
+        Some(page) => page,
+        None => {
+            let page = fetch_page(&url, &loaders).await?;
+            keep_page(key, page.clone());
+            page
+        }
     };
-    let url = check_url(url)?;
+    let max_chars = tools.read().max_tool_output_chars;
+    // A pattern on a page of megabytes takes time.
+    let work = move || show_page(&page.final_url, &page.text, &asked, max_chars);
+    tokio::task::spawn_blocking(work)
+        .await
+        .context("Reading the page failed")?
+}
+
+async fn fetch_page(url: &Url, loaders: &HashMap<String, String>) -> Result<Cached> {
     // The line that shows the call cuts long ones.
     crate::domain::ui_port::note(crate::domain::ui_port::Kind::Dim, &format!("GET {url}"));
     let client = Client::builder()
@@ -61,38 +82,14 @@ pub async fn eval_web_fetch(
             }
         }))
         .build()?;
-    let loaders = files.read().loaders.clone();
     let response = client.get(url.clone()).send().await;
     let response = response.with_context(|| format!("Unable to read {url}"))?;
     let final_url = response.url().to_string();
-    if response.content_length().is_some_and(|v| v > MAX_BYTES) {
-        bail!("{url} is too big to read");
-    }
-    let (text, _) = read_response(response, &loaders, url.as_str(), false).await?;
-    let max_chars = tools.read().max_tool_output_chars;
-    Ok(page(
-        &final_url,
-        &text,
-        offset.unwrap_or(0) as usize,
-        max_chars,
-    ))
-}
-
-fn page(url: &str, text: &str, offset: usize, max_chars: usize) -> Value {
-    let text = tidy(text);
-    let total = text.chars().count();
-    let part: String = text.chars().skip(offset).take(max_chars).collect();
-    let end = offset.saturating_add(part.chars().count());
-    let mut output = json!({"url": url, "content": part});
-    if total == 0 {
-        output["note"] = "The page has no text: it may be built by JavaScript".into();
-    } else if offset >= total {
-        output["note"] = format!("The page only has {total} characters").into();
-    } else if end < total {
-        output["note"] =
-            format!("Cut at {end} of {total} characters. To go on: `offset` {end}").into();
-    }
-    output
+    let (text, _) = read_response(response, loaders, url.as_str(), false, Some(MAX_BYTES)).await?;
+    Ok(Cached {
+        final_url,
+        text: tidy(&text).into(),
+    })
 }
 
 /// Pages come with a lot of space around lists and menus.
@@ -181,7 +178,7 @@ impl Resolve for PublicResolver {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_url, eval_web_fetch, is_public, page, tidy};
+    use super::{check_url, eval_web_fetch, is_public, tidy};
 
     use serde_json::json;
 
@@ -236,28 +233,5 @@ mod tests {
     fn the_empty_space_of_a_page_is_left_out() {
         let text = " \nTitle   \n  \n \n\n-      item\n    code - x\n";
         assert_eq!(tidy(text), "Title\n\n- item\n    code - x");
-    }
-
-    #[test]
-    fn a_long_page_is_read_in_parts() {
-        let first = page("u", "ééééé", 0, 3);
-        assert_eq!(first["content"], "ééé");
-        assert!(first["note"].as_str().unwrap().contains("`offset` 3"));
-        assert_eq!(
-            page("u", "ééééé", 3, 3),
-            json!({"url": "u", "content": "éé"})
-        );
-        assert!(
-            page("u", "ab", 5, 3)["note"]
-                .as_str()
-                .unwrap()
-                .contains("only has 2")
-        );
-        assert!(
-            page("u", " ", 0, 3)["note"]
-                .as_str()
-                .unwrap()
-                .contains("JavaScript")
-        );
     }
 }

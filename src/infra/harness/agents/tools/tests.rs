@@ -856,6 +856,8 @@ fn a_review_needs_tests_that_really_ran() {
     ));
     // Failing tests are a result too: the reviewer decides.
     assert!(has_run("run_oracle", json!({"exit_code": 101})));
+    let empty = json!({"exit_code": 5, "no_tests_ran": ["cargo test typo"]});
+    assert!(!has_run("run_oracle", empty));
     let denied = json!({"error": "denied"});
     assert!(!has_run("run_oracle", denied));
     assert!(!has_run("run_read", passed()));

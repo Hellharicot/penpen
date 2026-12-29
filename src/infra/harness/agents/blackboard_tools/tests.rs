@@ -4,7 +4,7 @@ use super::dispatch::{
 };
 use super::explorations::{
     MAX_REFERENCED_EXPLORATIONS_BYTES, describe_deliverable_explorations,
-    read_explorations_for_reply, snapshot_pinned_explorations,
+    read_explorations_for_reply, snapshot_explorations,
 };
 use crate::infra::harness::board::state::read_state_file;
 use crate::infra::harness::board::transitions::write_blackboard_file;
@@ -107,7 +107,7 @@ fn read_exploration_includes_named_files_and_supports_list_only() {
 }
 
 #[test]
-fn durable_explorations_survive_clear_and_respect_include_durable() {
+fn explorations_are_shared_by_the_lanes_and_respect_include_durable() {
     let dir = temp_harness_dir("durable-explorations");
     let w_eph = eval_blackboard_tool_in(
         &dir,
@@ -131,17 +131,13 @@ fn durable_explorations_survive_clear_and_respect_include_durable() {
             .unwrap();
     assert_eq!(only_eph["files"], json!(["temp-note.md"]));
 
-    // Clearing removes ephemeral files and preserves pinned/ (and plan/).
+    // What the Plan lane wrote is read from Design too, without shadowing.
     let plan_dir = crate::infra::harness::board::folders::plan_explorations_dir(&dir);
     fs::create_dir_all(&plan_dir).unwrap();
     fs::write(plan_dir.join("p.md"), "plan note").unwrap();
-    crate::infra::harness::board::folders::clear_explorations(
-        &crate::infra::harness::runtime::actor::capture(),
-        &dir,
-    );
-    assert!(!dir.join("explorations/temp-note.md").exists());
-    assert!(dir.join("explorations/pinned/repo-rule.md").exists());
-    assert!(plan_dir.join("p.md").exists());
+    let plan_note =
+        eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "p"})).unwrap();
+    assert_eq!(plan_note["file"], "explorations/plan/p.md");
 
     // Reading by plain name falls back to pinned/, and listing shows it as durable.
     let by_name =
@@ -157,10 +153,13 @@ fn durable_explorations_survive_clear_and_respect_include_durable() {
 
     let index =
         eval_blackboard_tool_in(&dir, "read_exploration", &json!({"list_only": true})).unwrap();
-    assert_eq!(index["files"], json!(["pinned/repo-rule.md"]));
     assert_eq!(
-        index["index"],
-        json!([{"name": "repo-rule", "file": "pinned/repo-rule.md", "heading": "# Repo rule", "durable": true}])
+        index["files"],
+        json!(["temp-note.md", "pinned/repo-rule.md", "plan/p.md"])
+    );
+    assert_eq!(
+        index["index"][1],
+        json!({"name": "repo-rule", "file": "pinned/repo-rule.md", "heading": "# Repo rule", "durable": true})
     );
 
     // Auto-named writes share a single counter across ephemeral and pinned folders.
@@ -207,19 +206,27 @@ fn durable_explorations_survive_clear_and_respect_include_durable() {
     .unwrap();
     assert_eq!(read_eph["content"], "eph body");
 
+    assert_reply_has_only_what_is_new(&dir);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn assert_reply_has_only_what_is_new(dir: &std::path::Path) {
     // `read_explorations_for_reply` excludes pre-existing durable notes but includes newly written ones.
-    let before = snapshot_pinned_explorations(&dir);
+    let before = snapshot_explorations(dir);
     eval_blackboard_tool_in(
-        &dir,
+        dir,
         "write_exploration",
         &json!({"name": "new-durable", "body": "fresh durable fact", "durable": true}),
     )
     .unwrap();
-    let reply_docs = read_explorations_for_reply(&dir, &before).unwrap().unwrap();
+    let reply_docs = read_explorations_for_reply(dir, &before).unwrap().unwrap();
     let reply_content = reply_docs["content"].as_str().unwrap();
     assert!(reply_content.contains("fresh durable fact"));
     assert!(!reply_content.contains("durable detail"));
-    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        !reply_content.contains("ephemeral detail"),
+        "kept, so not repeated"
+    );
 }
 
 #[test]
@@ -1060,4 +1067,42 @@ fn read_activity_is_removed_from_blackboard_tools() {
             !crate::domain::harness::assets::harness_role_tool_cap(role).contains(&"read_activity")
         );
     }
+}
+
+#[test]
+fn plan_reads_what_spec_explored_and_names_never_collide() {
+    let dir = temp_harness_dir("shared-explorations");
+    let write = |body: &str| {
+        eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": body})).unwrap()
+    };
+    write("# Spec fact");
+    let previous = crate::infra::harness::lane::current();
+    crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Plan);
+    let list = eval_blackboard_tool_in(&dir, "read_exploration", &json!({"list_only": true}));
+    let named = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": "spec/explorations-1"}),
+    );
+    let planned = write("# Plan fact");
+    crate::infra::harness::lane::set_current_for_test(previous);
+    assert_eq!(list.unwrap()["files"], json!(["spec/explorations-1.md"]));
+    assert_eq!(named.unwrap()["content"], "# Spec fact");
+    assert_eq!(planned["file"], "explorations/explorations-2.md");
+
+    let threads: Vec<_> = (0..8)
+        .map(|n| {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let body = json!({"body": format!("answer {n}")});
+                eval_blackboard_tool_in(&dir, "write_exploration", &body).unwrap();
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    // The spec's one and the 8 answers.
+    assert_eq!(super::shelves::next_file_name(&dir), "explorations-11.md");
+    let _ = fs::remove_dir_all(&dir);
 }

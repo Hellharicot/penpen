@@ -157,6 +157,15 @@ Review is an optional assurance layer controlled by two independent settings in 
 - `code.review_deliverables` (default `true`): reviews each deliverable as soon as it is built, before the next one starts. When there is only a single deliverable and `code.review_global` will run instead, the per-deliverable review is skipped so the same diff is not reviewed twice.
 - `code.review_global` (default `true`): runs a global review of the whole branch once all deliverables finish (ignored with a warning when `code.merge_after: deliverable`).
 
+PenTrim goes over the tests of the whole branch once all deliverables finish: before the global review when there is one, before the closing menu otherwise. With `code.merge_after: deliverable`, there is no such pass, as all is merged by then. PenTrim never changes a test that PenTag found to be a required guard, which checks behavior that an objective asks to keep: such an edit is refused.
+
+`code.final_checks` are commands that must pass on the whole branch. PenPen runs them itself once all deliverables are built and the branch is trimmed, before the final review if there is one, without asking: like `code.test_commands`, they are yours.
+
+- When one fails, a deliverable corrects it, with the failing commands as its acceptance, and they all run again. After `code.limits.review_rounds` such rounds, you decide.
+- What code cannot correct goes to you at once: a program that is missing, changes that are not committed, or a check that changes the project, such as `cargo fmt` without `--check`.
+- The closing menu says when they did not pass on the commit to merge, and merging then asks you to confirm. `:resume build` runs them.
+- With `code.merge_after: deliverable`, they run at the end too, when the deliverables are merged already.
+
 When a deliverable finishes without a per-deliverable review, its status is recorded as `done` (not `reviewed`) and commits omit any AI review line unless a review actually ran.
 
 When a deliverable is reviewed, `_reviewer` gets its objectives in full, its changes since it started, and the summary of `_lead`, and has `_tester` try what its tests never vary, as in [the review](#the-review).
@@ -169,6 +178,8 @@ It sorts each finding with one test: can it be stated against one of the objecti
 After `code.limits.review_rounds` reviews that asked for changes, you decide: have corrective tasks written once more, accept the deliverable as it is, or stop. When `_reviewer` has a question for you during a review, it waits for your answer: type it.
 
 ## Each Task
+
+A test command that runs no test fails, as most runners succeed when a name matches nothing: the success command of a task, the acceptance command of a deliverable and `run_oracle` alike. PenPen knows this from the summaries of Cargo, Go, pytest, unittest, Jest, Vitest and Mocha, and does not judge other runners. In a shell line that you approved, it cannot judge what goes through a pipe or to a file either.
 
 Before a task starts, `_outliner` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `_dev` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
 
@@ -250,7 +261,7 @@ When `code.activity_log: true` is set, each run keeps an activity log, `logs.csv
 
 The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
 
-`run.yaml`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable.
+`run.yaml`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable. Explorations are kept until the feature closes. Spec, Plan and Build read those of one another, and `traces/index.yaml` keeps what the outlines said of each file. Both are checked against the code when read.
 
 ## Configuring the Agents
 

@@ -2,6 +2,7 @@ use super::build_checks::{check_build_wait_for_plan, recheck_build_after_pause};
 use super::close_flow::close_pipeline_menu_raw;
 use super::close_menu::ask_lead_how;
 use super::deliverable::run_deliverables;
+use super::final_checks::{Checked, check_branch};
 use super::final_review::{correct_final_review, final_review, finish_deliverables};
 use super::queue::{
     clear_pending_build_wake, exec_finished, handoff_lock, pending_build_wake_lock,
@@ -196,11 +197,12 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
 /// questions of the build.
 async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Result<FinishOutcome> {
     let dir = project_harness_dir()?;
-    if config.settings.harness.read().merges_each() {
+    let merges_each = config.settings.harness.read().merges_each();
+    let is_unreviewed = !merges_each && current_review_verdict(&dir)? == Verdict::Pending;
+    if merges_each {
         finish_deliverables(config)?;
-    } else if config.settings.harness.read().effective_review_global()
-        && current_review_verdict(&dir)? == Verdict::Pending
-    {
+    } else if is_unreviewed {
+        // Before the closing menu, whether a final review follows or each deliverable had its own.
         if !super::trim::trim_branch(config, &dir, abort_signal).await? {
             crate::infra::harness::runtime::build::step(
                 "branch trimming paused because HEAD changed — inspect the tree and `:resume`",
@@ -208,6 +210,12 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
             clear_pending_build_wake();
             return Ok(FinishOutcome::Waiting);
         }
+    }
+    // Before the review, which would be for nothing on a branch to correct.
+    if let Checked::Correcting = check_branch(config, &dir, abort_signal).await? {
+        return Ok(FinishOutcome::MoreWork);
+    }
+    if is_unreviewed && config.settings.harness.read().effective_review_global() {
         if !final_review(config, &dir, abort_signal).await? {
             crate::infra::harness::runtime::build::step(
                 "the final review waits — `:resume` goes on",

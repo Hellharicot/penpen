@@ -7,6 +7,7 @@ pub mod html_to_md;
 pub mod icons;
 pub mod id;
 pub mod path;
+pub mod request_wait;
 pub mod style;
 pub mod terminal;
 pub mod text;

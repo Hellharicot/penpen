@@ -1,13 +1,14 @@
+use super::shelves::{Shelf, next_file_name, read_note, shelves, split_prefix, write_note};
+
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::fs::read_to_string;
 
 pub(super) const MAX_REFERENCED_EXPLORATIONS_BYTES: usize = 16 * 1024;
 
-/// Without `name`, a write creates the next `explorations-N.md` and a read returns all `.md`
-/// files (or only a lightweight index when `list_only` is true). With `name`, both target
-/// that single file. When `durable` is true on write, the file goes into `explorations/pinned/`
-/// and survives phase and task transitions.
+/// Beyond, a read of all gives the index: what is kept adds up.
+const MAX_READ_ALL_BYTES: usize = MAX_REFERENCED_EXPLORATIONS_BYTES;
+
 fn is_plain_component(name: &str) -> bool {
     !name.is_empty()
         && !name.contains('/')
@@ -23,99 +24,46 @@ fn is_plain_component(name: &str) -> bool {
 }
 
 fn read_single_exploration(
-    explorations: &std::path::Path,
-    pinned: &std::path::Path,
-    plan: Option<&std::path::Path>,
+    project: &std::path::Path,
+    shelves: &[Shelf],
     name: &str,
     requested_durable: Option<bool>,
 ) -> Result<Value> {
-    if let Some(pinned_name) = name.strip_prefix("pinned/") {
-        if requested_durable == Some(false) {
-            bail!("`pinned/` explorations are durable; omit `durable` or set it to true.");
-        }
-        let path = pinned.join(format!("{pinned_name}.md"));
-        if !path.exists() {
-            bail!("`explorations/pinned/{pinned_name}.md` does not exist yet.");
-        }
-        let content = read_to_string(&path)
-            .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        return Ok(json!({
-            "file": format!("explorations/pinned/{pinned_name}.md"),
-            "name": pinned_name,
-            "durable": true,
-            "content": content,
-        }));
-    }
-    if let Some(plan_name) = name.strip_prefix("plan/") {
-        let Some(plan_dir) = plan else {
-            bail!("`plan/` explorations are only readable from the Build lane.");
+    let file_name = format!("{name}.md");
+    let found = shelves
+        .iter()
+        .filter(|shelf| requested_durable.is_none_or(|v| v == shelf.durable))
+        .find(|shelf| shelf.path.join(&file_name).is_file());
+    let Some(shelf) = found else {
+        let label = match (requested_durable, shelves) {
+            (Some(true), _) => format!("pinned/{file_name}"),
+            (_, [only]) => only.label(&file_name),
+            _ => file_name,
         };
-        let path = plan_dir.join(format!("{plan_name}.md"));
-        if !path.exists() {
-            bail!("`explorations/plan/{plan_name}.md` does not exist yet.");
-        }
-        let content = read_to_string(&path)
-            .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        return Ok(json!({
-            "file": format!("explorations/plan/{plan_name}.md"),
-            "name": plan_name,
-            "durable": false,
-            "content": content,
-        }));
-    }
-    let ephemeral_path = explorations.join(format!("{name}.md"));
-    let pinned_path = pinned.join(format!("{name}.md"));
-    let plan_path = plan.map(|p| p.join(format!("{name}.md")));
-    let (path, label, durable) = match requested_durable {
-        Some(true) if pinned_path.exists() => {
-            (pinned_path, format!("explorations/pinned/{name}.md"), true)
-        }
-        Some(true) => bail!("`explorations/pinned/{name}.md` does not exist yet."),
-        Some(false) | None if ephemeral_path.exists() => {
-            (ephemeral_path, format!("explorations/{name}.md"), false)
-        }
-        None if pinned_path.exists() => {
-            (pinned_path, format!("explorations/pinned/{name}.md"), true)
-        }
-        None if plan_path.as_ref().is_some_and(|p| p.exists()) => (
-            plan_path.unwrap(),
-            format!("explorations/plan/{name}.md"),
-            false,
-        ),
-        Some(false) | None => bail!("`explorations/{name}.md` does not exist yet."),
+        bail!("`explorations/{label}` does not exist yet.");
     };
-    let content =
-        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    Ok(json!({"file": label, "name": name, "durable": durable, "content": content}))
+    let content = read_note(&shelf.path.join(&file_name), project)?;
+    Ok(json!({
+        "file": format!("explorations/{}", shelf.label(&file_name)),
+        "name": name,
+        "durable": shelf.durable,
+        "content": content,
+    }))
 }
 
 fn collect_exploration_entries(
-    explorations: &std::path::Path,
-    pinned: &std::path::Path,
-    plan: Option<&std::path::Path>,
+    shelves: &[Shelf],
     include_durable: bool,
 ) -> Result<Vec<(std::path::PathBuf, String, bool)>> {
-    let mut entries: Vec<(std::path::PathBuf, String, bool)> = list_md_files(explorations)?
-        .into_iter()
-        .map(|p| {
-            let label = p.file_name().unwrap().to_string_lossy().to_string();
-            (p, label, false)
-        })
-        .collect();
-    if include_durable && pinned != explorations && pinned.is_dir() {
-        entries.extend(list_md_files(pinned)?.into_iter().map(|p| {
-            let label = format!("pinned/{}", p.file_name().unwrap().to_string_lossy());
-            (p, label, true)
-        }));
-    }
-    if let Some(plan_dir) = plan
-        && plan_dir != explorations
-        && plan_dir.is_dir()
-    {
-        entries.extend(list_md_files(plan_dir)?.into_iter().map(|p| {
-            let label = format!("plan/{}", p.file_name().unwrap().to_string_lossy());
-            (p, label, false)
-        }));
+    let mut entries = vec![];
+    for shelf in shelves {
+        if !shelf.path.is_dir() || (shelf.durable && !include_durable) {
+            continue;
+        }
+        for path in list_md_files(&shelf.path)? {
+            let label = shelf.label(&path.file_name().unwrap_or_default().to_string_lossy());
+            entries.push((path, label, shelf.durable));
+        }
     }
     Ok(entries)
 }
@@ -148,82 +96,59 @@ fn build_exploration_index(entries: &[(std::path::PathBuf, String, bool)]) -> Re
     Ok(index)
 }
 
-fn next_exploration_filename(
-    explorations: &std::path::Path,
-    pinned: &std::path::Path,
-    plan: Option<&std::path::Path>,
-) -> String {
-    let mut max_n = 0usize;
-    let mut dirs = vec![explorations, pinned];
-    if let Some(plan_dir) = plan
-        && plan_dir != explorations
-    {
-        dirs.push(plan_dir);
-    }
-    for dir_to_scan in dirs {
-        for entry in std::fs::read_dir(dir_to_scan)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            if let Some(fname) = entry.file_name().to_str()
-                && let Some(rest) = fname
-                    .strip_prefix("explorations-")
-                    .and_then(|r| r.strip_suffix(".md"))
-                && let Ok(n) = rest.parse::<usize>()
-            {
-                max_n = max_n.max(n);
-            }
-        }
-    }
-    format!("explorations-{}.md", max_n + 1)
-}
-
 fn read_exploration_in(
-    explorations: &std::path::Path,
-    pinned: &std::path::Path,
-    plan: Option<&std::path::Path>,
-    name: Option<&str>,
+    project: &std::path::Path,
+    shelves: &[Shelf],
     arguments: &Value,
 ) -> Result<Value> {
-    std::fs::create_dir_all(explorations)
-        .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
-    if let Some(n) = name {
-        let requested_durable = arguments.get("durable").and_then(|v| v.as_bool());
-        return read_single_exploration(explorations, pinned, plan, n, requested_durable);
-    }
     let include_durable = arguments
         .get("include_durable")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let entries = collect_exploration_entries(explorations, pinned, plan, include_durable)?;
+    let entries = collect_exploration_entries(shelves, include_durable)?;
     let file_names: Vec<String> = entries.iter().map(|(_, label, _)| label.clone()).collect();
-    if arguments
+    let list_only = arguments
         .get("list_only")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
+        .unwrap_or(false);
+    let size: u64 = entries
+        .iter()
+        .filter_map(|(path, ..)| path.metadata().ok())
+        .map(|about| about.len())
+        .sum();
+    let is_too_much = entries.len() > 1 && size > MAX_READ_ALL_BYTES as u64;
+    if list_only || is_too_much {
         let index = build_exploration_index(&entries)?;
-        return Ok(json!({"file": "explorations/", "files": file_names, "index": index}));
+        let mut out = json!({"file": "explorations/", "files": file_names, "index": index});
+        if !list_only {
+            out["note"] = "Too much to give all at once: read those you need with `name`".into();
+        }
+        return Ok(out);
     }
+    let content = join_notes(project, &entries)?;
+    Ok(json!({"file": "explorations/", "files": file_names, "content": content}))
+}
+
+fn join_notes(
+    project: &std::path::Path,
+    entries: &[(std::path::PathBuf, String, bool)],
+) -> Result<String> {
     let mut content = String::new();
-    for (p, label, _) in &entries {
-        let body =
-            read_to_string(p).with_context(|| format!("Unable to read `{}`", p.display()))?;
+    for (path, label, _) in entries {
+        let body = read_note(path, project)?;
         content.push_str(&format!("## {label}\n\n{body}"));
         if !body.ends_with('\n') {
             content.push('\n');
         }
         content.push('\n');
     }
-    Ok(json!({"file": "explorations/", "files": file_names, "content": content}))
+    Ok(content)
 }
 
 fn write_exploration_in(
-    explorations: &std::path::Path,
-    pinned: &std::path::Path,
-    plan: Option<&std::path::Path>,
-    name: Option<&str>,
+    actor: &crate::infra::harness::lane::Actor,
+    dir: &std::path::Path,
+    project: &std::path::Path,
     tool: &str,
     arguments: &Value,
 ) -> Result<Value> {
@@ -235,16 +160,30 @@ fn write_exploration_in(
         .get("durable")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let target_dir = if durable { pinned } else { explorations };
-    std::fs::create_dir_all(target_dir)
+    let name = arguments.get("name").and_then(|v| v.as_str());
+    if name.is_some_and(|v| !is_plain_component(v)) {
+        bail!(
+            "Invalid `name` for {tool}: must be a plain file name without path separators or `..`"
+        );
+    }
+    let target_dir = match durable {
+        true => crate::infra::harness::board::folders::pinned_explorations_dir(dir),
+        false => crate::infra::harness::board::folders::explorations_dir(actor, dir),
+    };
+    // From the choice of the number to the file that takes it.
+    let _guard =
+        crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::EXPLORATIONS);
+    std::fs::create_dir_all(&target_dir)
         .with_context(|| format!("Unable to create `{}`", target_dir.display()))?;
     let file_name = match name {
         Some(n) => format!("{n}.md"),
-        None => next_exploration_filename(explorations, pinned, plan),
+        None => next_file_name(dir),
     };
-    let path = target_dir.join(&file_name);
-    std::fs::write(&path, body.trim_start_matches('\n'))
-        .with_context(|| format!("Unable to write `{}`", path.display()))?;
+    write_note(
+        &target_dir.join(&file_name),
+        project,
+        body.trim_start_matches('\n'),
+    )?;
     let file_label = if durable {
         format!("explorations/pinned/{file_name}")
     } else {
@@ -259,43 +198,27 @@ pub(super) fn eval_exploration_tool_in(
     arguments: &Value,
 ) -> Result<Value> {
     let actor = crate::infra::harness::runtime::actor::capture();
-    let explorations = crate::infra::harness::board::folders::explorations_dir(&actor, dir);
-    let pinned = crate::infra::harness::board::folders::pinned_explorations_dir(dir);
-    let name = arguments.get("name").and_then(|v| v.as_str());
-    let plan_dir = crate::infra::harness::board::folders::plan_explorations_dir(dir);
-    let shared_plan =
-        (actor.lane == crate::infra::harness::lane::Lane::Build).then_some(plan_dir.as_path());
-    if let Some(n) = name {
-        let valid = if tool == "read_exploration"
-            && let Some(pinned_name) = n.strip_prefix("pinned/")
-        {
-            is_plain_component(pinned_name)
-        } else if tool == "read_exploration"
-            && shared_plan.is_some()
-            && let Some(plan_name) = n.strip_prefix("plan/")
-        {
-            is_plain_component(plan_name)
-        } else {
-            is_plain_component(n)
-        };
-        if !valid {
-            bail!(
-                "Invalid `name` for {tool}: must be a plain file name without path separators or `..`"
-            );
+    let project = std::env::current_dir().context("Unable to read current directory")?;
+    if tool != "read_exploration" {
+        return write_exploration_in(&actor, dir, &project, tool, arguments);
+    }
+    let Some(name) = arguments.get("name").and_then(|v| v.as_str()) else {
+        return read_exploration_in(&project, &shelves(&actor, dir), arguments);
+    };
+    let durable = arguments.get("durable").and_then(|v| v.as_bool());
+    let (searched, name, durable) = match split_prefix(dir, name) {
+        Some((shelf, _)) if shelf.durable && durable == Some(false) => {
+            bail!("`pinned/` explorations are durable; omit `durable` or set it to true.")
         }
+        Some((shelf, rest)) => (vec![shelf], rest, None),
+        None => (shelves(&actor, dir), name.to_string(), durable),
+    };
+    if !is_plain_component(&name) {
+        bail!(
+            "Invalid `name` for {tool}: must be a plain file name without path separators or `..`"
+        );
     }
-    if tool == "read_exploration" {
-        read_exploration_in(&explorations, &pinned, shared_plan, name, arguments)
-    } else {
-        write_exploration_in(
-            &explorations,
-            &pinned,
-            Some(plan_dir.as_path()),
-            name,
-            tool,
-            arguments,
-        )
-    }
+    read_single_exploration(&project, &searched, &name, durable)
 }
 
 fn list_md_files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
@@ -314,54 +237,35 @@ fn list_md_files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
     Ok(files)
 }
 
-/// Snapshot of durable exploration contents (`explorations/pinned/*.md`), used to detect
-/// durable notes written or updated during a single `ask_explorer` turn.
-pub fn snapshot_pinned_explorations(
+/// What each exploration that the caller can read holds, before `PenSearch` works.
+pub fn snapshot_explorations(
     dir: &std::path::Path,
-) -> std::collections::BTreeMap<String, String> {
-    let pinned = crate::infra::harness::board::folders::pinned_explorations_dir(dir);
-    let Ok(files) = list_md_files(&pinned) else {
-        return std::collections::BTreeMap::new();
-    };
-    files
+) -> std::collections::BTreeMap<std::path::PathBuf, String> {
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let entries = collect_exploration_entries(&shelves(&actor, dir), true).unwrap_or_default();
+    entries
         .into_iter()
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().to_string();
-            let body = read_to_string(&p).ok()?;
-            Some((name, body))
+        .filter_map(|(path, ..)| {
+            let body = read_to_string(&path).ok()?;
+            Some((path, body))
         })
         .collect()
 }
 
-/// Returns ephemeral explorations plus any durable exploration added or changed since `before`.
+/// Only what was written since `before`: what is kept would grow each reply.
 pub fn read_explorations_for_reply(
     dir: &std::path::Path,
-    before: &std::collections::BTreeMap<String, String>,
+    before: &std::collections::BTreeMap<std::path::PathBuf, String>,
 ) -> Result<Option<Value>> {
-    let mut out =
-        eval_exploration_tool_in(dir, "read_exploration", &json!({"include_durable": false}))?;
-    let after = snapshot_pinned_explorations(dir);
-    let mut files = out["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(String::from))
-        .collect::<Vec<_>>();
-    let mut content = out["content"].as_str().unwrap_or_default().to_string();
-    for (name, body) in after {
-        if before.get(&name).map(String::as_str) == Some(body.as_str()) {
-            continue;
-        }
-        files.push(format!("pinned/{name}"));
-        content.push_str(&format!("## pinned/{name}\n\n{body}"));
-        if !body.ends_with('\n') {
-            content.push('\n');
-        }
-        content.push('\n');
-    }
-    out["files"] = json!(files);
-    out["content"] = json!(content);
-    Ok(Some(out))
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let mut entries = collect_exploration_entries(&shelves(&actor, dir), true)?;
+    entries.retain(|(path, ..)| before.get(path) != read_to_string(path).ok().as_ref());
+    let files: Vec<&String> = entries.iter().map(|(_, label, _)| label).collect();
+    let content = join_notes(&project, &entries)?;
+    Ok(Some(
+        json!({"file": "explorations/", "files": files, "content": content}),
+    ))
 }
 
 /// Formats durable exploration files referenced by `deliverable_id` so execution agents
@@ -377,6 +281,7 @@ pub fn describe_deliverable_explorations(dir: &std::path::Path, deliverable_id: 
         return String::new();
     }
     let pinned = crate::infra::harness::board::folders::pinned_explorations_dir(dir);
+    let project = std::env::current_dir().unwrap_or_default();
     let mut section = String::new();
     let mut seen = Vec::new();
     for raw in &deliverable.explorations {
@@ -392,7 +297,7 @@ pub fn describe_deliverable_explorations(dir: &std::path::Path, deliverable_id: 
         if path.parent() != Some(pinned.as_path()) {
             continue;
         }
-        let Ok(body) = read_to_string(&path) else {
+        let Ok(body) = read_note(&path, &project) else {
             continue;
         };
         if section.is_empty() {

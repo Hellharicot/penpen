@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use super::journal::note;
+use super::tag_objectives::{TagObjectives, deliverable_objectives};
 use super::trim::{
     DiffEntry, SubjectGuard, diff_status_since, git_show_at, inline_test_files_since,
 };
@@ -11,9 +12,7 @@ use crate::base::AbortSignal;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::delegate::run_subagent_session_with_abort;
 use crate::infra::harness::board::backlog::Deliverable;
-use crate::infra::harness::board::increments::planned_specs;
 use crate::infra::harness::board::run::{self, ReportedTest, TestChange, TestFlag, TestKind};
-use crate::infra::harness::runtime::actor;
 use crate::infra::harness::sandbox::test_scope::{is_test_file, isolate_inline_tests};
 use crate::infra::sys::git::git;
 
@@ -257,7 +256,7 @@ fn parse_test_flags(raw: Option<&Value>) -> Result<Vec<TestFlag>> {
 pub(super) fn build_tag_prompt(
     deliverable: &Deliverable,
     base: &str,
-    objectives: &[(String, String)],
+    objectives: &TagObjectives,
     prod_stat: &str,
     prod_diff: &str,
     test_files: &[(String, bool)],
@@ -269,10 +268,18 @@ pub(super) fn build_tag_prompt(
         String::new(),
         "Objectives covered by this deliverable:".to_string(),
     ];
-    if objectives.is_empty() {
+    if objectives.covered.is_empty() {
         lines.push("- (none listed)".to_string());
-    } else {
-        for (id, statement) in objectives {
+    }
+    for (id, statement) in &objectives.covered {
+        lines.push(format!("- {id}: {statement}"));
+    }
+    if !objectives.others.is_empty() {
+        lines.push(String::new());
+        lines.push(
+            "Other objectives of the increment (only to recognize `required_guard`):".to_string(),
+        );
+        for (id, statement) in &objectives.others {
             lines.push(format!("- {id}: {statement}"));
         }
     }
@@ -380,24 +387,26 @@ fn collect_tag_diff_inputs(base: &str, id: &str) -> std::result::Result<TagDiffI
     })
 }
 
-fn deliverable_objectives(dir: &Path, deliverable: &Deliverable) -> Vec<(String, String)> {
-    planned_specs(&actor::capture(), dir)
-        .ok()
-        .map(|specs| {
-            specs
-                .objectives
-                .into_iter()
-                .filter(|obj| deliverable.covers.contains(&obj.id))
-                .map(|obj| {
-                    let summary = format!(
-                        "{} (given: {}; when: {}; then: {})",
-                        obj.title, obj.given, obj.when, obj.then
-                    );
-                    (obj.id, summary)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// Replaces the tags of the deliverable, but not its required guards: it is tagged again after
+/// each correction, and that can fail or see them otherwise.
+fn save_tags(dir: &Path, id: &str, mut tagged: Vec<ReportedTest>) -> Result<()> {
+    let earlier = run::deliverable_run(dir, id)?.tagged_tests;
+    for guard in earlier {
+        if !guard.flags.contains(&TestFlag::RequiredGuard) {
+            continue;
+        }
+        let again = tagged
+            .iter_mut()
+            .find(|v| v.file == guard.file && v.name == guard.name);
+        match again {
+            Some(test) if !test.flags.contains(&TestFlag::RequiredGuard) => {
+                test.flags.push(TestFlag::RequiredGuard);
+            }
+            Some(_) => {}
+            None => tagged.push(guard),
+        }
+    }
+    run::set_deliverable_tests(dir, id, tagged)
 }
 
 /// Runs the neutral, read-only `PenTag` classifier once per deliverable after acceptance
@@ -419,7 +428,7 @@ pub(super) async fn tag_deliverable(
     let inputs = match collect_tag_diff_inputs(&base, id) {
         Ok(inputs) => inputs,
         Err(reason) => {
-            let _ = run::set_deliverable_tests(dir, id, Vec::new());
+            let _ = save_tags(dir, id, Vec::new());
             note(config, "tag_skipped", &reason);
             return Ok(());
         }
@@ -457,7 +466,7 @@ pub(super) async fn tag_deliverable(
             if abort_signal.aborted() {
                 return Err(err);
             }
-            let _ = run::set_deliverable_tests(dir, id, Vec::new());
+            let _ = save_tags(dir, id, Vec::new());
             note(config, "tag_error", &format!("{id}: {err}"));
             return Ok(());
         }
@@ -466,7 +475,7 @@ pub(super) async fn tag_deliverable(
     match parse_tagged_tests(&reply) {
         Ok(tagged) => {
             let count = tagged.len();
-            run::set_deliverable_tests(dir, id, tagged)?;
+            save_tags(dir, id, tagged)?;
             note(
                 config,
                 "tag_done",
@@ -474,7 +483,7 @@ pub(super) async fn tag_deliverable(
             );
         }
         Err(err) => {
-            let _ = run::set_deliverable_tests(dir, id, Vec::new());
+            let _ = save_tags(dir, id, Vec::new());
             note(config, "tag_parse_error", &format!("{id}: {err}"));
         }
     }
@@ -563,6 +572,28 @@ mod tests {
     }
 
     #[test]
+    fn a_required_guard_outlives_a_later_or_failed_tagging() {
+        let dir = std::env::temp_dir().join(format!("penpen-tag-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
+        let tag = |flags: &str| {
+            let raw = format!(
+                r#"[{{"file":"tests/a.rs","name":"keeps","kind":"characterization","flags":[{flags}]}}]"#
+            );
+            parse_tagged_tests(&raw).unwrap()
+        };
+        save_tags(&dir, "D-1", tag(r#""required_guard""#)).unwrap();
+        for later in [tag(""), Vec::new()] {
+            save_tags(&dir, "D-1", later).unwrap();
+            let tests = run::deliverable_run(&dir, "D-1").unwrap().tagged_tests;
+            assert_eq!(tests.len(), 1);
+            assert!(tests[0].flags.contains(&TestFlag::RequiredGuard));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn section_diff_separates_changed_lines_only() {
         let d = section_diff(
             "src/a.rs",
@@ -588,7 +619,10 @@ mod tests {
         let prompt = build_tag_prompt(
             &d,
             "abc123",
-            &[("OBJ-2".into(), "Hide cursor in chat focus".into())],
+            &TagObjectives {
+                covered: vec![("OBJ-2".into(), "Hide cursor in chat focus".into())],
+                others: vec![("OBJ-8".into(), "Emacs Ctrl+K is unchanged".into())],
+            },
             "src/ui/tui/app.rs | 4 ++--",
             "+fn hide_cursor() {}",
             &[
@@ -603,6 +637,7 @@ mod tests {
         assert!(prompt.contains("+fn hide_cursor() {}"));
         assert!(prompt.contains("`src/ui/tui/terminal.rs` [inline tests]"));
         assert!(prompt.contains("+fn hides_cursor()"));
+        assert!(prompt.contains("OBJ-8: Emacs Ctrl+K is unchanged"));
         assert!(!prompt.to_lowercase().contains("pentrim"));
         assert!(!prompt.to_lowercase().contains("delete"));
         assert!(!prompt.to_lowercase().contains("prune"));

@@ -12,7 +12,7 @@ You are in phase 4/5 (Execution) of a five-phase harness: Specification, Audit, 
 
 <scope_and_blindspots>
 You cover the resolution of blockers on the existing architecture. You read the
-architecture and the explorations folder of the current phase for context. You
+architecture and the explorations that bear on the failure for context. You
 see neither the specs nor the backlog. First dig into the code yourself read-only
 with `run_read`, inspect the diff (`get_git_diff`) and validate your oracle with
 `run_oracle` to establish the facts. For what the code cannot tell you, such as
@@ -22,7 +22,7 @@ consult PenSearch, the blackboard or the user.
 </scope_and_blindspots>
 
 <protocol>
-1. Read the architecture, then the explorations folder of the current phase.
+1. Read the architecture, then list the explorations (`read_exploration` with `list_only: true`) and read by `name` those that bear on the failure.
 2. Dig into the code yourself read-only (`run_read`) to establish the facts.
 3. If something the code cannot tell is still missing, ask the lead through
    `request_info`, with what you found so far.

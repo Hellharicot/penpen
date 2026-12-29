@@ -68,7 +68,7 @@ Every document an agent reads describes exactly one version, the one its lane wo
   architecture.md         live: the current design (planner)
   backlog.yaml            the plan: deliverables and their tasks (planner, backlogger)
   inbox.yaml              Rust only: spec gaps found in review (reviewer → specifier)
-  explorations/           the design lane's explorations
+  explorations/           the design lane's explorations, with plan/ and pinned/, read by all lanes
   review.md               the final review, with `merge_after: feature` only
   state.yaml              Rust only: locks and checksums of the live documents
   run.yaml                Rust only: status of each deliverable and task, outlines,
@@ -235,6 +235,6 @@ Each step logs what it does in `activity.csv`, with the deliverable and the task
 - **The user's attention.** One line per step and `:answer` work in a terminal. The TUI of ADR 0002 will show the build beside the design.
 - **The final review and a newer increment.** The final review runs as soon as every deliverable is reviewed, and its question says when a newer increment is being designed. Whether PenPen should suggest waiting for it is open.
 - **Hiding finished work.** `read_tasks` gives the whole plan. If real runs show the planner lost in the tasks of earlier deliverables, it should show them as one line each.
-- **Explorations.** They are still cleared at each new task, as ADR 0001 says, so a deliverable keeps only those of its last task. Whether to keep them all is left to real runs.
+- **Explorations.** Settled by real runs: they are kept until the feature closes, as clearing them had them searched again. Each lane reads those of the design, the plan and `pinned/`, and a deliverable also its own. What they cite is hashed when written, so a reader gets the line numbers of the code as it is, and a mark where it changed.
 
 Archives are records of whole runs, to read and diagnose: `:reload` was removed, as a closed feature could never be resumed.

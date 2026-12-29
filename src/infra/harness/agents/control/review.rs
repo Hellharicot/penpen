@@ -156,9 +156,7 @@ fn collect_correction_commands<'a>(
 
 /// Adds the deliverable that corrects what the final review found, and starts it.
 fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
-    use crate::infra::harness::board::backlog::{
-        Deliverable, add_followup_deliverable, load_deliverables,
-    };
+    use crate::infra::harness::board::backlog::{Deliverable, load_deliverables};
     let mut covers: Vec<String> = defects.iter().map(|v| v.objective.clone()).collect();
     covers.sort();
     covers.dedup();
@@ -187,6 +185,30 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         [one] => one.to_string(),
         _ => String::new(),
     };
+    let deliverable = Deliverable {
+        commit_type: "fix".to_string(),
+        scope,
+        title: format!("Corrections from the final review (round {round})"),
+        description: format!(
+            "What the final review of the branch found:\n\n- {}",
+            defects.join("\n- ")
+        ),
+        covers,
+        acceptance: commands.join(" && "),
+        ..Default::default()
+    };
+    start_followup(dir, deliverable, |id, base| {
+        crate::infra::harness::board::run::plan_corrections(dir, id, base, &defects).map(|_| ())
+    })
+}
+
+/// Plans `deliverable` as follow-up work, once `record` saved what it corrects.
+pub(super) fn start_followup(
+    dir: &Path,
+    deliverable: crate::infra::harness::board::backlog::Deliverable,
+    record: impl FnOnce(&str, &str) -> Result<()>,
+) -> Result<String> {
+    use crate::infra::harness::board::backlog::{Deliverable, add_followup_deliverable};
     let increment = match crate::infra::harness::board::increments::current(dir)? {
         Some(inc) if !inc.planned => {
             crate::infra::harness::board::increments::last_planned(dir)?
@@ -199,18 +221,9 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         )?,
     };
     let deliverable = Deliverable {
-        commit_type: "fix".to_string(),
-        scope,
-        title: format!("Corrections from the final review (round {round})"),
-        description: format!(
-            "What the final review of the branch found:\n\n- {}",
-            defects.join("\n- ")
-        ),
-        covers,
-        acceptance: commands.join(" && "),
         // Corrections are follow-up work and wait for their own future EXEC lease.
         increment: increment.clone(),
-        ..Default::default()
+        ..deliverable
     };
     let id = add_followup_deliverable(
         &crate::infra::harness::runtime::actor::capture(),
@@ -219,7 +232,7 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         increment.clone(),
     )?;
     let base = crate::infra::harness::workspace::git::head_commit();
-    crate::infra::harness::board::run::plan_corrections(dir, &id, &base, &defects)?;
+    record(&id, &base)?;
     if crate::infra::harness::board::increments::planning_id(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
