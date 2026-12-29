@@ -65,11 +65,7 @@ impl CommandPolicy {
             hides_dotfiles: !settings.read_dotfiles,
             root,
             read: parse_entries("read_commands", &settings.read_commands)?,
-            oracle: [
-                parse_entries("test_commands", &settings.test_commands)?,
-                parse_entries("final_checks", &settings.final_checks)?,
-            ]
-            .concat(),
+            oracle: parse_entries("test_commands", &settings.test_commands)?,
             max_command_length: settings.max_command_length,
         })
     }

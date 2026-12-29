@@ -159,13 +159,6 @@ Review is an optional assurance layer controlled by two independent settings in 
 
 PenTrim goes over the tests of the whole branch once all deliverables finish: before the global review when there is one, before the closing menu otherwise. With `code.merge_after: deliverable`, there is no such pass, as all is merged by then. PenTrim never changes a test that PenTag found to be a required guard, which checks behavior that an objective asks to keep: such an edit is refused.
 
-`code.final_checks` are commands that must pass on the whole branch. PenPen runs them itself once all deliverables are built and the branch is trimmed, before the final review if there is one, without asking: like `code.test_commands`, they are yours.
-
-- When one fails, a deliverable corrects it, with the failing commands as its acceptance, and they all run again. After `code.limits.review_rounds` such rounds, you decide.
-- What code cannot correct goes to you at once: a program that is missing, changes that are not committed, or a check that changes the project, such as `cargo fmt` without `--check`.
-- The closing menu says when they did not pass on the commit to merge, and merging then asks you to confirm. `:resume build` runs them.
-- With `code.merge_after: deliverable`, they run at the end too, when the deliverables are merged already.
-
 When a deliverable finishes without a per-deliverable review, its status is recorded as `done` (not `reviewed`) and commits omit any AI review line unless a review actually ran.
 
 When a deliverable is reviewed, `_reviewer` gets its objectives in full, its changes since it started, and the summary of `_lead`, and has `_tester` try what its tests never vary, as in [the review](#the-review).

@@ -1,7 +1,6 @@
 //! The tools pilots use to drive the phases, and those that ask the user a question.
 //! None of them moves to the next phase: that is done with `:next`.
 
-mod check_corrections;
 mod dispatch;
 mod phases;
 mod review;
@@ -10,7 +9,6 @@ mod tasks;
 mod tests;
 mod types;
 
-pub use self::check_corrections::{add_check_corrections, check_corrections_request};
 pub use self::dispatch::eval_control_tool_in;
 #[cfg(test)]
 pub use self::phases::{

@@ -87,8 +87,8 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
                 }
                 notes.join(" ")
             }
-            "run_oracle" if settings.listed_checks().is_empty() => "None is listed.".to_string(),
-            "run_oracle" => format!("Listed: {}.", settings.listed_checks().join(", ")),
+            "run_oracle" if settings.test_commands.is_empty() => "None is listed.".to_string(),
+            "run_oracle" => format!("Listed: {}.", settings.test_commands.join(", ")),
             "add_deliverable" | "update_deliverable" if !settings.commit_scopes.is_empty() => {
                 let scopes = settings.commit_scopes.join(", ");
                 format!("The project allows only these scopes: {scopes}, or none.")

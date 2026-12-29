@@ -32,7 +32,6 @@ pub(super) const ANOMALY_EVENTS: &[&str] = &[
     "compress",
     "interrupted",
     "acceptance_failed",
-    "final_checks_failed",
     "task_failed",
     "review_changes",
     "merge_failed",

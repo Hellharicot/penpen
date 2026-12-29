@@ -281,24 +281,6 @@ pub(super) async fn confirm_merge_or_quit(
     }
 }
 
-/// What keeps the branch from having passed the final checks, if anything.
-pub(super) fn final_checks_problem(config: &AppContext, dir: &Path) -> Result<Option<String>> {
-    let commands = config.settings.harness.read().final_checks.clone();
-    if commands.is_empty() {
-        return Ok(None);
-    }
-    let head = crate::infra::harness::workspace::git::head_commit();
-    let saved = crate::infra::harness::board::final_checks::FinalChecks::load(dir);
-    Ok(saved.problem(&commands, &head, is_git_dirty()?))
-}
-
-pub(super) async fn confirm_unchecked_merge(problem: Option<&str>, parent: &str) -> bool {
-    match problem {
-        Some(problem) => is_sure(format!("{problem}. Merge into `{parent}` anyway?")).await,
-        None => true,
-    }
-}
-
 async fn is_sure(question: String) -> bool {
     let answer = spawn_blocking(move || confirm(&question, false)).await;
     matches!(answer, Ok(Some(true)))

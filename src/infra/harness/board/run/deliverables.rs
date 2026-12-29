@@ -259,16 +259,6 @@ pub fn plan_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) ->
     Ok(run.final_rejections)
 }
 
-/// The same for the final checks, whose rounds are not those of the final review.
-pub fn plan_check_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -> Result<()> {
-    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
-    let mut run = load(dir)?;
-    let deliverable = run.deliverables.entry(id.to_string()).or_default();
-    deliverable.base = base.to_string();
-    deliverable.defects = defects.to_vec();
-    save(dir, &run)
-}
-
 pub fn integrated(dir: &Path) -> Result<String> {
     Ok(load(dir)?.integrated)
 }

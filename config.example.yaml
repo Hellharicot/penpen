@@ -198,13 +198,6 @@ code:
   # purely an allowlist of convenience, any test the tester runs counts in a review.
   # A command whose success is required is stated in the specs' success criteria.
   test_commands: []
-  # Commands that must pass on the whole branch, once all is built and trimmed: before the
-  # final review and the merge. What fails is corrected in a new deliverable, up to
-  # `limits.review_rounds` times, then you decide. They are listed as the test_commands are,
-  # and are written the same way: one command each, without pipe nor variable.
-  # Make sure they pass on your branch first.
-  final_checks: []
-  # final_checks: ['cargo test', 'cargo clippy --all-targets -- -D warnings', 'cargo fmt --check']
   oracle_timeout_secs: 600        # The longest a command can run
   # Language servers, with which agents trace the code instead of reading whole files, and
   # rename. They stop with the agent that uses them.

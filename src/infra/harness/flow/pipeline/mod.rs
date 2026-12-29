@@ -8,7 +8,6 @@ mod close_menu;
 mod closing_choices;
 mod deliverable;
 mod escalation;
-mod final_checks;
 mod final_review;
 mod journal;
 mod pilot_loop;

@@ -105,7 +105,6 @@ pub fn apply_close_action(
             "backlog.yaml",
             &[("status", "DRAFT")],
         )?;
-        crate::infra::harness::board::final_checks::forget_rounds(dir)?;
         // An approved review would still mean the end of the pipeline.
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),

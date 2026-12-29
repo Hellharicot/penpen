@@ -2,7 +2,6 @@ use super::build_checks::{check_build_wait_for_plan, recheck_build_after_pause};
 use super::close_flow::close_pipeline_menu_raw;
 use super::close_menu::ask_lead_how;
 use super::deliverable::run_deliverables;
-use super::final_checks::{Checked, check_branch};
 use super::final_review::{correct_final_review, final_review, finish_deliverables};
 use super::queue::{
     clear_pending_build_wake, exec_finished, handoff_lock, pending_build_wake_lock,
@@ -210,10 +209,6 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
             clear_pending_build_wake();
             return Ok(FinishOutcome::Waiting);
         }
-    }
-    // Before the review, which would be for nothing on a branch to correct.
-    if let Checked::Correcting = check_branch(config, &dir, abort_signal).await? {
-        return Ok(FinishOutcome::MoreWork);
     }
     if is_unreviewed && config.settings.harness.read().effective_review_global() {
         if !final_review(config, &dir, abort_signal).await? {
