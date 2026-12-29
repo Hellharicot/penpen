@@ -1005,6 +1005,53 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
 }
 
 #[test]
+fn read_exploration_supports_pinned_prefix() {
+    let dir = temp_harness_dir("pinned-prefix");
+    eval_blackboard_tool_in(
+        &dir,
+        "write_exploration",
+        &json!({"body": "# Repo rule\n\ndurable detail\n", "name": "repo-rule", "durable": true}),
+    )
+    .unwrap();
+
+    let by_name =
+        eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "repo-rule"})).unwrap();
+    let by_prefix = eval_blackboard_tool_in(
+        &dir,
+        "read_exploration",
+        &json!({"name": "pinned/repo-rule"}),
+    )
+    .unwrap();
+    assert_eq!(by_prefix, by_name);
+    assert!(
+        eval_blackboard_tool_in(
+            &dir,
+            "read_exploration",
+            &json!({"name": "pinned/repo-rule", "durable": false})
+        )
+        .is_err()
+    );
+    assert!(
+        eval_blackboard_tool_in(
+            &dir,
+            "read_exploration",
+            &json!({"name": "pinned/../secret"})
+        )
+        .is_err()
+    );
+    assert!(
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "pinned/shadow", "body": "nope"})
+        )
+        .is_err()
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn read_activity_is_removed_from_blackboard_tools() {
     assert!(!is_blackboard_tool("read_activity"));
     assert!(!crate::domain::harness::assets::HARNESS_TOOLS.contains(&"read_activity"));

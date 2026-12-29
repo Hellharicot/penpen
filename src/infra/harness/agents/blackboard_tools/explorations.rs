@@ -29,6 +29,23 @@ fn read_single_exploration(
     name: &str,
     requested_durable: Option<bool>,
 ) -> Result<Value> {
+    if let Some(pinned_name) = name.strip_prefix("pinned/") {
+        if requested_durable == Some(false) {
+            bail!("`pinned/` explorations are durable; omit `durable` or set it to true.");
+        }
+        let path = pinned.join(format!("{pinned_name}.md"));
+        if !path.exists() {
+            bail!("`explorations/pinned/{pinned_name}.md` does not exist yet.");
+        }
+        let content = read_to_string(&path)
+            .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        return Ok(json!({
+            "file": format!("explorations/pinned/{pinned_name}.md"),
+            "name": pinned_name,
+            "durable": true,
+            "content": content,
+        }));
+    }
     if let Some(plan_name) = name.strip_prefix("plan/") {
         let Some(plan_dir) = plan else {
             bail!("`plan/` explorations are only readable from the Build lane.");
@@ -250,6 +267,10 @@ pub(super) fn eval_exploration_tool_in(
         (actor.lane == crate::infra::harness::lane::Lane::Build).then_some(plan_dir.as_path());
     if let Some(n) = name {
         let valid = if tool == "read_exploration"
+            && let Some(pinned_name) = n.strip_prefix("pinned/")
+        {
+            is_plain_component(pinned_name)
+        } else if tool == "read_exploration"
             && shared_plan.is_some()
             && let Some(plan_name) = n.strip_prefix("plan/")
         {
