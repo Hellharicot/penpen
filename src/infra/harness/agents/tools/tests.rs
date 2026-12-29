@@ -27,7 +27,7 @@ fn call(name: &str, args: Value) -> ToolCall {
 
 #[tokio::test]
 async fn harness_tools_wait_for_the_worktree_lock() {
-    let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+    let worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
@@ -819,6 +819,7 @@ fn what_makes_a_task_easier_to_finish_needs_approval() {
             body: "plan".into(),
             already_done: false,
             commit: "abc".into(),
+            blobs: Default::default(),
         },
     )
     .unwrap();

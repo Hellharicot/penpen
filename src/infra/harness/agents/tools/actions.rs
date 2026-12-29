@@ -286,19 +286,24 @@ pub(super) async fn delegate(
     abort_signal: Option<AbortSignal>,
 ) -> Value {
     let signal = create_abort_signal();
-    let caller = Caller::listen();
-    let forward_abort = async {
-        if let Some(ref outer) = abort_signal {
-            crate::base::wait_abort_signal(outer).await;
-            signal.set_ctrlc();
-        }
-        std::future::pending::<()>().await
-    };
-    let result = tokio::select! {
-        res = eval_delegate_tool(context, &call.name, &call.arguments, Some(signal.clone())) => res,
-        _ = forward_abort => unreachable!(),
-    };
-    let question = caller.take_question();
+    let result = crate::infra::harness::runtime::routing::scope_caller(async {
+        let caller = Caller::listen();
+        let forward_abort = async {
+            if let Some(ref outer) = abort_signal {
+                crate::base::wait_abort_signal(outer).await;
+                signal.set_ctrlc();
+            }
+            std::future::pending::<()>().await
+        };
+        let result = tokio::select! {
+            res = eval_delegate_tool(context, &call.name, &call.arguments, Some(signal.clone())) => res,
+            _ = forward_abort => unreachable!(),
+        };
+        let question = caller.take_question();
+        (result, question)
+    })
+    .await;
+    let (result, question) = result;
     if let (Ok(Some(output)), Some(question)) = (&result, question) {
         return json!({
             "agent": output["agent"],
@@ -315,6 +320,23 @@ pub(super) async fn delegate(
     }
     if result.is_ok() || !signal.aborted_ctrlc() {
         return to_output(result);
+    }
+    // Serialize interrupt prompts across concurrent delegates; if the first aborts the parent,
+    // waiting siblings exit immediately instead of spawning duplicate blocking prompts.
+    static INTERRUPT_PROMPT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let wait_abort = async {
+        if let Some(ref outer) = abort_signal {
+            crate::base::wait_abort_signal(outer).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    let _prompt_guard = tokio::select! {
+        guard = INTERRUPT_PROMPT.lock() => guard,
+        () = wait_abort => return json!({"interrupted": "The user interrupted the turn."}),
+    };
+    if abort_signal.as_ref().is_some_and(|s| s.aborted()) {
+        return json!({"interrupted": "The user interrupted the turn."});
     }
     let pilot = current_pilot(context).unwrap_or_default();
     crate::domain::ui_port::start_line();

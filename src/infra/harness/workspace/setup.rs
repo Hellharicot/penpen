@@ -40,7 +40,7 @@ pub fn remember_repo(dir: &Path) -> Result<()> {
 pub fn record_repo_state() {
     // A merge may have the worktree checked out on its parent branch. Skip this snapshot
     // rather than recording that transient HEAD; a later turn will record the workbench.
-    let Ok(_worktree) = WORKTREE.try_lock() else {
+    let Ok(_worktree) = WORKTREE.try_write() else {
         return;
     };
     if let Ok(dir) = project_harness_dir()

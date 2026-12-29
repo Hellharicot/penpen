@@ -206,7 +206,7 @@ async fn merge_reviewed(
     }
     let history = config.settings.harness.read().history;
     crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
-    let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+    let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
     match crate::infra::harness::flow::close::integrate(dir, history, asks, true, None) {
         Ok(merged) => {
             note(
@@ -269,7 +269,7 @@ async fn build_deliverable(
         let signal = Some(abort_signal.clone());
         about(id);
         let result = {
-            let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+            let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
             run_acceptance_command(&config.settings, &project, &deliverable, signal).await?
         };
         let command = deliverable.acceptance_command();

@@ -55,6 +55,10 @@ pub struct Outline {
     /// The code it describes.
     #[serde(default)]
     pub commit: String,
+    /// SHA-256 of each target and cited file when outlined (empty string when absent).
+    /// Lets speculative outlines survive commits that did not touch those files.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blobs: BTreeMap<String, String>,
 }
 
 /// Axis-C classification of a test added or updated by a task (TDD relation to the change).

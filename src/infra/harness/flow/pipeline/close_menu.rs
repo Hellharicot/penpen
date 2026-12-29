@@ -129,7 +129,7 @@ pub(super) async fn merge_and_keep_open(
     crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
     let final_review = global_review_ran.then_some(global_verdict == Verdict::Approved);
     let integrated = {
-        let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+        let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
         crate::infra::harness::flow::close::integrate(dir, history, true, true, final_review)
     };
     match integrated {
@@ -229,7 +229,7 @@ pub(super) async fn run_close_action_locked(
     final_review: Option<bool>,
     stamp_config: Option<&AppContext>,
 ) -> Result<CloseOutcome> {
-    let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+    let worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
     let handoff = handoff_lock();
     crate::infra::harness::runtime::plan::stop();
     if let Some(config) = stamp_config {

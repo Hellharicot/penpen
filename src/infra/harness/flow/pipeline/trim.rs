@@ -741,7 +741,7 @@ async fn run_trim_session(
     let _subject_guard = SubjectGuard::set(&req.log_subject);
     let project = config.project()?;
     let (pre_head, pre_untracked) = {
-        let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+        let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
         if is_git_dirty()? {
             let msg = format!(
                 "{}: skipped PenTrim because working tree is not clean",
@@ -772,7 +772,7 @@ async fn run_trim_session(
     {
         Ok(res) => res,
         Err(err) => {
-            let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+            let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
             if head_commit() == pre_head {
                 let changed = working_tree_changed_files();
                 revert_trim_edits(&project, &changed, &pre_untracked);
@@ -782,7 +782,7 @@ async fn run_trim_session(
     };
 
     // Hold WORKTREE across verification, revert, commit, and HEAD capture so concurrent lanes cannot interleave.
-    let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+    let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
     if head_commit() != pre_head {
         let msg = format!(
             "PenTrim skipped commit for {}: HEAD changed during trimming",

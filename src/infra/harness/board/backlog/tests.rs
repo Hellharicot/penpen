@@ -962,6 +962,7 @@ fn update_task_freezes_closed_and_started_task_fields() {
             body: "plan".into(),
             already_done: false,
             commit: "abc".into(),
+            blobs: Default::default(),
         },
     )
     .unwrap();

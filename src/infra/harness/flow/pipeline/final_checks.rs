@@ -109,7 +109,7 @@ async fn run_checks(
     abort_signal: &AbortSignal,
 ) -> Result<Outcome> {
     let project = config.project()?;
-    let _worktree = WORKTREE.lock().await;
+    let _worktree = WORKTREE.write().await;
     let mut outcome = Outcome {
         head: head_commit(),
         ..Default::default()

@@ -14,7 +14,7 @@ pub mod text;
 pub mod time;
 
 pub use self::abort_signal::{AbortSignal, create_abort_signal, wait_abort_signal};
-pub use self::crypto::{base64_encode, sha256};
+pub use self::crypto::{base64_encode, sha256, sha256_bytes};
 pub use self::env::{get_env_name, normalize_env_name};
 pub use self::id::{new_uuid_v4, temp_file};
 pub use self::path::{

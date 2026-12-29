@@ -23,22 +23,55 @@ use std::time::{Duration, Instant};
 
 const MAX_SEARCHED_FILES: usize = 100;
 
-/// Those of the running agent of each lane, which stop with its session: they can take
-/// gigabytes. An agent of one lane that ends does not stop those of the other lanes.
-static SERVERS: [Mutex<Vec<LanguageServer>>; crate::infra::tools::slot::SLOT_COUNT] =
-    [Mutex::new(vec![]), Mutex::new(vec![]), Mutex::new(vec![])];
+/// Those of the running agent(s) of each lane, which stop once the last session on that lane
+/// ends: they can take gigabytes. An agent of one lane that ends does not stop those of the
+/// other lanes or of concurrent siblings on the same lane.
+static SERVERS: [Mutex<(usize, Vec<LanguageServer>)>; crate::infra::tools::slot::SLOT_COUNT] = [
+    Mutex::new((0, vec![])),
+    Mutex::new((0, vec![])),
+    Mutex::new((0, vec![])),
+];
 
-fn running_servers() -> MutexGuard<'static, Vec<LanguageServer>> {
+fn running_servers() -> MutexGuard<'static, (usize, Vec<LanguageServer>)> {
     let lane = crate::infra::tools::slot::current_slot();
     SERVERS[lane].lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// Held while an agent runs. Its servers start when it first needs them.
-pub struct ServersGuard;
+/// Held while an agent runs. Its servers start when it first needs them and stop when the last
+/// active guard on the same lane is dropped.
+pub struct ServersGuard {
+    lane: usize,
+}
+
+impl ServersGuard {
+    pub fn acquire() -> Self {
+        let lane = crate::infra::tools::slot::current_slot();
+        SERVERS[lane]
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .0 += 1;
+        Self { lane }
+    }
+
+    pub fn clear_lane() {
+        let lane = crate::infra::tools::slot::current_slot();
+        SERVERS[lane]
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .1
+            .clear();
+    }
+}
 
 impl Drop for ServersGuard {
     fn drop(&mut self) {
-        running_servers().clear();
+        let mut slot = SERVERS[self.lane]
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        slot.0 = slot.0.saturating_sub(1);
+        if slot.0 == 0 {
+            slot.1.clear();
+        }
     }
 }
 
@@ -95,7 +128,12 @@ async fn with_reader<T: Send + 'static>(
             cancelled,
         };
         let mut servers = running_servers();
-        work(&mut CodeReader::new(&configs, &root, &mut servers, &limit)?)
+        work(&mut CodeReader::new(
+            &configs,
+            &root,
+            &mut servers.1,
+            &limit,
+        )?)
     })
     .await
 }

@@ -83,7 +83,7 @@ async fn main() -> Result<()> {
         let served =
             crate::infra::acp::serve(Arc::new(HarnessTools::default()), write_summary).await;
         // They would outlive PenPen.
-        drop(crate::infra::tools::lsp::ServersGuard);
+        crate::infra::tools::lsp::ServersGuard::clear_lane();
         return served;
     }
     let is_query = cli.is_query();

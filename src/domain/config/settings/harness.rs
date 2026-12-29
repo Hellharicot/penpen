@@ -14,6 +14,11 @@ pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const DEFAULT_MAX_COMMAND_LENGTH: usize = 500;
 pub const DEFAULT_TEST_RATIO_TARGET: f64 = 1.0;
 pub const DEFAULT_TEST_RATIO_MAX: f64 = 1.5;
+/// Safe default for Mistral Nano (2.6M TPM): 3 concurrent searches (~96k tokens/round each)
+/// leave plenty of headroom for other lanes sharing the FIFO rate-limit gate.
+pub const DEFAULT_MAX_PARALLEL_SEARCHES: usize = 3;
+/// Pure local reads (`run_read`, `read_spec`, `read_trace`, `read_exploration`) cost 0 LLM tokens.
+pub const DEFAULT_MAX_PARALLEL_READS: usize = 8;
 
 /// User-configurable test-to-production line ratio targets used by `PenTrim`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -287,6 +292,12 @@ pub struct HarnessSettings {
     pub max_command_length: usize,
     /// Lets `run_read` read dotfiles (still never PenPen's own `.env` or `.penpen/`).
     pub read_dotfiles: bool,
+    /// Maximum concurrent `ask_pensearch` calls inside one tool batch (`1` runs sequentially).
+    pub max_parallel_searches: usize,
+    /// Maximum concurrent pure read-only tool calls inside one tool batch (`1` runs sequentially).
+    pub max_parallel_reads: usize,
+    /// Traces the next ready task speculatively while `PenDev` implements the current task.
+    pub speculative_trace: bool,
 }
 
 impl HarnessSettings {
@@ -400,6 +411,9 @@ impl Default for HarnessSettings {
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
             max_command_length: DEFAULT_MAX_COMMAND_LENGTH,
             read_dotfiles: false,
+            max_parallel_searches: DEFAULT_MAX_PARALLEL_SEARCHES,
+            max_parallel_reads: DEFAULT_MAX_PARALLEL_READS,
+            speculative_trace: true,
         }
     }
 }

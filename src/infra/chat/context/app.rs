@@ -19,6 +19,15 @@ use std::sync::Arc;
 /// Its name, what it is, and its tools.
 pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
 
+/// Identifies contiguous calls that may run concurrently under the same cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParallelGroup {
+    /// Pure read-only calls (`run_read`, `read_spec`, `read_trace`, `read_exploration`).
+    Read,
+    /// Concurrent `ask_pensearch` delegations sharing the provider rate-limit gate.
+    Search,
+}
+
 /// Tools implemented in Rust by a module above `chat`. The entry point plugs an
 /// implementation into `AppContext`, so `chat` never names that module.
 #[async_trait::async_trait]
@@ -33,6 +42,21 @@ pub trait NativeTools: Debug + Send + Sync {
         settings: &Settings,
         root: &std::path::Path,
     );
+
+    /// Returns the parallel group and concurrency cap when contiguous calls of this kind
+    /// may run concurrently inside one batch. `None` runs the call sequentially.
+    fn parallel_group(
+        &self,
+        _context: &AppContext,
+        _call: &ToolCall,
+    ) -> Option<(ParallelGroup, usize)> {
+        None
+    }
+
+    /// Clones whatever context state must stay isolated when a call runs concurrently.
+    fn isolate_call(&self, context: &AppContext, _call: &ToolCall) -> AppContext {
+        context.clone()
+    }
 
     /// Offered every call before any other tool. `None` declines the call; any
     /// value, including an error object, is its final result.

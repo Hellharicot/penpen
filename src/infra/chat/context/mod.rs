@@ -6,4 +6,4 @@ mod transitions;
 
 #[cfg(test)]
 pub use self::app::drain_stream;
-pub use self::app::{AppContext, NativeToolkit, NativeTools, ReplyRenderer};
+pub use self::app::{AppContext, NativeToolkit, NativeTools, ParallelGroup, ReplyRenderer};

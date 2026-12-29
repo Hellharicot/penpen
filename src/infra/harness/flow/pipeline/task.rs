@@ -185,7 +185,8 @@ async fn commit_task(
             &dir, &task.id, ask_before, &decision,
         )?;
     }
-    let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+    let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
+    crate::infra::harness::board::lock::note_worktree_write();
     if !is_git_dirty()? {
         return Ok(true);
     }

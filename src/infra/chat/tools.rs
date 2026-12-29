@@ -85,7 +85,54 @@ async fn eval_calls(
     }
     let mut results = vec![];
     let mut is_all_null = true;
-    for mut call in calls {
+    let batches = group_calls(context, calls);
+    for (group, cap, batch) in batches {
+        let prepared = prepare_batch(context, batch);
+        let is_parallel = group.is_some() && cap > 1 && prepared.len() > 1;
+        let outputs = run_batch(
+            context,
+            input,
+            &prepared,
+            is_parallel.then_some(cap),
+            abort_signal.clone(),
+            delegate_fn,
+        )
+        .await;
+        for ((call, _), mut output) in prepared.into_iter().zip(outputs) {
+            if output.is_null() {
+                output = json!("DONE");
+            } else {
+                is_all_null = false;
+            }
+            if let Some(editor) = &context.editor {
+                editor.show(Shown::ToolEnded(&output));
+            } else {
+                crate::domain::ui_port::tool_end();
+            }
+            crate::infra::chat::activity_log::log_event(
+                context,
+                crate::infra::chat::activity_log::ChatEvent {
+                    event: "tool_result",
+                    tool: &call.name,
+                    detail: &preview(&output, 200),
+                    ..Default::default()
+                },
+            );
+            results.push(ToolResult::new(call, output));
+        }
+    }
+    if let Some(native_tools) = &context.native_tools {
+        native_tools.after_calls(context, &results);
+    }
+    if is_all_null {
+        results.clear();
+    }
+    Ok(results)
+}
+
+fn prepare_batch(context: &AppContext, batch: Vec<ToolCall>) -> Vec<(ToolCall, Option<Value>)> {
+    let mut prepared = Vec::with_capacity(batch.len());
+    for mut call in batch {
         let title = context
             .conversation
             .read()
@@ -112,43 +159,135 @@ async fn eval_calls(
                 ui_port::text("");
             }
         }
-        let is_stopped = abort_signal.as_ref().is_some_and(|v| v.aborted());
-        let mut output = match (refusal, input) {
-            _ if is_stopped => json!({"error": "not run: the user interrupted"}),
-            (Some(refusal), _) => refusal,
-            (None, Some(input)) => {
-                eval_offered_call(input, &call, abort_signal.clone(), delegate_fn).await
-            }
-            (None, None) => eval_tool_call(context, &call, abort_signal.clone(), delegate_fn).await,
-        };
-        if output.is_null() {
-            output = json!("DONE");
-        } else {
-            is_all_null = false;
+        prepared.push((call, refusal));
+    }
+    prepared
+}
+
+async fn run_batch(
+    context: &AppContext,
+    input: Option<&Input>,
+    prepared: &[(ToolCall, Option<Value>)],
+    parallel_cap: Option<usize>,
+    abort_signal: Option<AbortSignal>,
+    delegate_fn: Option<DelegateFn>,
+) -> Vec<Value> {
+    let Some(cap) = parallel_cap else {
+        let mut out = Vec::with_capacity(prepared.len());
+        for (call, refusal) in prepared {
+            let value = eval_prepared_call(
+                context,
+                input,
+                call,
+                refusal.clone(),
+                abort_signal.clone(),
+                delegate_fn,
+            )
+            .await;
+            out.push(value);
         }
-        if let Some(editor) = &context.editor {
-            editor.show(Shown::ToolEnded(&output));
-        } else {
-            crate::domain::ui_port::tool_end();
-        }
-        crate::infra::chat::activity_log::log_event(
+        return out;
+    };
+    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(cap));
+    let futs = prepared.iter().map(|(call, refusal)| {
+        run_one_parallel(
             context,
-            crate::infra::chat::activity_log::ChatEvent {
-                event: "tool_result",
-                tool: &call.name,
-                detail: &preview(&output, 200),
-                ..Default::default()
-            },
-        );
-        results.push(ToolResult::new(call, output));
+            input,
+            call,
+            refusal.clone(),
+            abort_signal.clone(),
+            delegate_fn,
+            std::sync::Arc::clone(&semaphore),
+        )
+    });
+    futures_util::future::join_all(futs).await
+}
+
+async fn run_one_parallel(
+    context: &AppContext,
+    input: Option<&Input>,
+    call: &ToolCall,
+    refusal: Option<Value>,
+    abort_signal: Option<AbortSignal>,
+    delegate_fn: Option<DelegateFn>,
+    semaphore: std::sync::Arc<tokio::sync::Semaphore>,
+) -> Value {
+    let wait_abort = async {
+        if let Some(ref outer) = abort_signal {
+            crate::base::wait_abort_signal(outer).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    let permit = tokio::select! {
+        permit = semaphore.acquire_owned() => permit.ok(),
+        () = wait_abort => return json!({"error": "not run: the user interrupted"}),
+    };
+    let _permit = permit;
+    if abort_signal.as_ref().is_some_and(|s| s.aborted()) {
+        return json!({"error": "not run: the user interrupted"});
     }
-    if let Some(native_tools) = &context.native_tools {
-        native_tools.after_calls(context, &results);
+    let isolated = context
+        .native_tools
+        .as_ref()
+        .map(|tools| tools.isolate_call(context, call));
+    let call_context = isolated.as_ref().unwrap_or(context);
+    eval_prepared_call(
+        call_context,
+        input,
+        call,
+        refusal,
+        abort_signal,
+        delegate_fn,
+    )
+    .await
+}
+
+type CallBatch = (
+    Option<crate::infra::chat::ParallelGroup>,
+    usize,
+    Vec<ToolCall>,
+);
+
+fn group_calls(context: &AppContext, calls: Vec<ToolCall>) -> Vec<CallBatch> {
+    let mut batches: Vec<CallBatch> = vec![];
+    for call in calls {
+        let spec = context
+            .native_tools
+            .as_ref()
+            .and_then(|tools| tools.parallel_group(context, &call));
+        let (group, cap) = match spec {
+            Some((group, cap)) if cap > 1 => (Some(group), cap),
+            _ => (None, 1),
+        };
+        match batches.last_mut() {
+            Some((last_group, last_cap, items)) if group.is_some() && *last_group == group => {
+                *last_cap = (*last_cap).min(cap);
+                items.push(call);
+            }
+            _ => batches.push((group, cap, vec![call])),
+        }
     }
-    if is_all_null {
-        results.clear();
+    batches
+}
+
+async fn eval_prepared_call(
+    context: &AppContext,
+    input: Option<&Input>,
+    call: &ToolCall,
+    refusal: Option<Value>,
+    abort_signal: Option<AbortSignal>,
+    delegate_fn: Option<DelegateFn>,
+) -> Value {
+    let is_stopped = abort_signal.as_ref().is_some_and(|v| v.aborted());
+    match (refusal, input) {
+        _ if is_stopped => json!({"error": "not run: the user interrupted"}),
+        (Some(refusal), _) => refusal,
+        (None, Some(input)) => {
+            eval_offered_call(context, input, call, abort_signal, delegate_fn).await
+        }
+        (None, None) => eval_tool_call(context, call, abort_signal, delegate_fn).await,
     }
-    Ok(results)
 }
 
 /// Providers keep arguments that are not JSON as text. They go back as `{}`, as the APIs only
@@ -189,6 +328,7 @@ pub fn check_invalid_streak<'a>(
 }
 
 async fn eval_offered_call(
+    context: &AppContext,
     input: &Input,
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
@@ -199,7 +339,6 @@ async fn eval_offered_call(
     if !is_offered {
         return json!({"error": format!("Unexpected call: you have no tool `{name}`")});
     }
-    let context = input.context();
     let is_own = context.tool_registry.read().functions.is_own(name);
     match is_own {
         true => to_output(eval_external_tool(context, call, abort_signal).await),
@@ -515,5 +654,98 @@ mod tests {
             output.get("error").and_then(|v| v.as_str()),
             Some("The user interrupted")
         );
+    }
+
+    #[derive(Debug)]
+    struct BarrierTools {
+        barrier: std::sync::Arc<tokio::sync::Barrier>,
+        active: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        peak: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        order: std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::infra::chat::NativeTools for BarrierTools {
+        fn toolkits(
+            &self,
+            _settings: &crate::domain::config::settings::Settings,
+            _root: &std::path::Path,
+        ) -> Vec<crate::infra::chat::NativeToolkit> {
+            vec![]
+        }
+
+        fn describe(
+            &self,
+            _functions: &mut Vec<crate::domain::client::FunctionDeclaration>,
+            _settings: &crate::domain::config::settings::Settings,
+            _root: &std::path::Path,
+        ) {
+        }
+
+        fn parallel_group(
+            &self,
+            _context: &AppContext,
+            call: &ToolCall,
+        ) -> Option<(crate::infra::chat::ParallelGroup, usize)> {
+            (call.name == "par_read").then_some((crate::infra::chat::ParallelGroup::Read, 2))
+        }
+
+        async fn try_eval(
+            &self,
+            _context: &AppContext,
+            call: &ToolCall,
+            _abort_signal: Option<crate::base::AbortSignal>,
+        ) -> Option<Value> {
+            use std::sync::atomic::Ordering;
+            let id = call.arguments["id"].as_str().unwrap_or("").to_string();
+            if call.name == "par_read" {
+                let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak.fetch_max(now, Ordering::SeqCst);
+                self.barrier.wait().await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                self.order.lock().push(id.clone());
+                return Some(json!({"id": id}));
+            }
+            self.order.lock().push(id.clone());
+            Some(json!({"seq": id}))
+        }
+
+        fn after_calls(&self, _context: &AppContext, _results: &[ToolResult]) {}
+    }
+
+    #[tokio::test]
+    async fn parallel_batch_runs_concurrently_and_preserves_order() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let peak = Arc::new(AtomicUsize::new(0));
+        let order = Arc::new(parking_lot::Mutex::new(vec![]));
+        let mut context = AppContext::default();
+        context.native_tools = Some(Arc::new(BarrierTools {
+            barrier: Arc::new(tokio::sync::Barrier::new(2)),
+            active: Arc::new(AtomicUsize::new(0)),
+            peak: Arc::clone(&peak),
+            order: Arc::clone(&order),
+        }));
+
+        let calls = vec![
+            ToolCall::new(
+                "par_read".to_string(),
+                json!({"id": "a"}),
+                Some("id-a".to_string()),
+            ),
+            ToolCall::new(
+                "par_read".to_string(),
+                json!({"id": "b"}),
+                Some("id-b".to_string()),
+            ),
+            call("seq_write", json!({"id": "c"})),
+        ];
+        let results = eval_tool_calls(&context, calls, None).await.unwrap();
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(results[0].output["id"], "a");
+        assert_eq!(results[1].output["id"], "b");
+        assert_eq!(results[2].output["seq"], "c");
+        assert_eq!(order.lock().last().map(String::as_str), Some("c"));
     }
 }

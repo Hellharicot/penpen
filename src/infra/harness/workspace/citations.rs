@@ -273,6 +273,11 @@ fn find_again(was: &SpanAnchor, lines: &[u64]) -> Option<usize> {
     found.next().is_none().then_some(at + 1)
 }
 
+/// Every file path cited on `line`, even when the file is missing or its span is incomplete.
+pub fn cited_files(line: &str) -> Vec<String> {
+    cites(line).into_iter().map(|c| c.file).collect()
+}
+
 fn cites(line: &str) -> Vec<Cite> {
     let mut cites = vec![];
     for found in PATH.captures_iter(line).flatten() {

@@ -66,6 +66,36 @@ pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
     Ok(ready.cloned())
 }
 
+/// The next open non-`validation_only` task that can be outlined speculatively while
+/// `current_id` is executing: all its blockers are either closed or equal to `current_id`.
+pub fn next_speculative_task_in(
+    dir: &Path,
+    deliverable: Option<&str>,
+    current_id: &str,
+) -> Result<Option<BacklogTask>> {
+    let deliverables = load_deliverables(dir)?;
+    let runs = run::load_deliverable_runs(dir)?;
+    let tasks = load_backlog(dir)?;
+    let next = tasks.iter().find(|t| {
+        t.id != current_id
+            && !t.validation_only
+            && deliverable.is_none_or(|id| t.deliverable == id)
+            && t.status() == TaskStatus::Pending
+            && runs.get(&t.deliverable).is_none_or(|run| {
+                !matches!(
+                    run.status,
+                    DeliverableStatus::Drafting
+                        | DeliverableStatus::Stale
+                        | DeliverableStatus::Superseded
+                )
+            })
+            && waits_for(t, &tasks, &deliverables, &runs)
+                .iter()
+                .all(|dep| dep == current_id)
+    });
+    Ok(next.cloned())
+}
+
 /// The next task to run, in `deliverable` when given.
 pub fn next_task_in(dir: &Path, deliverable: Option<&str>) -> Result<Option<BacklogTask>> {
     let deliverables = load_deliverables(dir)?;

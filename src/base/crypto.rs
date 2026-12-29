@@ -2,6 +2,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 pub fn sha256(input: &str) -> String {
+    sha256_bytes(input.as_bytes())
+}
+
+pub fn sha256_bytes(input: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input);
     hasher

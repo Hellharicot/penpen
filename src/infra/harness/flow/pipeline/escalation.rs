@@ -367,7 +367,7 @@ pub(super) async fn ask_user(
             let project = std::env::current_dir()?;
             let signal = Some(abort_signal.clone());
             let result = {
-                let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+                let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
                 run_success_command(&config.settings, &project, &task, signal).await?
             };
             if result.is_some_and(|v| v["exit_code"] == 0) {

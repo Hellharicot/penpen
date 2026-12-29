@@ -22,9 +22,22 @@ pub static RUN: ReentrantMutex<()> = ReentrantMutex::new(());
 pub static INBOX: ReentrantMutex<()> = ReentrantMutex::new(());
 pub static EXPLORATIONS: ReentrantMutex<()> = ReentrantMutex::new(());
 
-/// The process has one worktree: checkouts and merges wait for tools reading or writing it.
+/// The process has one worktree: checkouts and merges wait for tools reading or writing it,
+/// while pure read-only tools may hold the read lock concurrently.
 /// Async so a lane can hold it across an awaited tool without blocking its runtime thread.
-pub static WORKTREE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub static WORKTREE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// Monotonic counter incremented whenever a mutating tool or Git operation writes the worktree.
+/// Speculative traces check this counter across their run to discard inconsistent snapshots.
+static WORKTREE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn worktree_gen() -> u64 {
+    WORKTREE_GEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn note_worktree_write() {
+    WORKTREE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
 
 pub fn hold(lock: &'static ReentrantMutex<()>) -> Guard {
     lock.lock()

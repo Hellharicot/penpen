@@ -71,6 +71,32 @@ impl NativeTools for HarnessTools {
         describe_code_tools(functions, &settings.harness.read(), root);
     }
 
+    fn parallel_group(
+        &self,
+        context: &AppContext,
+        call: &ToolCall,
+    ) -> Option<(crate::infra::chat::ParallelGroup, usize)> {
+        if is_read_only_tool(&call.name) {
+            let cap = context.settings.harness.read().max_parallel_reads.max(1);
+            return Some((crate::infra::chat::ParallelGroup::Read, cap));
+        }
+        if call.name == "ask_pensearch" {
+            let cap = context.settings.harness.read().max_parallel_searches.max(1);
+            return Some((crate::infra::chat::ParallelGroup::Search, cap));
+        }
+        None
+    }
+
+    fn isolate_call(&self, context: &AppContext, call: &ToolCall) -> AppContext {
+        if call.name == "ask_pensearch" {
+            // Each concurrent PenSearch gets its own conversation copy so SubagentPilotGuard
+            // never clobbers the caller's or a sibling's pilot, while sharing TokenUsage.
+            crate::infra::harness::runtime::lanes::lane_context(context)
+        } else {
+            context.clone()
+        }
+    }
+
     async fn try_eval(
         &self,
         context: &AppContext,
@@ -78,11 +104,20 @@ impl NativeTools for HarnessTools {
         abort_signal: Option<AbortSignal>,
     ) -> Option<Value> {
         // A delegation waits for its subagent, whose own tools take this lock: taking it here
-        // too would deadlock. Every other harness tool is serialized with Git checkouts.
-        let _worktree = if is_delegate_tool(&call.name) {
-            None
+        // too would deadlock. Pure reads share the read lock; mutating tools serialize with Git.
+        let (_read_guard, _write_guard) = if is_delegate_tool(&call.name) {
+            (None, None)
+        } else if is_read_only_tool(&call.name) {
+            (
+                Some(crate::infra::harness::board::lock::WORKTREE.read().await),
+                None,
+            )
         } else {
-            Some(crate::infra::harness::board::lock::WORKTREE.lock().await)
+            let guard = crate::infra::harness::board::lock::WORKTREE.write().await;
+            if call.name != "run_oracle" {
+                crate::infra::harness::board::lock::note_worktree_write();
+            }
+            (None, Some(guard))
         };
         let output = eval_tool(context, call, abort_signal).await?;
         if call.name == "release_deliverable"
@@ -106,6 +141,14 @@ impl NativeTools for HarnessTools {
             log_tool_event(context, "tool_result", &result.call, &detail);
         }
     }
+}
+
+/// Pure non-mutating reads that neither touch Git state nor write `Seen` copies.
+fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "run_read" | "read_spec" | "read_trace" | "read_exploration"
+    )
 }
 
 async fn eval_control_tool(

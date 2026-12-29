@@ -10,8 +10,9 @@ use crate::infra::harness::runtime::dev_state::dev_state_mut;
 
 use anyhow::{Result, bail};
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The user is only asked once per lane whether to move to the next phase.
 static NEXT_PROMPTED: Mutex<[bool; Lane::COUNT]> = Mutex::new([false; Lane::COUNT]);
@@ -20,6 +21,23 @@ static NEXT_PROMPTED: Mutex<[bool; Lane::COUNT]> = Mutex::new([false; Lane::COUN
 /// so concurrent sub-agents in Design, Plan, and Build never interfere.
 static QUESTIONS: Mutex<[Option<Vec<String>>; Lane::COUNT]> = Mutex::new([None, None, None]);
 
+tokio::task_local! {
+    /// Per-future question bucket used when multiple sub-agents run concurrently on one lane.
+    static CALLER_QUESTIONS: Arc<Mutex<Option<Vec<String>>>>;
+}
+
+/// Runs `fut` with its own isolated `Caller` question bucket so concurrent sub-agents on
+/// the same lane never overwrite or steal each other's questions.
+pub async fn scope_caller<F: Future>(fut: F) -> F::Output {
+    CALLER_QUESTIONS
+        .scope(Arc::new(Mutex::new(None)), fut)
+        .await
+}
+
+fn current_slot() -> Option<Arc<Mutex<Option<Vec<String>>>>> {
+    CALLER_QUESTIONS.try_with(Arc::clone).ok()
+}
+
 fn questions() -> MutexGuard<'static, [Option<Vec<String>>; Lane::COUNT]> {
     QUESTIONS.lock().unwrap_or_else(|err| err.into_inner())
 }
@@ -27,30 +45,52 @@ fn questions() -> MutexGuard<'static, [Option<Vec<String>>; Lane::COUNT]> {
 /// Held by an agent while its sub-agent runs, to get its questions on the current lane.
 pub struct Caller {
     lane: usize,
+    slot: Option<Arc<Mutex<Option<Vec<String>>>>>,
 }
 
 impl Caller {
     pub fn listen() -> Self {
         let lane = lane::current().index();
-        questions()[lane] = Some(vec![]);
-        Self { lane }
+        let slot = current_slot();
+        if let Some(ref slot) = slot {
+            *slot.lock().unwrap_or_else(|err| err.into_inner()) = Some(vec![]);
+        } else {
+            questions()[lane] = Some(vec![]);
+        }
+        Self { lane, slot }
     }
 
     /// The questions asked, if any.
     pub fn take_question(self) -> Option<String> {
-        let asked = questions()[self.lane].take()?.join("\n\n");
+        let asked = if let Some(ref slot) = self.slot {
+            slot.lock().unwrap_or_else(|err| err.into_inner()).take()?
+        } else {
+            questions()[self.lane].take()?
+        }
+        .join("\n\n");
         (!asked.is_empty()).then_some(asked)
     }
 }
 
 impl Drop for Caller {
     fn drop(&mut self) {
-        questions()[self.lane] = None;
+        if let Some(ref slot) = self.slot {
+            *slot.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        } else {
+            questions()[self.lane] = None;
+        }
     }
 }
 
 /// Returns `false` when there is no calling agent on this lane to answer.
 pub fn ask_caller(question: &str) -> bool {
+    if let Some(slot) = current_slot() {
+        let mut guard = slot.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(asked) = guard.as_mut() {
+            asked.push(question.trim().to_string());
+        }
+        return guard.is_some();
+    }
     let lane = lane::current().index();
     let mut all = questions();
     if let Some(asked) = all[lane].as_mut() {
@@ -61,6 +101,13 @@ pub fn ask_caller(question: &str) -> bool {
 
 /// The sub-agent must then end its turn: its caller only answers once it has returned.
 pub fn is_caller_asked() -> bool {
+    if let Some(slot) = current_slot() {
+        return slot
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .as_ref()
+            .is_some_and(|v| !v.is_empty());
+    }
     let lane = lane::current().index();
     questions()[lane].as_ref().is_some_and(|v| !v.is_empty())
 }
@@ -182,5 +229,33 @@ mod tests {
             design_caller.take_question().as_deref(),
             Some("design question")
         );
+    }
+
+    #[tokio::test]
+    async fn scoped_caller_questions_are_isolated_within_one_lane() {
+        use super::scope_caller;
+        use std::sync::Arc;
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let b1 = Arc::clone(&barrier);
+        let b2 = Arc::clone(&barrier);
+        let (q1, q2) = tokio::join!(
+            scope_caller(async move {
+                let caller = Caller::listen();
+                assert!(ask_caller("first"));
+                b1.wait().await;
+                assert!(is_caller_asked());
+                caller.take_question()
+            }),
+            scope_caller(async move {
+                let caller = Caller::listen();
+                b2.wait().await;
+                assert!(!is_caller_asked());
+                assert!(ask_caller("second"));
+                caller.take_question()
+            }),
+        );
+        assert_eq!(q1.as_deref(), Some("first"));
+        assert_eq!(q2.as_deref(), Some("second"));
     }
 }

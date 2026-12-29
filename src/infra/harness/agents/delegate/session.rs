@@ -37,7 +37,7 @@ pub(crate) fn run_subagent_session_with_abort<'a>(
     abort_signal: Option<AbortSignal>,
 ) -> SubagentFuture<'a> {
     Box::pin(async move {
-        let _servers = ServersGuard;
+        let _servers = ServersGuard::acquire();
         let harness_dir = crate::infra::harness::workspace::project::project_harness_dir().ok();
         let phase_name = crate::infra::harness::logs::activity::current_phase()
             .or_else(|| {
