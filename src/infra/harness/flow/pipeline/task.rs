@@ -66,30 +66,6 @@ async fn drain_oracle_queue(
     Ok(DrainOutcome::Reopened)
 }
 
-async fn drain_if_dependent(
-    config: &AppContext,
-    dir: &Path,
-    project: &Path,
-    depends_on: &[String],
-    oracle_queue: &mut Option<super::async_oracle::AsyncOracleQueue>,
-    abort_signal: &AbortSignal,
-) -> Result<DrainOutcome> {
-    let wait_dep = oracle_queue
-        .as_ref()
-        .is_some_and(|queue| queue.has_pending(depends_on));
-    if !wait_dep {
-        return Ok(DrainOutcome::Clear);
-    }
-    let Some(queue) = oracle_queue.take() else {
-        return Ok(DrainOutcome::Clear);
-    };
-    let drained = drain_oracle_queue(config, dir, queue, abort_signal).await?;
-    if !matches!(drained, DrainOutcome::Paused) {
-        *oracle_queue = Some(start_oracle_queue(config, project, abort_signal)?);
-    }
-    Ok(drained)
-}
-
 async fn run_one_task(
     config: &AppContext,
     dir: &Path,
@@ -197,24 +173,11 @@ pub async fn run_tasks(
         None
     };
     loop {
+        // Keep ready tasks flowing while `OracleCopy` verifies committed snapshots in the
+        // background; drain once at the end of the deliverable and reopen any failure on `HEAD`.
         while let Some(task) = next_task_in(&dir, deliverable)? {
             if is_aborted(&abort_signal) {
                 bail!("interrupted (CTRL+C)");
-            }
-            // Wait for any queued predecessor oracle before starting a dependent task.
-            match drain_if_dependent(
-                config,
-                &dir,
-                &project,
-                &task.plan.depends_on,
-                &mut oracle_queue,
-                &abort_signal,
-            )
-            .await?
-            {
-                DrainOutcome::Paused => return Ok(false),
-                DrainOutcome::Reopened => continue,
-                DrainOutcome::Clear => {}
             }
             if !run_one_task(
                 config,

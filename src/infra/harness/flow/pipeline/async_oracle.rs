@@ -19,7 +19,6 @@ use crate::infra::harness::sandbox::tester::OracleCopy;
 use crate::infra::tools::snapshot::git_in;
 
 use anyhow::{Context, Result, anyhow, bail};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -46,7 +45,6 @@ pub(super) struct AsyncOracleQueue {
     handle: Option<JoinHandle<Result<AsyncOracleOutcome>>>,
     worker_abort: AbortSignal,
     parent_abort: AbortSignal,
-    pending_ids: HashSet<String>,
     queued: usize,
 }
 
@@ -73,7 +71,6 @@ impl AsyncOracleQueue {
                 handle: Some(handle),
                 worker_abort,
                 parent_abort,
-                pending_ids: HashSet::new(),
                 queued: 0,
             }),
             Ok(Err(err)) => {
@@ -104,15 +101,9 @@ impl AsyncOracleQueue {
             commit,
         })
         .map_err(|_| anyhow!("Async oracle worker stopped before accepting `{}`", task.id))?;
-        self.pending_ids.insert(task.id.clone());
         self.queued += 1;
         say!(Dim, "Queued async oracle for {}.", task.id);
         Ok(())
-    }
-
-    /// Returns whether any of `ids` are still queued or running in this worker.
-    pub(super) fn has_pending(&self, ids: &[String]) -> bool {
-        ids.iter().any(|id| self.pending_ids.contains(id))
     }
 
     #[cfg(test)]
@@ -440,8 +431,6 @@ mod tests {
         queue.enqueue(&dir, &git_task).unwrap();
         queue.enqueue(&dir, &fail_task).unwrap();
         assert_eq!(queue.queued(), 3);
-        assert!(queue.has_pending(&["T-1".into()]));
-        assert!(!queue.has_pending(&["T-9".into()]));
 
         // Mutating the live working tree after enqueue must not affect the exported commit snapshot.
         std::fs::write(dir.join("ok.txt"), "mutated\n").unwrap();
