@@ -135,6 +135,12 @@ pub fn accept_task(dir: &Path, task_id: &str) -> Result<()> {
     run::set_status(dir, task_id, TaskStatus::Accepted)
 }
 
+/// Reopens a task after a deferred verification failure so `PenBuild` runs it again.
+pub fn reopen_task(dir: &Path, task_id: &str) -> Result<()> {
+    read_task(dir, task_id)?;
+    run::reopen(dir, task_id)
+}
+
 /// Puts `tasks` in a single deliverable `D-1`, which covers what they cover and accepts
 /// with `true`.
 #[cfg(test)]

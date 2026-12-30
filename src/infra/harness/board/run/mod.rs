@@ -20,8 +20,8 @@ pub use self::deliverables::{
 #[cfg(test)]
 pub use self::deliverables::{build_and_approve, start_deliverable};
 pub use self::tasks::{
-    allocate_task_id, load_runs, record, record_approval, save_outline, set_lead_notes, set_status,
-    set_task_tests, supersede_task, task_run,
+    allocate_task_id, load_runs, record, record_approval, reopen, save_outline, set_lead_notes,
+    set_status, set_task_tests, supersede_task, task_run,
 };
 pub use self::types::{
     DefectKind, DeliverableRun, DeliverableStatus, FinalDefect, Outline, RUN_FILE, ReportedTest,

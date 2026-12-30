@@ -8,6 +8,37 @@ use crate::infra::sys::git;
 use anyhow::{Result, bail};
 use std::path::Path;
 
+fn record_committed_writes(paths: Option<&[String]>) {
+    // Inspect HEAD after the commit so files modified or added by pre-commit hooks are included.
+    match git(&[
+        "diff-tree",
+        "--root",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "--no-renames",
+        "-z",
+        "HEAD",
+    ]) {
+        Ok((true, stdout, _)) => {
+            let changed = parse_nul_paths(&stdout);
+            if !changed.is_empty() {
+                crate::infra::harness::board::lock::note_worktree_file_writes(changed);
+            }
+        }
+        _ => match paths {
+            Some(paths) => crate::infra::harness::board::lock::note_worktree_file_writes(
+                paths.iter().map(String::as_str),
+            ),
+            None => crate::infra::harness::board::lock::note_worktree_write(),
+        },
+    }
+}
+
+fn parse_nul_paths(raw: &str) -> Vec<&str> {
+    raw.split('\0').filter(|p| !p.is_empty()).collect()
+}
+
 fn commit_working_tree(
     commit_type: CommitType,
     scope: &str,
@@ -56,12 +87,13 @@ fn commit_working_tree(
             args.push(path.as_str());
         }
     }
-    // Invalidate speculative traces whenever a Git commit advances HEAD / runs hooks.
-    crate::infra::harness::board::lock::note_worktree_write();
     let (ok, _, stderr) = git(&args)?;
     if !ok {
         bail!("Automatic commit `{subject}` failed: {stderr}");
     }
+    // Record committed paths after a successful commit (still under WORKTREE lock) so hook-added
+    // files are included and failed commits do not spuriously invalidate speculative outlines.
+    record_committed_writes(paths);
     Ok(true)
 }
 
@@ -90,4 +122,18 @@ pub fn task_scope(dir: &Path, task: &crate::infra::harness::board::backlog::Back
         crate::infra::harness::board::backlog::load_deliverables(dir).unwrap_or_default();
     let found = deliverables.into_iter().find(|d| d.id == task.deliverable);
     found.map(|d| d.scope).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_nul_paths;
+
+    #[test]
+    fn parse_nul_paths_splits_and_skips_empty() {
+        assert_eq!(
+            parse_nul_paths("src/a.rs\0src/b.rs\0"),
+            vec!["src/a.rs", "src/b.rs"]
+        );
+        assert!(parse_nul_paths("").is_empty());
+    }
 }

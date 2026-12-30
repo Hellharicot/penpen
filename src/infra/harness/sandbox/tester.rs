@@ -134,19 +134,7 @@ impl TesterCopy {
         reusable: bool,
     ) -> Result<(Snapshot, HashMap<PathBuf, EntryStamp>)> {
         let branch = Snapshot::take(project)?;
-        if reusable {
-            fs::create_dir_all(root)?;
-            let parent = root.parent().context("Tester copy has no parent folder")?;
-            let stage = parent.join(format!("stage-{}", new_uuid_v4()));
-            fs::create_dir(&stage)?;
-            let synced =
-                export_tree(project, &branch.tree, &stage).and_then(|()| sync_dir(&stage, root));
-            let _ = fs::remove_dir_all(&stage);
-            synced?;
-        } else {
-            fs::create_dir(root)?;
-            export_tree(project, &branch.tree, root)?;
-        }
+        sync_from_tree(project, &branch.tree, root, reusable)?;
         let mut original_entries = HashMap::new();
         if reusable {
             collect_entries(root, Path::new(""), &mut original_entries)?;
@@ -190,8 +178,75 @@ impl TesterCopy {
     }
 }
 
+/// Disposable snapshot copy of one exact Git commit used by the sequential async oracle worker.
+/// Uses its own `oracle-{id}` slot and `oracle-build-{id}` target directory so it never contends
+/// with `PenTest`'s `work-{id}` copy or the project's live `target/` directory.
+pub(in crate::infra::harness) struct OracleCopy {
+    root: PathBuf,
+    build_dir: PathBuf,
+    lock: Option<File>,
+}
+
+impl OracleCopy {
+    /// Exports the tree of `commit` into a reusable slot (preserving unchanged `mtime`s) or falls
+    /// back to an ephemeral folder if the slot lock is held by another PenPen process.
+    pub(in crate::infra::harness) fn export_commit(project: &Path, commit: &str) -> Result<Self> {
+        let base = tester_dir();
+        fs::create_dir_all(&base)
+            .with_context(|| format!("Unable to create `{}`", base.display()))?;
+        let id = sha256(&project.to_string_lossy())[..12].to_string();
+        let (root, lock) = acquire_named_dir(&base, "oracle", "oracle-copy", &id)?;
+        let reusable = lock.is_some();
+        let build_dir = base.join(if reusable {
+            format!("oracle-build-{id}")
+        } else {
+            format!("oracle-build-{}", new_uuid_v4())
+        });
+        let filled =
+            sync_from_tree(project, commit, &root, reusable).and_then(|()| init_oracle_git(&root));
+        if let Err(err) = filled {
+            if !reusable {
+                let _ = fs::remove_dir_all(&root);
+            }
+            return Err(err);
+        }
+        Ok(Self {
+            root,
+            build_dir,
+            lock,
+        })
+    }
+
+    pub(in crate::infra::harness) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(in crate::infra::harness) fn env(&self) -> Vec<(String, String)> {
+        let build_dir = self.build_dir.to_string_lossy().into_owned();
+        vec![("CARGO_TARGET_DIR".to_string(), build_dir)]
+    }
+}
+
+impl Drop for OracleCopy {
+    fn drop(&mut self) {
+        if self.lock.is_none() {
+            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.build_dir);
+        }
+    }
+}
+
 fn acquire_work_dir(base: &Path, id: &str) -> Result<(PathBuf, Option<File>)> {
-    let lock_path = base.join(format!("work-{id}.lock"));
+    acquire_named_dir(base, "work", "copy", id)
+}
+
+fn acquire_named_dir(
+    base: &Path,
+    slot_prefix: &str,
+    fallback_prefix: &str,
+    id: &str,
+) -> Result<(PathBuf, Option<File>)> {
+    let lock_path = base.join(format!("{slot_prefix}-{id}.lock"));
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -200,11 +255,48 @@ fn acquire_work_dir(base: &Path, id: &str) -> Result<(PathBuf, Option<File>)> {
         .open(&lock_path)
         .with_context(|| format!("Unable to open `{}`", lock_path.display()))?;
     match lock.try_lock() {
-        Ok(()) => Ok((base.join(format!("work-{id}")), Some(lock))),
-        Err(TryLockError::WouldBlock) => Ok((base.join(format!("copy-{}", new_uuid_v4())), None)),
+        Ok(()) => Ok((base.join(format!("{slot_prefix}-{id}")), Some(lock))),
+        Err(TryLockError::WouldBlock) => Ok((
+            base.join(format!("{fallback_prefix}-{}", new_uuid_v4())),
+            None,
+        )),
         Err(TryLockError::Error(err)) => {
             Err(err).with_context(|| format!("Unable to lock `{}`", lock_path.display()))
         }
+    }
+}
+
+fn init_oracle_git(root: &Path) -> Result<()> {
+    let git_dir = root.join(".git");
+    if git_dir.exists() {
+        let _ = fs::remove_dir_all(&git_dir);
+    }
+    git_in(root, &["init", "-q", "-b", "main"], None)?;
+    git_in(root, &["config", "user.email", "oracle@penpen.local"], None)?;
+    git_in(root, &["config", "user.name", "PenPen"], None)?;
+    git_in(root, &["add", "-A"], None)?;
+    git_in(
+        root,
+        &["commit", "-q", "--allow-empty", "-m", "snapshot"],
+        None,
+    )?;
+    Ok(())
+}
+
+fn sync_from_tree(project: &Path, tree: &str, root: &Path, reusable: bool) -> Result<()> {
+    if reusable {
+        fs::create_dir_all(root)?;
+        let parent = root
+            .parent()
+            .context("Snapshot copy has no parent folder")?;
+        let stage = parent.join(format!("stage-{}", new_uuid_v4()));
+        fs::create_dir(&stage)?;
+        let synced = export_tree(project, tree, &stage).and_then(|()| sync_dir(&stage, root));
+        let _ = fs::remove_dir_all(&stage);
+        synced
+    } else {
+        fs::create_dir(root)?;
+        export_tree(project, tree, root)
     }
 }
 

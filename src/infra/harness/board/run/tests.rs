@@ -96,3 +96,20 @@ fn finishing_without_review_marks_done_not_reviewed() {
     assert_ne!(run.status, super::DeliverableStatus::Reviewed);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reopen_allows_only_done_to_pending() {
+    let dir = tmp_dir("reopen-done");
+    super::set_status(&dir, "T-1", super::TaskStatus::Done).unwrap();
+    assert!(super::set_status(&dir, "T-1", super::TaskStatus::Pending).is_err());
+    super::reopen(&dir, "T-1").unwrap();
+    assert_eq!(
+        super::task_run(&dir, "T-1").unwrap().status,
+        super::TaskStatus::Pending
+    );
+    super::reopen(&dir, "T-1").unwrap();
+
+    super::set_status(&dir, "T-2", super::TaskStatus::Accepted).unwrap();
+    assert!(super::reopen(&dir, "T-2").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

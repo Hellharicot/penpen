@@ -228,6 +228,7 @@ code:
   max_parallel_searches: 3       # Concurrent ask_pensearch calls in one turn (1 runs sequentially)
   max_parallel_reads: 8          # Concurrent read-only tool calls in one turn (1 runs sequentially)
   speculative_trace: true        # Pre-trace the next ready task while PenDev codes the current one
+  async_oracle: false            # Verify each task commit sequentially in a background snapshot copy
 
 # ---- CHAT mode ----
 chat:

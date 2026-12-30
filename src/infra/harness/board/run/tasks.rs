@@ -79,6 +79,27 @@ pub fn set_status(dir: &Path, task_id: &str, status: TaskStatus) -> Result<()> {
     save(dir, &run)
 }
 
+/// Reopens a task closed as `done` back to `pending` (for example after a deferred oracle
+/// failure). Unlike `set_status`, this is intentionally narrow and rejects other closed states.
+pub fn reopen(dir: &Path, task_id: &str) -> Result<()> {
+    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+    let mut run = load(dir)?;
+    let task = run.tasks.entry(task_id.to_string()).or_default();
+    if task.status == TaskStatus::Pending {
+        return Ok(());
+    }
+    if task.status != TaskStatus::Done {
+        bail!(
+            "Task `{task_id}` is {}: only a done task can be reopened",
+            task.status.as_str()
+        );
+    }
+    task.history
+        .push("status -> pending (reopened)".to_string());
+    task.status = TaskStatus::Pending;
+    save(dir, &run)
+}
+
 pub fn record(dir: &Path, task_id: &str, event: &str) -> Result<()> {
     update(dir, task_id, |task| task.history.push(event.to_string()))
 }

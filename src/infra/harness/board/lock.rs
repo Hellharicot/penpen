@@ -74,19 +74,37 @@ pub fn note_worktree_file_writes<'a>(paths: impl IntoIterator<Item = &'a str>) {
     }
 }
 
+/// Returns a description of any global write or write to `paths` that occurred after
+/// `gen_before`, or `None` if all `paths` remained untouched.
+pub fn worktree_conflict_since<'a>(
+    gen_before: u64,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let state = WORKTREE_WRITES.lock();
+    if state.global_seq > gen_before {
+        return Some("global".to_string());
+    }
+    let overlapped: Vec<String> = paths
+        .into_iter()
+        .filter_map(|path| {
+            let key = normalize_worktree_path(path);
+            state
+                .file_seqs
+                .get(&key)
+                .is_some_and(|&s| s > gen_before)
+                .then_some(key)
+        })
+        .collect();
+    (!overlapped.is_empty()).then(|| overlapped.join(", "))
+}
+
 /// Returns whether a global write or a write to any path in `paths` occurred after `gen_before`.
+#[cfg(test)]
 pub fn worktree_changed_since<'a>(
     gen_before: u64,
     paths: impl IntoIterator<Item = &'a str>,
 ) -> bool {
-    let state = WORKTREE_WRITES.lock();
-    if state.global_seq > gen_before {
-        return true;
-    }
-    paths.into_iter().any(|path| {
-        let key = normalize_worktree_path(path);
-        state.file_seqs.get(&key).is_some_and(|&s| s > gen_before)
-    })
+    worktree_conflict_since(gen_before, paths).is_some()
 }
 
 pub fn hold(lock: &'static ReentrantMutex<()>) -> Guard {
@@ -163,7 +181,10 @@ mod tests {
         let start = super::worktree_gen();
         super::note_worktree_file_writes(["./src/disjoint_a.rs"]);
         assert!(!super::worktree_changed_since(start, ["src/other_b.rs"]));
-        assert!(super::worktree_changed_since(start, ["src/disjoint_a.rs"]));
+        assert_eq!(
+            super::worktree_conflict_since(start, ["src/disjoint_a.rs"]).as_deref(),
+            Some("src/disjoint_a.rs")
+        );
         assert!(super::worktree_changed_since(start, ["src\\disjoint_a.rs"]));
 
         let after_file = super::worktree_gen();
@@ -173,9 +194,9 @@ mod tests {
         ));
 
         super::note_worktree_write();
-        assert!(super::worktree_changed_since(
-            after_file,
-            ["src/untouched.rs"]
-        ));
+        assert_eq!(
+            super::worktree_conflict_since(after_file, ["src/untouched.rs"]).as_deref(),
+            Some("global")
+        );
     }
 }

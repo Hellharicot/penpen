@@ -123,6 +123,15 @@ async fn outline_task(
     let mut task = validate_dispatch_task(&dir, task_id)?;
     let project = std::env::current_dir()?;
     if !is_outlined_in(&project, &task) && refresh_outline_commit(&dir, &project, task_id)? {
+        crate::infra::harness::logs::activity::log_event(
+            &config.settings.harness,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                role: "PenTrace",
+                event: "speculative_reused",
+                detail: task_id,
+                ..Default::default()
+            },
+        );
         say!(
             Next,
             "PenTrace reused fresh speculative outline for {task_id}"
@@ -172,7 +181,7 @@ pub async fn speculate_outline(
     let subject = format!("{}/{}", task.deliverable, task.id);
     let gen_before = crate::infra::harness::board::lock::worktree_gen();
     let traced = crate::infra::harness::logs::activity::with_subject(
-        subject,
+        subject.clone(),
         write_outline(config, &dir, task_id, true, &Some(abort_signal)),
     )
     .await?;
@@ -182,7 +191,24 @@ pub async fn speculate_outline(
         .as_ref()
         .map(|outline| outline.blobs.keys().map(String::as_str).collect())
         .unwrap_or_default();
-    if crate::infra::harness::board::lock::worktree_changed_since(gen_before, paths) {
+    let conflict = crate::infra::harness::board::lock::worktree_conflict_since(gen_before, paths);
+    let (event, detail) = match conflict.as_deref() {
+        Some(reason) => ("speculative_discarded", reason),
+        None => ("speculative_kept", task_id),
+    };
+    crate::infra::harness::logs::activity::with_subject(subject, async {
+        crate::infra::harness::logs::activity::log_event(
+            &config.settings.harness,
+            &crate::infra::harness::logs::activity::HarnessEvent {
+                role: "PenTrace",
+                event,
+                detail,
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+    if conflict.is_some() {
         invalidate_outline(&dir, task_id)?;
     }
     Ok(())

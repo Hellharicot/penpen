@@ -23,12 +23,27 @@ pub async fn run_success_command(
     task: &BacklogTask,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Option<Value>> {
+    run_success_command_in(settings, project, task, vec![], abort_signal).await
+}
+
+/// Runs the success command of a task in `project` with extra environment variables
+/// (for example `CARGO_TARGET_DIR` inside an isolated snapshot copy).
+pub async fn run_success_command_in(
+    settings: &Settings,
+    project: &Path,
+    task: &BacklogTask,
+    env: Vec<(String, String)>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
     let line = task.success_command();
     let plan = CommandPolicy::new(&settings.harness.read(), project)
         .and_then(|v| v.with_dotfiles().check(line));
-    let Ok(plan) = plan else {
+    let Ok(mut plan) = plan else {
         return Ok(None);
     };
+    if !env.is_empty() {
+        plan.env = env;
+    }
     run_check(settings, &task.id, line, plan, abort_signal)
         .await
         .map(Some)

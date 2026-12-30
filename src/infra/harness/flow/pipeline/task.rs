@@ -34,6 +34,151 @@ use std::path::Path;
 
 /// Returns whether all the tasks, of `deliverable` when given, are closed. `route` is what
 /// the lead chose for the first one, which then goes there before it goes to the developer.
+struct DeferForgetGuard;
+impl Drop for DeferForgetGuard {
+    fn drop(&mut self) {
+        attempts::set_defer_forget(false);
+    }
+}
+
+enum DrainOutcome {
+    Clear,
+    Reopened,
+    Paused,
+}
+
+async fn drain_oracle_queue(
+    config: &AppContext,
+    dir: &Path,
+    queue: super::async_oracle::AsyncOracleQueue,
+    abort_signal: &AbortSignal,
+) -> Result<DrainOutcome> {
+    let outcome = queue.finish().await?;
+    for id in &outcome.passed {
+        attempts::forget_task(id);
+    }
+    if outcome.failures.is_empty() {
+        return Ok(DrainOutcome::Clear);
+    }
+    if !reopen_failed_oracles(config, dir, outcome.failures, abort_signal).await? {
+        return Ok(DrainOutcome::Paused);
+    }
+    Ok(DrainOutcome::Reopened)
+}
+
+async fn drain_if_dependent(
+    config: &AppContext,
+    dir: &Path,
+    project: &Path,
+    depends_on: &[String],
+    oracle_queue: &mut Option<super::async_oracle::AsyncOracleQueue>,
+    abort_signal: &AbortSignal,
+) -> Result<DrainOutcome> {
+    let wait_dep = oracle_queue
+        .as_ref()
+        .is_some_and(|queue| queue.has_pending(depends_on));
+    if !wait_dep {
+        return Ok(DrainOutcome::Clear);
+    }
+    let Some(queue) = oracle_queue.take() else {
+        return Ok(DrainOutcome::Clear);
+    };
+    let drained = drain_oracle_queue(config, dir, queue, abort_signal).await?;
+    if !matches!(drained, DrainOutcome::Paused) {
+        *oracle_queue = Some(start_oracle_queue(config, project, abort_signal)?);
+    }
+    Ok(drained)
+}
+
+async fn run_one_task(
+    config: &AppContext,
+    dir: &Path,
+    project: &Path,
+    task: &BacklogTask,
+    route: &mut Option<Route>,
+    oracle_queue: Option<&mut super::async_oracle::AsyncOracleQueue>,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    about(&format!("{}/{}", task.deliverable, task.id));
+    say!(Next, "task {}: {}", task.id, task.title);
+    attempts::use_limits(&config.settings.harness_limits());
+    crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
+    let subject = lead::Subject::task(task);
+    if let Some(route) = route.take() {
+        // Stopping forgot the attempts, and advice goes with one.
+        if attempts::failure_count(&task.id) == 0 {
+            attempts::record_failure(&task.id, "The user stopped the work, then resumed it.");
+        }
+        let failures = attempts::failure_count(&task.id);
+        let next = follow_route(config, dir, &subject, failures, route, abort_signal).await?;
+        return settle(config, dir, task, next, abort_signal).await;
+    }
+    let failures_before = attempts::failure_count(&task.id);
+    let args = json!({"task_id": task.id});
+    let reply = ask_agent(config, "dispatch_pendev", &args, abort_signal).await?;
+    // With the outline it got meanwhile.
+    let task = read_task(dir, &task.id)?;
+    if task.status() == TaskStatus::Done {
+        // What was changed after the report.
+        if !commit_task(config, &task, CommitType::Chore).await? {
+            return Ok(false);
+        }
+        enqueue_or_forget(project, &task, oracle_queue)?;
+        note(
+            config,
+            "task_done",
+            &format!("{} attempt(s) failed before", failures_before),
+        );
+        crate::domain::ui_port::mascot_say(Eye::Happy, OK, &format!("task {} done.", task.id));
+        return Ok(true);
+    }
+    let is_new_failure = attempts::failure_count(&task.id) > failures_before;
+    if !is_new_failure && let Some(gap) = attempts::scope_gap(&task.id) {
+        note(config, "outline_gap", &gap);
+        say!(Next, "the outline of {} misses something.", task.id);
+        return Ok(true);
+    }
+    let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
+    if !is_new_failure {
+        lead::tell(dir, &task.id, &format!("PenDev failed. {unreported}"));
+    }
+    let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
+    note(config, "task_failed", &format!("attempt {failures}"));
+    say!(Failed, "task {} failed (attempt {failures}).", task.id);
+    let subject = lead::Subject::task(&task);
+    let chosen = choose_route(config, &subject, failures, abort_signal).await?;
+    let next = follow_route(config, dir, &subject, failures, chosen, abort_signal).await?;
+    settle(config, dir, &task, next, abort_signal).await
+}
+
+fn enqueue_or_forget(
+    project: &Path,
+    task: &BacklogTask,
+    oracle_queue: Option<&mut super::async_oracle::AsyncOracleQueue>,
+) -> Result<()> {
+    let Some(queue) = oracle_queue else {
+        attempts::forget_task(&task.id);
+        return Ok(());
+    };
+    if task.validation_only || task.success_command().trim().is_empty() {
+        attempts::forget_task(&task.id);
+        return Ok(());
+    }
+    queue.enqueue(project, task)
+}
+
+fn start_oracle_queue(
+    config: &AppContext,
+    project: &Path,
+    abort_signal: &AbortSignal,
+) -> Result<super::async_oracle::AsyncOracleQueue> {
+    super::async_oracle::AsyncOracleQueue::start(
+        config.settings.clone(),
+        project.to_path_buf(),
+        abort_signal.clone(),
+    )
+}
+
 pub async fn run_tasks(
     config: &AppContext,
     abort_signal: AbortSignal,
@@ -42,64 +187,58 @@ pub async fn run_tasks(
 ) -> Result<bool> {
     crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
     let dir = project_harness_dir()?;
-    while let Some(task) = next_task_in(&dir, deliverable)? {
-        if is_aborted(&abort_signal) {
-            bail!("interrupted (CTRL+C)");
-        }
-        about(&format!("{}/{}", task.deliverable, task.id));
-        say!(Next, "task {}: {}", task.id, task.title);
-        attempts::use_limits(&config.settings.harness_limits());
-        crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
-        let subject = lead::Subject::task(&task);
-        if let Some(route) = route.take() {
-            // Stopping forgot the attempts, and advice goes with one.
-            if attempts::failure_count(&task.id) == 0 {
-                attempts::record_failure(&task.id, "The user stopped the work, then resumed it.");
+    let project = std::env::current_dir()?;
+    let async_oracle = config.settings.harness.read().async_oracle;
+    attempts::set_defer_forget(async_oracle);
+    let _defer_guard = DeferForgetGuard;
+    let mut oracle_queue = if async_oracle {
+        Some(start_oracle_queue(config, &project, &abort_signal)?)
+    } else {
+        None
+    };
+    loop {
+        while let Some(task) = next_task_in(&dir, deliverable)? {
+            if is_aborted(&abort_signal) {
+                bail!("interrupted (CTRL+C)");
             }
-            let failures = attempts::failure_count(&task.id);
-            let next = follow_route(config, &dir, &subject, failures, route, &abort_signal).await?;
-            if !settle(config, &dir, &task, next, &abort_signal).await? {
-                return Ok(false);
-            }
-            continue;
-        }
-        let failures_before = attempts::failure_count(&task.id);
-        let args = json!({"task_id": task.id});
-        let reply = ask_agent(config, "dispatch_pendev", &args, &abort_signal).await?;
-        // With the outline it got meanwhile.
-        let task = read_task(&dir, &task.id)?;
-        if task.status() == TaskStatus::Done {
-            // What was changed after the report.
-            if !commit_task(config, &task, CommitType::Chore).await? {
-                return Ok(false);
-            }
-            attempts::forget_task(&task.id);
-            note(
+            // Wait for any queued predecessor oracle before starting a dependent task.
+            match drain_if_dependent(
                 config,
-                "task_done",
-                &format!("{} attempt(s) failed before", failures_before),
-            );
-            crate::domain::ui_port::mascot_say(Eye::Happy, OK, &format!("task {} done.", task.id));
-            continue;
+                &dir,
+                &project,
+                &task.plan.depends_on,
+                &mut oracle_queue,
+                &abort_signal,
+            )
+            .await?
+            {
+                DrainOutcome::Paused => return Ok(false),
+                DrainOutcome::Reopened => continue,
+                DrainOutcome::Clear => {}
+            }
+            if !run_one_task(
+                config,
+                &dir,
+                &project,
+                &task,
+                route,
+                oracle_queue.as_mut(),
+                &abort_signal,
+            )
+            .await?
+            {
+                return Ok(false);
+            }
         }
-        let is_new_failure = attempts::failure_count(&task.id) > failures_before;
-        if !is_new_failure && let Some(gap) = attempts::scope_gap(&task.id) {
-            note(config, "outline_gap", &gap);
-            say!(Next, "the outline of {} misses something.", task.id);
-            continue;
-        }
-        let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
-        if !is_new_failure {
-            lead::tell(&dir, &task.id, &format!("PenDev failed. {unreported}"));
-        }
-        let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
-        note(config, "task_failed", &format!("attempt {failures}"));
-        say!(Failed, "task {} failed (attempt {failures}).", task.id);
-        let subject = lead::Subject::task(&task);
-        let route = choose_route(config, &subject, failures, &abort_signal).await?;
-        let next = follow_route(config, &dir, &subject, failures, route, &abort_signal).await?;
-        if !settle(config, &dir, &task, next, &abort_signal).await? {
-            return Ok(false);
+        let Some(queue) = oracle_queue.take() else {
+            break;
+        };
+        match drain_oracle_queue(config, &dir, queue, &abort_signal).await? {
+            DrainOutcome::Clear => break,
+            DrainOutcome::Paused => return Ok(false),
+            DrainOutcome::Reopened => {
+                oracle_queue = Some(start_oracle_queue(config, &project, &abort_signal)?);
+            }
         }
     }
     let tasks = load_backlog(&dir)?;
@@ -114,6 +253,45 @@ pub async fn run_tasks(
         show!("  {task} waits for {}", waits.join(", "));
     }
     Ok(false)
+}
+
+async fn reopen_failed_oracles(
+    config: &AppContext,
+    dir: &Path,
+    failures: Vec<super::async_oracle::AsyncOracleFailure>,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    let limit = config.settings.harness_limits().task_failures;
+    for failure in failures {
+        let task_id = &failure.task.id;
+        let reason = format!(
+            "Deferred async oracle `{}` failed on the committed snapshot:\n{}",
+            failure.command, failure.output
+        );
+        about(&format!("{}/{}", failure.task.deliverable, task_id));
+        attempts::record_failure(task_id, &reason);
+        lead::tell(dir, task_id, &reason);
+        let count = attempts::failure_count(task_id);
+        if count >= limit {
+            let subject = lead::Subject::task(&failure.task);
+            let route = choose_route(config, &subject, count, abort_signal).await?;
+            let next = follow_route(config, dir, &subject, count, route, abort_signal).await?;
+            if !settle(config, dir, &failure.task, next, abort_signal).await? {
+                return Ok(false);
+            }
+            if read_task(dir, task_id)?.status() == TaskStatus::Done {
+                crate::infra::harness::board::backlog::reopen_task(dir, task_id)?;
+            }
+        } else {
+            crate::infra::harness::board::backlog::reopen_task(dir, task_id)?;
+            note(config, "async_oracle_reopened", &failure.command);
+            say!(
+                Warning,
+                "Reopening {task_id} after deferred oracle failure ({count}/{limit})."
+            );
+        }
+    }
+    Ok(true)
 }
 
 /// Returns whether to go on with the tasks.
@@ -186,7 +364,6 @@ async fn commit_task(
         )?;
     }
     let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
-    crate::infra::harness::board::lock::note_worktree_write();
     if !is_git_dirty()? {
         return Ok(true);
     }

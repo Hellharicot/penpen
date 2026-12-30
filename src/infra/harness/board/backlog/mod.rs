@@ -24,7 +24,7 @@ pub use self::mutations_deliverable::{
 pub use self::mutations_task::{add_task, change_success_command, remove_task, update_task};
 pub use self::store::{
     accept_task, all_deliverables_finished, ensure_backlog_file, has_pending_plan_deliverables,
-    load_backlog, load_deliverables, mark_task_done, read_task,
+    load_backlog, load_deliverables, mark_task_done, read_task, reopen_task,
 };
 #[cfg(test)]
 pub use self::store::{all_tasks_done, planned, save_deliverables, save_tasks, seed_backlog};

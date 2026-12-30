@@ -223,6 +223,20 @@ fn record_task_diff_telemetry(
 }
 
 /// An agent saying that a task is done is not enough. Returns `(refusal, warnings)`.
+fn can_defer_oracle(
+    settings: &crate::domain::config::settings::Settings,
+    project: &std::path::Path,
+    task: &crate::infra::harness::board::backlog::BacklogTask,
+) -> bool {
+    let harness = settings.harness.read();
+    harness.async_oracle
+        && !task.validation_only
+        && !task.success_command().trim().is_empty()
+        && crate::infra::tools::command_policy::CommandPolicy::new(&harness, project)
+            .and_then(|v| v.with_dotfiles().check(task.success_command()))
+            .is_ok()
+}
+
 pub(super) async fn check_report(
     context: &AppContext,
     call: &ToolCall,
@@ -247,7 +261,11 @@ pub(super) async fn check_report(
     }
     let project = std::env::current_dir().context("Unable to read current directory")?;
     let settings = &context.settings;
-    let refusal = verify_task(settings, &project, &task, abort_signal.clone()).await?;
+    let refusal = if can_defer_oracle(settings, &project, &task) {
+        None
+    } else {
+        verify_task(settings, &project, &task, abort_signal.clone()).await?
+    };
     if refusal.is_some() {
         return Ok((refusal, Vec::new()));
     }

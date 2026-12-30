@@ -26,6 +26,8 @@ struct Attempts {
     gaps: HashMap<String, ScopeGaps>,
     /// The limits in force, as `config.yaml` said when they were last read.
     limits: HarnessLimits,
+    /// When true, `report_task(done)` keeps failure history until deferred verification passes.
+    defer_forget: bool,
 }
 
 impl Attempts {
@@ -96,6 +98,22 @@ fn attempts() -> MutexGuard<'static, Attempts> {
 /// Read again before each task, so a changed `config.yaml` applies to the next one.
 pub fn use_limits(limits: &HarnessLimits) {
     attempts().limits = *limits;
+}
+
+/// Controls whether `report_task(done)` defers clearing failure history until an async oracle
+/// confirms the committed snapshot.
+pub fn set_defer_forget(defer: bool) {
+    attempts().defer_forget = defer;
+}
+
+/// Clears failure history unless deferred async verification is still responsible for confirming
+/// the task.
+pub fn forget_task_if_verified(task_id: &str) {
+    let mut state = attempts();
+    if !state.defer_forget {
+        state.failures.remove(task_id);
+        state.gaps.remove(task_id);
+    }
 }
 
 /// For the code that has no settings at hand, such as the tools of the blackboard.

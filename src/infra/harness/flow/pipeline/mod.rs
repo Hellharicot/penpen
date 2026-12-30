@@ -1,6 +1,7 @@
 //! The loop of CODE mode: a message can start the build, the build ends in the closing menu,
 //! and the menu starts a pilot again. What never calls back into that loop is in `pipeline/`.
 
+mod async_oracle;
 mod build_checks;
 mod build_loop;
 mod close_flow;

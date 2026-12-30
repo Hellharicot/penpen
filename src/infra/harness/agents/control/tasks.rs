@@ -1,5 +1,5 @@
 use super::types::{BlockingResult, TaskReport, TaskStatus, is_valid_task_id};
-use crate::infra::harness::board::attempts::{forget_task, record_failure};
+use crate::infra::harness::board::attempts::{forget_task_if_verified, record_failure};
 use crate::infra::harness::runtime::approval::UserPrompter;
 use crate::infra::harness::workspace::commit::git_commit_task;
 use crate::infra::harness::workspace::git::CommitType;
@@ -40,7 +40,7 @@ pub fn report_task(
                 title,
             );
             let committed = git_commit_task(dir, task_id, commit_type, title, summary)?;
-            forget_task(task_id);
+            forget_task_if_verified(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
                 status,
