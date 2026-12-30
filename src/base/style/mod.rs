@@ -2,7 +2,7 @@
 //! terminal colors today, and map one-to-one to the `Line` and `Span` of Ratatui later.
 //!
 //! By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of
-//! the terminal's own theme. The `colors` section of `config.yaml` overrides any of them.
+//! the terminal's own theme. The `colors` section of `tui.toml` overrides any of them.
 
 mod color;
 mod palette;

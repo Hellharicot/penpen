@@ -1,4 +1,0 @@
-name: PenSpecs
-description: Writes testable functional specifications in specs.yaml.
-version: "1.0"
-instructions: "See messages.md for the full system prompt."

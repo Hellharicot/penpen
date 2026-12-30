@@ -1,4 +1,7 @@
 //! Tool declarations, calls and results, as exchanged with a model.
+use crate::base::toml::parse_toml;
+
+use anyhow::Result;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,6 +33,13 @@ pub struct JsonSchema {
     pub default: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required: Option<Vec<String>>,
+}
+
+impl FunctionDeclaration {
+    /// From the TOML of its file.
+    pub fn parse(text: &str) -> Result<Self> {
+        parse_toml(text)
+    }
 }
 
 impl JsonSchema {
@@ -155,32 +165,10 @@ mod tests {
     }
 
     #[test]
-    fn yaml_round_trip_with_thought_signature() {
-        let original = ToolCall::new(
-            "load_toolkit".into(),
-            json!({"name": "web"}),
-            Some("id-1".into()),
-        )
-        .with_thought_signature(Some("sig-abc123==".into()));
-        let yaml = serde_yaml_ng::to_string(&original).unwrap();
-        assert!(
-            yaml.contains("thoughtSignature: sig-abc123=="),
-            "got: {yaml}"
-        );
-        let back: ToolCall = serde_yaml_ng::from_str(&yaml).unwrap();
-        assert_eq!(back.thought_signature.as_deref(), Some("sig-abc123=="));
-        assert_eq!(back.name, "load_toolkit");
-        assert_eq!(back.id.as_deref(), Some("id-1"));
-    }
-
-    #[test]
-    fn yaml_without_thought_signature_deserializes_to_none() {
-        // Old session files persisted before the field existed must still load.
-        let yaml = "name: load_toolkit\narguments:\n  name: web\nid: id-1\n";
-        let back: ToolCall = serde_yaml_ng::from_str(yaml).unwrap();
+    fn a_call_without_thought_signature_is_read_and_written_without() {
+        let call = r#"{"name":"load_toolkit","arguments":{"name":"web"},"id":"id-1"}"#;
+        let back: ToolCall = serde_json::from_str(call).unwrap();
         assert_eq!(back.thought_signature, None);
-        // And the field must be omitted again when re-serialized.
-        let out = serde_yaml_ng::to_string(&back).unwrap();
-        assert!(!out.contains("thoughtSignature"), "got: {out}");
+        assert_eq!(serde_json::to_string(&back).unwrap(), call);
     }
 }

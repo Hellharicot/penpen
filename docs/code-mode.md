@@ -12,7 +12,7 @@ From the root of a Git repository:
 penpen -c        # or :code in the TUI
 ```
 
-The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Configuring the Agents](#configuring-the-agents).
+The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.toml`, or the one you chat with. Each agent can have its own: see [Configuring the Agents](#configuring-the-agents).
 
 CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Build, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`_specifier`): you can keep drafting and refining specs at any time. **Plan** runs `_auditor` (optional, configured by `code.audit`) and `_planner` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `_lead` builds deliverables one at a time in **Exec**, while `_reviewer` and `_tester` stream in **Review** (hidden when both `code.review_deliverables` and `code.review_global` are `false`). `:chat` leaves CODE mode, and the work stays where it is.
 
@@ -20,9 +20,9 @@ CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` P
 
 | Lane | Phase | Pilot | Helped by | It writes |
 | --- | --- | --- | --- | --- |
-| Design | 1. Specs | `_specifier` | `_explorer` | `specs.yaml`: what you want, as testable objectives with examples |
+| Design | 1. Specs | `_specifier` | `_explorer` | `specs.toml`: what you want, as testable objectives with examples |
 | Plan | 2. Audit, optional | `_auditor` | `_explorer` | `audit.md`: whether the locked increment's specs can be built on this code |
-| Plan | 3. Plan | `_planner` | `_explorer`, `_backlogger` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
+| Plan | 3. Plan | `_planner` | `_explorer`, `_backlogger` | `architecture.md` and `backlog.toml`: the design, then the deliverables and their tasks |
 | Build | Build | `_lead` | `_outliner`, `_dev`, `_explorer`, `_fixer`, `_backlogger` | the code, one commit per task, and a summary and a review per deliverable |
 | Build | Review | `_reviewer` | `_tester` | `review.md`: whether the whole branch does what the specs say |
 
@@ -51,13 +51,13 @@ Each time you lock the specs, they become an increment: a version of the design,
 
 When `_specifier` finishes drafting specs, PenPen shows one menu to lock them and send them to the Plan lane (with audit / skip-audit options). When Plan and/or Build are already running, that same menu offers to queue behind Plan (running in parallel with Exec if Exec is active), send to Plan now alongside Exec, or wait until Plan/Exec finish. A deferred request starts automatically once the selected lanes finish; it is cancelled with a warning if the project or specs change while waiting. `:plan` (or `:plan skip-audit` to skip the audit) sends immediately when both lanes are idle, or opens the timing menu when Plan or Exec is still working; `:open` opens any blackboard file in `$EDITOR` (e.g. `:open specs`), and `:finish` opens the feature closing menu once reviewed. Plan releases each deliverable to Exec as soon as its tasks are ready, without waiting for later deliverables in the increment. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
 
-The same menu opens what the phase wrote in your editor (`tui.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
+The same menu opens what the phase wrote in your editor (`editor` in `tui.toml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
 When the specs are finished, the menu also offers to skip the audit. It is recorded as skipped, as it is when `:plan skip-audit` starts the plan directly.
 
 ## Checking the Work
 
-Each task is a commit on the work branch. You choose when you check, with `code.ask_before` in `config.yaml` (`:config`):
+Each task is a commit on the work branch. You choose when you check, with `ask_before` in `code.toml` (`:config code`):
 
 | `ask_before` | You check |
 | ------------ | --------- |
@@ -93,17 +93,17 @@ feat(cart): totals with discounts
 More and more code is written by AI, often with nothing to say so. Whoever reads a commit should be able to know how it was made and checked, to trust it with open eyes. So PenPen says it, by default, of the code: the version that built it, and what the AI review concluded. What you did is about you, so it is yours to share: with `code.commit_signature: full`, the penguin adds it on its last line, as in `Human: decided the specs; viewed and approved each commit`.
 
 - The type and scope are given by `_planner` for each deliverable. When your project allows only some scopes, list them in `code.commit_scopes`.
-- Task commits on the work branch are also signed with `Built with PenPen` (or `Built-with` when `code.commit_mascot: false`) unless `code.commit_signature: none`; AI review and human lines are added later when the deliverable is merged.
+- Task commits on the work branch are also signed with `Built with PenPen` (or `Built-with` when `code.commit_mascot = false`) unless `code.commit_signature = "none"`; AI review and human lines are added later when the deliverable is merged.
 - The penguin says what PenPen recorded, and nothing more. The AI line says what the reviews concluded: `approved`, `approved, after 2 corrections`, or `rejected after 2 round(s), accepted by the human`, then `final review approved` when there was one. The human line says what you did: `decided the specs`, `approved each change` or `each commit` (`viewed and approved` when you opened each diff), `edited T-3`, what you accepted without its check, and `approved the merge`. An approval is an action, not proof that you read the code.
 - The commits are yours, made with your Git identity, as you answer for what you merge.
-- `code.commit_signature` says how much is shared: `ai` by default, `full` with what you did, or `none`. `code.commit_mascot: false` writes the same as `Built-with`, `AI-review` and `Human-review` trailers, which tools can read. Before you share the human line, read [Privacy](privacy.md#code-mode).
+- `code.commit_signature` says how much is shared: `ai` by default, `full` with what you did, or `none`. `code.commit_mascot = false` writes the same as `Built-with`, `AI-review` and `Human-review` trailers, which tools can read. Before you share the human line, read [Privacy](privacy.md#code-mode).
 - `code.history: tasks` brings the commit of each task instead, with a merge commit.
 
 Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
 
 ### Session Auto-Approval Modes (`Shift+Tab` / `:auto`)
 
-During a session (both CHAT and CODE mode), you can change approval prompts for the current session with `Shift+Tab` or `:auto <mode>`. Each new session starts with your configured default (`normal` on a fresh install), customizable separately for CHAT and CODE via `tui.default_auto_mode` in `config.yaml` or `:auto default [chat|code|all] <mode>`:
+During a session (both CHAT and CODE mode), you can change approval prompts for the current session with `Shift+Tab` or `:auto <mode>`. Each new session starts with your configured default (`normal` on a fresh install), customizable separately for CHAT and CODE via `default_auto_mode` in `tui.toml` or `:auto default [chat|code|all] <mode>`:
 
 | Mode | Badge | Auto-approved | Still asks |
 | --- | --- | --- | --- |
@@ -112,7 +112,7 @@ During a session (both CHAT and CODE mode), you can change approval prompts for 
 | `yes_man` | `YES MAN` | Edits, tests, task commits | Unlisted write commands, sensitive/ignored files, merges |
 | `yolo` | `YOLO` | All edits, commands, commits (excluded from `Shift+Tab` by default) | Merges and Git branch mutations |
 
-Configure which modes `Shift+Tab` cycles through via `tui.auto_modes` in `config.yaml` (default `[normal, test, yes_man]`).
+Configure which modes `Shift+Tab` cycles through via `auto_modes` in `tui.toml` (default `["normal", "test", "yes_man"]`).
 
 Whatever the level or auto-mode, PenPen never auto-approves:
 
@@ -134,7 +134,7 @@ Once a plan is approved, the **Build** lane (`Alt+3`) starts in the background a
 - When a deliverable starts, the files that the build changed since it was planned are shown as one step, and `_outliner` checks its tasks against the code as it is now.
 - `_explorer` reads what the lane that called it sees: live specs in Design, the locked increment's specs in Plan, and the deliverable's increment in Build.
 
-The rest of what the agents of the build say is in their conversations and, when `code.activity_log: true` is set, in the activity log.
+The rest of what the agents of the build say is in their conversations and, when `code.activity_log = true` is set, in the activity log.
 
 ## Each Deliverable
 
@@ -152,7 +152,7 @@ Once a deliverable is built or accepted, `_lead` writes its summary: what each t
 
 ### Its Review
 
-Review is an optional assurance layer controlled by two independent settings in `config.yaml`:
+Review is an optional assurance layer controlled by two independent settings in `code.toml`:
 
 - `code.review_deliverables` (default `true`): reviews each deliverable as soon as it is built, before the next one starts. When there is only a single deliverable and `code.review_global` will run instead, the per-deliverable review is skipped so the same diff is not reviewed twice.
 - `code.review_global` (default `true`): runs a global review of the whole branch once all deliverables finish (ignored with a warning when `code.merge_after: deliverable`).
@@ -205,7 +205,7 @@ The copy has the files of the branch, committed or not, but neither what Git ign
 
 ### What the Final Review Finds
 
-The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". With `code.ask_before_corrections: true`, you are asked first: if you decline, you decide with the menu below. It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `_backlogger` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `_specifier`.
+The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". With `code.ask_before_corrections = true`, you are asked first: if you decline, you decide with the menu below. It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `_backlogger` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `_specifier`.
 
 After `code.limits.review_rounds` final reviews that asked for changes, there is no new deliverable: you decide, with the menu below.
 
@@ -240,9 +240,9 @@ Each run that is merged or abandoned is archived there, with its documents, its 
 
 ## Reading What Happened
 
-Each run keeps `usage.yaml`, with only its cumulative input, cached and output tokens, cost and request count. This total survives a restart even when activity logging is off; the file holds no prompts, tool events or debug details. It is archived or deleted with the run. For a run created by an older version, PenPen can still restore the total from `logs.csv`.
+Each run keeps `usage.json`, with only its cumulative input, cached and output tokens, cost and request count. This total survives a restart even when activity logging is off; the file holds no prompts, tool events or debug details. It is archived or deleted with the run. For a run created by an older version, PenPen can still restore the total from `logs.csv`.
 
-When `code.activity_log: true` is set, each run keeps an activity log, `logs.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. Logging is off by default, and `code.activity_log_max_lines` bounds the log.
+When `code.activity_log = true` is set, each run keeps an activity log, `logs.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. Logging is off by default, and `code.activity_log_max_lines` bounds the log.
 
 | Column | What it holds |
 | --- | --- |
@@ -254,22 +254,20 @@ When `code.activity_log: true` is set, each run keeps an activity log, `logs.csv
 
 The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
 
-`run.yaml`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable. Explorations are kept until the feature closes. Spec, Plan and Build read those of one another, and `traces/index.yaml` keeps what the outlines said of each file. Both are checked against the code when read.
+`run.json`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable. Explorations are kept until the feature closes. Spec, Plan and Build read those of one another, and `traces/index.json` keeps what the outlines said of each file. Both are checked against the code when read.
 
 ## Configuring the Agents
 
-The API parameters of the internal agents are grouped under `code.agents` in `~/.config/penpen/config.yaml`. Role names do not have the underscore used in their display names. For example, to have `_specifier` use Mistral Small with high reasoning:
+The API parameters of the internal agents are in `~/.config/penpen/code.toml`, one table for each. For example, to have `PenSpecs` use Mistral Small with high reasoning:
 
-```yaml
-code:
-  agents:
-    specifier:
-      model: mistral:mistral-small-latest
-      reasoning: high
-      temperature: 0.2
-      top_p: 0.9
+```toml
+[agents.PenSpecs]
+model = "mistral:mistral-small-latest"
+reasoning = "high"
+temperature = 0.2
+top_p = 0.9
 ```
 
-The roles are `auditor`, `backlogger`, `dev`, `explorer`, `fixer`, `lead`, `outliner`, `planner`, `reviewer`, `specifier` and `tester`. Each accepts only `model`, `reasoning`, `temperature`, `top_p`, `compress_threshold`, `compress_keep_last` and `compress_merge`; an unknown role or field is a configuration error. A missing or `null` `model` uses `models.code`. Missing or `null` `compress_threshold` (`0` disables compression), `compress_keep_last` and `compress_merge` inherit from `history`. Other missing or `null` fields use the selected model's defaults from `clients.yaml`: in particular, CODE never forces `reasoning: high`. An explicit agent `reasoning` overrides that default for this agent only and accepts the same efforts, budgets and provider-specific fields as a CHAT agent.
+The agents are `PenSpecs`, `PenCheck`, `PenPlan`, `PenScribe`, `PenSearch`, `PenTrace`, `PenDev`, `PenFix`, `PenBuild`, `PenCare`, `PenTest`, `PenTag` and `PenTrim`. Each accepts only `model`, `reasoning`, `temperature`, `top_p`, `compress_threshold`, `compress_keep_last`, `compress_merge`, `keep_last_turns` and `max_rounds_before_nudge`; an unknown agent or field is a configuration error. Without a `model`, an agent uses `models.code`. Without them, `compress_threshold` (`0` disables compression), `compress_keep_last` and `compress_merge` inherit from `history`. The other fields use the settings of the model in `clients.toml`: in particular, CODE never forces a high `reasoning`. An explicit agent `reasoning` overrides that default for this agent only and accepts the same efforts, budgets and provider-specific fields as a CHAT agent.
 
-The instructions and tools of each agent are built in: they are what keeps it to its mission. CODE mode does not read `agents/_*.md`; Markdown agent files are only used for [CHAT agents](chat.md#agents). Changes to `code.agents` are reloaded while PenPen runs and apply to the next agent turn.
+The instructions and tools of each agent are built in: they are what keeps it to its mission. CODE mode does not read `agents/_*.md`; Markdown agent files are only used for [CHAT agents](chat.md#agents). Changes to `code.toml` are reloaded while PenPen runs and apply to the next agent turn.

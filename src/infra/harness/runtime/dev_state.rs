@@ -45,7 +45,7 @@ impl Drop for UsageRetirement {
 pub struct DevState {
     /// Active pilot of the current phase (e.g. `_specifier`), exposed to the prompt.
     pub pilot: Option<String>,
-    /// API parameters of the active pilot, from `code.agents` in `config.yaml`.
+    /// API parameters of the active pilot, from `agents` in `code.toml`.
     pub pilot_model: Option<String>,
     pub pilot_reasoning: Option<serde_json::Value>,
     pub pilot_temperature: Option<f64>,

@@ -1,13 +1,13 @@
-//! `inbox.yaml`: what the reviews found that no objective states. The specifier brings each
+//! `inbox.toml`: what the reviews found that no objective states. The specifier brings each
 //! gap up with the user, then resolves it. Only the harness writes the file.
-use crate::domain::harness::yaml_text::to_spaced_yaml;
+use crate::domain::harness::document::Document;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::fs::{create_dir_all, read_to_string};
 use std::path::Path;
 
-pub const INBOX_FILE: &str = "inbox.yaml";
+pub const INBOX_FILE: &str = "inbox.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gap {
@@ -17,12 +17,10 @@ pub struct Gap {
     pub gap: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default)]
 struct Inbox {
-    #[serde(default)]
     gaps: Vec<Gap>,
     /// Never goes down, so the id of a resolved gap is not reused.
-    #[serde(default)]
     next_id: u64,
 }
 
@@ -33,13 +31,22 @@ fn load(dir: &Path) -> Result<Inbox> {
     }
     let text =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
+    let document =
+        Document::parse(&text, None).with_context(|| format!("Malformed `{}`", path.display()))?;
+    Ok(Inbox {
+        gaps: document.items,
+        next_id: document.next_id.unwrap_or_default(),
+    })
 }
 
-fn save(dir: &Path, inbox: &Inbox) -> Result<()> {
+fn save(dir: &Path, inbox: Inbox) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let path = dir.join(INBOX_FILE);
-    let text = to_spaced_yaml(inbox, INBOX_FILE)?;
+    let document = Document {
+        next_id: Some(inbox.next_id),
+        items: inbox.gaps,
+    };
+    let text = document.to_toml(None)?;
     crate::infra::harness::board::lock::write_whole(&path, &text)
 }
 
@@ -64,7 +71,7 @@ pub fn add_gaps(dir: &Path, from: &str, gaps: &[String]) -> Result<Vec<String>> 
         });
         ids.push(id);
     }
-    save(dir, &inbox)?;
+    save(dir, inbox)?;
     Ok(ids)
 }
 
@@ -81,7 +88,7 @@ pub fn resolve_gap(dir: &Path, id: &str) -> Result<Gap> {
         bail!("Gap `{id}` not found in `{INBOX_FILE}`");
     };
     let gap = inbox.gaps.remove(index);
-    save(dir, &inbox)?;
+    save(dir, inbox)?;
     Ok(gap)
 }
 

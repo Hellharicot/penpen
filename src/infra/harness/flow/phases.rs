@@ -34,12 +34,12 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
     if let Ok(dir) = project_harness_dir() {
         let files: &[&str] = match phase {
             "audit" => &["audit.md"],
-            "plan" => &["backlog.yaml", "architecture.md"],
+            "plan" => &["backlog.toml", "architecture.md"],
             "review" => &["review.md"],
             _ => &[],
         };
         for f in files {
-            if f.ends_with(".yaml") {
+            if f.ends_with(".toml") {
                 let _ = crate::infra::harness::board::backlog::ensure_backlog_file(&dir);
             } else {
                 let _ = crate::infra::harness::board::setup::ensure_blackboard_file(&dir, f);
@@ -64,7 +64,7 @@ fn prepare_audit_phase(dir: &Path) -> Result<()> {
         dir, "plan",
     );
     ensure_blackboard_file(dir, "audit.md")?;
-    update_state_typed(&actor, dir, "specs.yaml", &[("status", "LOCKED")])?;
+    update_state_typed(&actor, dir, "specs.toml", &[("status", "LOCKED")])?;
     update_state_typed(
         &actor,
         dir,
@@ -74,8 +74,8 @@ fn prepare_audit_phase(dir: &Path) -> Result<()> {
     if dir.join("architecture.md").exists() {
         update_state_typed(&actor, dir, "architecture.md", &[("status", "DRAFT")])?;
     }
-    if dir.join("backlog.yaml").exists() {
-        update_state_typed(&actor, dir, "backlog.yaml", &[("status", "DRAFT")])?;
+    if dir.join("backlog.toml").exists() {
+        update_state_typed(&actor, dir, "backlog.toml", &[("status", "DRAFT")])?;
     }
     Ok(())
 }
@@ -88,7 +88,7 @@ fn prepare_planning_phase(dir: &Path) -> Result<()> {
     );
     crate::infra::harness::board::backlog::ensure_backlog_file(dir)?;
     ensure_blackboard_file(dir, "architecture.md")?;
-    update_state_typed(&actor, dir, "specs.yaml", &[("status", "LOCKED")])?;
+    update_state_typed(&actor, dir, "specs.toml", &[("status", "LOCKED")])?;
     let audit = crate::infra::harness::board::state::audit_state(dir)?;
     let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
     let gate = match audit.gate {
@@ -99,7 +99,7 @@ fn prepare_planning_phase(dir: &Path) -> Result<()> {
     if let Some(gate) = gate {
         update_state_typed(&actor, dir, "audit.md", &[("gate", gate)])?;
     }
-    update_state_typed(&actor, dir, "backlog.yaml", &[("status", "DRAFT")])?;
+    update_state_typed(&actor, dir, "backlog.toml", &[("status", "DRAFT")])?;
     if let Some(id) = crate::infra::harness::board::increments::planning_id(&actor, dir)? {
         crate::infra::harness::board::increments::ensure_increment_architecture(dir, &id)?;
     }
@@ -113,7 +113,7 @@ fn prepare_planning_phase(dir: &Path) -> Result<()> {
 /// background Plan lane (`"audit"` or `"plan"`) without touching Design or Build state.
 pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
     check_blackboard(dir)?;
-    let specs = dir.join("specs.yaml");
+    let specs = dir.join("specs.toml");
     if !specs.exists() {
         bail!(
             "Blackboard not initialized (`{}` missing). Enter CODE mode first.",
@@ -132,7 +132,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
 pub fn apply_phase_command(phase: &str) -> Result<()> {
     let dir = project_harness_dir()?;
     check_blackboard(&dir)?;
-    let specs = dir.join("specs.yaml");
+    let specs = dir.join("specs.toml");
     if !specs.exists() {
         bail!(
             "Blackboard not initialized (`{}` missing). Enter CODE mode first.",
@@ -152,12 +152,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         // Each deliverable in `exec` has its own, made as it is built.
         "specs" | "build" => &[],
         "audit" => &["audit.md"],
-        "plan" => &["backlog.yaml", "architecture.md"],
+        "plan" => &["backlog.toml", "architecture.md"],
         "review" => &["review.md"],
         other => bail!("Unknown phase command `:{other}`"),
     };
     for f in phase_files {
-        if f.ends_with(".yaml") {
+        if f.ends_with(".toml") {
             crate::infra::harness::board::backlog::ensure_backlog_file(&dir)?;
         } else {
             ensure_blackboard_file(&dir, f)?;
@@ -180,12 +180,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     match phase {
         "specs" => {
             update(&specs, &[("status", "DRAFT")])?;
-            // Also without the file: a skip is only in `state.yaml`.
+            // Also without the file: a skip is only in `state.json`.
             update(
                 &dir.join("audit.md"),
                 &[("gate", "PENDING"), ("verdict", "PENDING")],
             )?;
-            update_if_exists(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
+            update_if_exists(&dir.join("backlog.toml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         "audit" => {
@@ -208,7 +208,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             if let Some(gate) = gate {
                 update(&dir.join("audit.md"), &[("gate", gate)])?;
             }
-            update(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
+            update(&dir.join("backlog.toml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         // `check_exec` already requires an APPROVED backlog. A finished deliverable keeps
@@ -233,7 +233,7 @@ pub fn open_next_increment(dir: &Path) -> Result<()> {
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
-        "specs.yaml",
+        "specs.toml",
         &[("status", "DRAFT")],
     )?;
     let audit = [("verdict", "PENDING"), ("gate", "PENDING")];
@@ -252,7 +252,7 @@ pub fn open_next_increment(dir: &Path) -> Result<()> {
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
-        "backlog.yaml",
+        "backlog.toml",
         &[("status", "DRAFT")],
     )?;
     crate::infra::harness::board::state::set_active_phase(dir, "specs")
@@ -261,19 +261,19 @@ pub fn open_next_increment(dir: &Path) -> Result<()> {
 pub fn phase_kickoff(phase: &str) -> &'static str {
     match phase {
         "specs" => {
-            "From `specs.yaml` (`DRAFT`) on the blackboard, invite the user to state their idea and refine it with them until you have a complete, verifiable spec, which you write to `specs.yaml` via `add_spec`/`update_spec`."
+            "From `specs.toml` (`DRAFT`) on the blackboard, invite the user to state their idea and refine it with them until you have a complete, verifiable spec, which you write to `specs.toml` via `add_spec`/`update_spec`."
         }
         "audit" => {
-            "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
+            "From `specs.toml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_penscribe`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
+            "From `specs.toml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.toml` (via `dispatch_penscribe`, one deliverable per call), and validate the coverage of the `specs.toml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
         }
         "build" => {
-            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `PenDev` until the backlog is exhausted."
+            "From `backlog.toml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `PenDev` until the backlog is exhausted."
         }
         "review" => {
-            "From `specs.yaml` and the diff of the work branch, assess compliance and give your verdict in `review.md`."
+            "From `specs.toml` and the diff of the work branch, assess compliance and give your verdict in `review.md`."
         }
         _ => "",
     }
@@ -293,7 +293,7 @@ mod tests {
     /// `apply_phase_command` on an explicit directory, rather than one taken from a
     /// process-wide environment variable.
     fn apply_phase_command_in(dir: &Path, phase: &str) -> Result<()> {
-        let specs = dir.join("specs.yaml");
+        let specs = dir.join("specs.toml");
         if !specs.exists() {
             bail!(
                 "Blackboard not initialized (`{}` missing).",
@@ -303,12 +303,12 @@ mod tests {
         let phase_files: &[&str] = match phase {
             "specs" | "build" => &[],
             "audit" => &["audit.md"],
-            "plan" => &["backlog.yaml", "architecture.md"],
+            "plan" => &["backlog.toml", "architecture.md"],
             "review" => &["review.md"],
             other => bail!("Unknown phase command `:{other}`"),
         };
         for f in phase_files {
-            if f.ends_with(".yaml") {
+            if f.ends_with(".toml") {
                 crate::infra::harness::board::backlog::ensure_backlog_file(dir)?;
             } else {
                 ensure_blackboard_file(dir, f)?;
@@ -330,27 +330,27 @@ mod tests {
         };
         match phase {
             "specs" => {
-                update("specs.yaml", &[("status", "DRAFT")])?;
+                update("specs.toml", &[("status", "DRAFT")])?;
                 update_if_exists("audit.md", &[("gate", "PENDING"), ("verdict", "PENDING")])?;
-                update_if_exists("backlog.yaml", &[("status", "DRAFT")])?;
+                update_if_exists("backlog.toml", &[("status", "DRAFT")])?;
                 update_if_exists("review.md", &[("verdict", "PENDING")])?;
             }
             "audit" => {
-                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("specs.toml", &[("status", "LOCKED")])?;
                 update("audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
             }
             "plan" => {
-                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("specs.toml", &[("status", "LOCKED")])?;
                 update_if_exists("audit.md", &[("gate", "APPROVED")])?;
-                update("backlog.yaml", &[("status", "DRAFT")])?;
+                update("backlog.toml", &[("status", "DRAFT")])?;
                 update_if_exists("review.md", &[("verdict", "PENDING")])?;
             }
             "build" => {
-                update("specs.yaml", &[("status", "LOCKED")])?;
-                update("backlog.yaml", &[("status", "APPROVED")])?;
+                update("specs.toml", &[("status", "LOCKED")])?;
+                update("backlog.toml", &[("status", "APPROVED")])?;
             }
             "review" => {
-                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("specs.toml", &[("status", "LOCKED")])?;
                 update("review.md", &[("verdict", "PENDING")])?;
             }
             _ => unreachable!(),
@@ -370,7 +370,7 @@ mod tests {
         init_blackboard(&dir, "main").unwrap();
 
         apply_phase_command_in(&dir, "audit").unwrap();
-        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.toml").unwrap();
         assert!(
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
             "spec must be LOCKED: {spec_fm:?}"
@@ -387,16 +387,16 @@ mod tests {
 
         apply_phase_command_in(&dir, "plan").unwrap();
         assert!(
-            dir.join("backlog.yaml").exists(),
-            "backlog.yaml created in Phase 3"
+            dir.join("backlog.toml").exists(),
+            "backlog.toml created in Phase 3"
         );
-        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.toml").unwrap();
         assert!(
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
             "spec must be LOCKED after the plan: {spec_fm:?}"
         );
         apply_phase_command_in(&dir, "build").unwrap();
-        let backlog_fm = read_state_file(&dir, "backlog.yaml").unwrap();
+        let backlog_fm = read_state_file(&dir, "backlog.toml").unwrap();
         assert!(
             backlog_fm.contains(&("status".to_string(), "APPROVED".to_string())),
             "backlog must be APPROVED: {backlog_fm:?}"
@@ -418,13 +418,13 @@ mod tests {
             dir.join("review.md").exists(),
             "review.md created in Phase 5"
         );
-        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.toml").unwrap();
         assert!(
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
             "spec must stay LOCKED after the review: {spec_fm:?}"
         );
         apply_phase_command_in(&dir, "specs").unwrap();
-        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.toml").unwrap();
         assert!(spec_fm.contains(&("status".to_string(), "DRAFT".to_string())));
         let review_fm = read_state_file(&dir, "review.md").unwrap();
         assert!(review_fm.contains(&("verdict".to_string(), "PENDING".to_string())));

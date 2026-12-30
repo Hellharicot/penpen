@@ -1,6 +1,6 @@
 //! PenPen's penguin. It walks while a model works, at the pace of an old game, and its eye
 //! shows how things go: happy when work is done, surprised when you are asked something,
-//! knocked out on an error. Only in a terminal, and `tui.mascot: false` turns it off.
+//! knocked out on an error. Only in a terminal, and `tui.mascot = false` turns it off.
 
 mod art;
 mod core;

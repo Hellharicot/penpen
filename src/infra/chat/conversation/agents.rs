@@ -7,7 +7,7 @@ use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::chat::Conversation;
 
-use anyhow::{Error, Result, anyhow, bail};
+use anyhow::{Context, Error, Result, anyhow, bail};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -67,6 +67,7 @@ impl AgentLoader {
         let Some(mut text) = self.agent_store.agent_text(name) else {
             bail!("Unknown agent `{name}`");
         };
+        Role::check(&text).with_context(|| format!("Failed to load the agent `{name}`"))?;
         if let Some(workdir) = &self.workdir {
             // Before `Role::new`, which would put the folder of the process.
             text = text.replace("{{__cwd__}}", &workdir.display().to_string());
@@ -115,6 +116,9 @@ impl AgentEditor {
         check_agent_name(&self.name).map_err(Error::msg)?;
         let path = self.agent_store.seed_user_agent_if_built_in(&self.name)?;
         self.system_env.edit_file(&self.tui.read(), &path)?;
+        if let Some(text) = self.agent_store.agent_text(&self.name) {
+            Role::check(&text).with_context(|| format!("In '{}'", path.display()))?;
+        }
         if self.is_repl {
             say!(Done, "Saved the agent to '{}'.", path.display());
         }

@@ -54,12 +54,12 @@ fn command_specs() -> Vec<CommandSpec> {
     vec![
         c(":help", "Show this help", always, true).shortcut(":h"),
         c(":info", "Show the settings and where things are", always, true),
-        c(":config", "Edit config.yaml: how PenPen behaves", always, true),
-        c(":clients", "Edit clients.yaml: your providers and models", always, true),
+        c(":config", "Edit config.toml, or another: tui, tools, code", always, true),
+        c(":clients", "Edit clients.toml: your providers and models", always, true),
         c(":set", "Show or change the settings, until you leave", always, true),
         c(":auto", "Show or switch auto-approval mode (Shift+Tab)", always, true),
         c(":model", "Choose the model, or switch to one", always, true).shortcut(":m"),
-        c(":sync", "Ask the providers for their models, and update clients.yaml", always, false),
+        c(":sync", "Ask the providers for their models, and update clients.toml", always, false),
         c(":stats", "Show the tokens, cache hits, cost and rounds", always, true),
         // Messages
         c(":files", "Show attached files, or attach files, dirs, URLs or `commands`", always, false).shortcut(":f"),

@@ -146,7 +146,7 @@ mod tests {
         let root = repo("ignored", "api");
         keep_out_of_git(&root).unwrap();
         fs::create_dir_all(root.join(".penpen/harness")).unwrap();
-        fs::write(root.join(".penpen/harness/state.yaml"), "x").unwrap();
+        fs::write(root.join(".penpen/harness/state.json"), "x").unwrap();
         let git = |args: &[&str]| git_in_folder(&root, args).unwrap().1;
         git(&["add", "-A"]);
         assert_eq!(git(&["status", "--porcelain"]), "");
@@ -160,7 +160,7 @@ mod tests {
     fn a_folder_from_the_repository_is_not_trusted() {
         let root = repo("tracked", "api");
         fs::create_dir_all(root.join(".penpen/harness")).unwrap();
-        fs::write(root.join(".penpen/harness/state.yaml"), "x").unwrap();
+        fs::write(root.join(".penpen/harness/state.json"), "x").unwrap();
         git_in_folder(&root, &["add", "-A"]).unwrap();
         let error = keep_out_of_git(&root).unwrap_err().to_string();
         assert!(error.contains("not trusted"), "{error}");
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn the_folder_is_known_in_paths() {
-        for path in [".penpen", ".penpen/harness/state.yaml", "sub/.PenPen/x"] {
+        for path in [".penpen", ".penpen/harness/state.json", "sub/.PenPen/x"] {
             assert!(is_private(Path::new(path)), "{path}");
         }
         for path in ["penpen", ".penpenrc", "src/.penpen.rs"] {

@@ -1,0 +1,62 @@
+# What models can do on your machine and on the web, in CHAT and in CODE.
+
+enabled = true
+# use = ["read", "web_search"]            # Tools for the model alone, without an agent
+max_output_chars = 12_000                 # Longer outputs are cut
+keep_last_turns = 0                       # Hide tool outputs older than this. 0 keeps all
+
+# ── Commands ─────────────────────────────────────────────
+# Agents can read your project without asking you (ls, cat, rg, git log...). Anything else needs
+# your approval, unless you list it here. Each entry is the start of a command: "cargo test"
+# also allows "cargo test --lib".
+read_commands = []
+test_commands = []                        # Such as "cargo test". They run the agents' code, as you
+read_dotfiles = false                     # Never PenPen's own files, nor .env
+oracle_timeout_secs = 600                 # The longest a test command can run
+max_command_length = 500                  # In characters
+
+# ── Language servers ─────────────────────────────────────
+# Agents trace and rename code with them. They may run code of the project: list only those you
+# trust, as in the examples at the end.
+language_server_timeout_secs = 120        # Indexing a project takes time
+
+# ── Web search ───────────────────────────────────────────
+# Each has its key: STAAN_API_KEY, LINKUP_API_KEY, TAVILY_API_KEY. See docs/privacy.md.
+[search]
+# use = "staan"                           # Or "linkup", "tavily". Unset: the first with a key
+
+[search.staan]
+market = "en-us"                          # When the model does not choose
+
+[search.linkup]
+depth = "fast"                            # Or "flash", "standard"
+allow_deep = false                        # "deep" costs ten times more
+
+[search.tavily]
+# endpoint = "eu"                         # Unset: "global"
+
+# ── Reading other files: $1 is the file ──────────────────
+[loaders]
+pdf = "pdftotext $1 -"
+docx = "pandoc --to plain $1"
+
+# ── Examples of language servers ─────────────────────────
+# [[language_servers]]
+# command = "rust-analyzer"               # In the PATH, or an absolute path
+# languages = { rs = "rust" }             # File extension = LSP language id
+# initialization_options = { checkOnSave = false } # Or `cargo check` holds up the agents' own
+#
+# [[language_servers]]
+# command = "typescript-language-server --stdio"
+# languages = { ts = "typescript", tsx = "typescriptreact", js = "javascript" }
+#
+# [[language_servers]]
+# command = "pylsp"
+# languages = { py = "python" }
+#
+# [language_servers.initialization_options.pylsp.plugins.jedi_symbols]
+# include_import_symbols = false          # Or each import counts as a definition
+#
+# [[language_servers]]
+# command = "clangd --background-index"   # Writes in .cache/: add it to .gitignore
+# languages = { c = "c", h = "c", cpp = "cpp", hpp = "cpp" }

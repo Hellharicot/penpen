@@ -51,7 +51,7 @@ fn prompt_chat_shows_billed_totals_like_stats() {
     // consume_percent = context of the last request / max_input_tokens * 100 = 300/2000 = 15.
     assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("15"));
     let segment: crate::domain::config::settings::StatusSegment =
-        serde_yaml_ng::from_str("fields: [tokens, cached, context]").unwrap();
+        serde_json::from_str(r#"{"fields": ["tokens", "cached", "context"]}"#).unwrap();
     config.settings.tui.write().status = vec![segment];
     let status = crate::base::style::strip_ansi(&config.render_status());
     assert_eq!(status, "1.2k tok · 40% cached · 15% context", "{status}");
@@ -235,8 +235,8 @@ fn an_agent_goes_into_the_session_which_remembers_it() {
     config.use_agent_obj(agent).unwrap();
     assert_eq!(config.agent_name(), Some("default"));
     assert!(config.state().contains(StateFlags::AGENT));
-    let saved = serde_yaml_ng::to_string(config.session.as_ref().unwrap()).unwrap();
-    assert!(saved.contains("agent: default"), "{saved}");
+    let saved = serde_json::to_string_pretty(config.session.as_ref().unwrap()).unwrap();
+    assert!(saved.contains(r#""agent": "default""#), "{saved}");
     config.exit_agent().unwrap();
     assert_eq!(config.agent_name(), None);
 }
@@ -334,7 +334,7 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
         crate::infra::storage::session::InfraSessionStore,
     ));
     conv.settings.sessions.write().compress_threshold = 1;
-    let role = Role::parse("coder", "---\ncompress_threshold: 0\n---\nCode.");
+    let role = Role::parse("coder", "+++\ncompress_threshold = 0\n+++\nCode.");
     conv.use_agent_obj(role).unwrap();
     {
         let s = conv.session.as_mut().unwrap();
@@ -706,7 +706,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
 
     let dir = env::temp_dir().join(format!("penpen-date-session-test-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let session_path = dir.join("long.yaml");
+    let session_path = dir.join("long.json");
     let _ = fs::remove_file(&session_path);
 
     let mut config = Conversation::default()
@@ -856,8 +856,8 @@ fn chat_session_date_midnight() {
         vec!["Current date: 2026-12-21"]
     );
     assert_eq!(
-        serde_yaml_ng::to_string(&raw_messages()).unwrap(),
-        serde_yaml_ng::to_string(&raw_before_first).unwrap()
+        serde_json::to_string_pretty(&raw_messages()).unwrap(),
+        serde_json::to_string_pretty(&raw_before_first).unwrap()
     );
     assert!(date_lines(&raw_messages()).is_empty());
 
@@ -880,8 +880,8 @@ fn chat_session_date_midnight() {
         vec!["Current date: 2026-12-21"]
     );
     assert_eq!(
-        serde_yaml_ng::to_string(&raw_messages()).unwrap(),
-        serde_yaml_ng::to_string(&raw_before_second).unwrap()
+        serde_json::to_string_pretty(&raw_messages()).unwrap(),
+        serde_json::to_string_pretty(&raw_before_second).unwrap()
     );
     assert!(date_lines(&raw_messages()).is_empty());
 }
@@ -971,8 +971,8 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
     // The persisted session must be unchanged.
     let conversation = global.conversation.read();
     let session = conversation.session.as_ref().unwrap();
-    let serialized = serde_yaml_ng::to_string(session.messages()).unwrap();
-    let expected = serde_yaml_ng::to_string(&session_before).unwrap();
+    let serialized = serde_json::to_string_pretty(session.messages()).unwrap();
+    let expected = serde_json::to_string_pretty(&session_before).unwrap();
     assert_eq!(serialized, expected);
 }
 
@@ -1210,11 +1210,11 @@ fn code_model_default_uses_the_client_model_reasoning() {
     assert_eq!(
         config.current_model().reasoning(),
         Some(&json!("low")),
-        "the CODE/harness model must use its clients.yaml reasoning"
+        "the CODE/harness model must use its clients.toml reasoning"
     );
 }
 
-// OBJ-2: CODE does not invent a reasoning level absent from clients.yaml
+// OBJ-2: CODE does not invent a reasoning level absent from clients.toml
 #[test]
 fn obj_2_code_mode_default_model_reasoning() {
     use crate::domain::config::providers::{ModelData, ProviderEntry};
@@ -1238,7 +1238,7 @@ fn obj_2_code_mode_default_model_reasoning() {
     assert_eq!(
         config.current_model().reasoning(),
         None,
-        "CODE must not force a reasoning level absent from clients.yaml"
+        "CODE must not force a reasoning level absent from clients.toml"
     );
 }
 
@@ -1323,8 +1323,8 @@ fn load_session_resolves_model_through_client_runtime() {
 
     let dir = std::env::temp_dir().join(format!("penpen-load-runtime-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("saved.yaml");
-    std::fs::write(&path, "model: custom:virtual\nmessages: []\n").unwrap();
+    let path = dir.join("saved.json");
+    std::fs::write(&path, r#"{"model": "custom:virtual", "messages": []}"#).unwrap();
 
     let conv = Conversation::default()
         .with_client_runtime(Arc::new(StubRuntime))
@@ -1440,9 +1440,12 @@ fn config_store_paths_and_tool_store_reload_are_used() {
 
         fn paths(&self) -> StoragePaths {
             StoragePaths {
-                config_file: PathBuf::from("/stub/config.yaml"),
-                clients_file: PathBuf::from("/stub/clients.yaml"),
-                available_models_file: PathBuf::from("/stub/available_models.yaml"),
+                config_file: PathBuf::from("/stub/config.toml"),
+                clients_file: PathBuf::from("/stub/clients.toml"),
+                tools_file: PathBuf::from("/stub/tools.toml"),
+                tui_file: PathBuf::from("/stub/tui.toml"),
+                code_file: PathBuf::from("/stub/code.toml"),
+                available_models_file: PathBuf::from("/stub/available_models.json"),
                 env_file: PathBuf::from("/stub/.env"),
                 tools_dir: PathBuf::from("/stub/tools"),
                 agents_dir: PathBuf::from("/stub/agents"),
@@ -1490,9 +1493,9 @@ fn config_store_paths_and_tool_store_reload_are_used() {
 
     let info = conv.sysinfo().unwrap();
     for expected in [
-        "/stub/config.yaml",
-        "/stub/clients.yaml",
-        "/stub/available_models.yaml",
+        "/stub/config.toml",
+        "/stub/clients.toml",
+        "/stub/available_models.json",
         "/stub/.env",
         "/stub/tools",
         "/stub/agents",
@@ -1890,10 +1893,10 @@ fn app_context_use_session_and_apply_start_release_lock_for_existing_session() {
     }
 
     with_sessions("apply-start-unlocked", |dir, conv| {
-        let path = dir.join("saved.yaml");
+        let path = dir.join("saved.json");
         std::fs::write(
             &path,
-            "model: custom:saved\nrole_name: saved-agent\nmessages: []\n",
+            r#"{"model": "custom:saved", "role_name": "saved-agent", "messages": []}"#,
         )
         .unwrap();
         conv.working_mode = WorkingMode::Repl;
@@ -1945,9 +1948,12 @@ fn config_store_omits_log_path_when_none() {
 
         fn paths(&self) -> StoragePaths {
             StoragePaths {
-                config_file: PathBuf::from("/stub/config.yaml"),
-                clients_file: PathBuf::from("/stub/clients.yaml"),
-                available_models_file: PathBuf::from("/stub/available_models.yaml"),
+                config_file: PathBuf::from("/stub/config.toml"),
+                clients_file: PathBuf::from("/stub/clients.toml"),
+                tools_file: PathBuf::from("/stub/tools.toml"),
+                tui_file: PathBuf::from("/stub/tui.toml"),
+                code_file: PathBuf::from("/stub/code.toml"),
+                available_models_file: PathBuf::from("/stub/available_models.json"),
                 env_file: PathBuf::from("/stub/.env"),
                 tools_dir: PathBuf::from("/stub/tools"),
                 agents_dir: PathBuf::from("/stub/agents"),
@@ -1959,7 +1965,7 @@ fn config_store_omits_log_path_when_none() {
     let conv = Conversation::default().with_config_store(Arc::new(NoLogConfigStore));
     let info = conv.sysinfo().unwrap();
     assert!(
-        info.contains("/stub/config.yaml"),
+        info.contains("/stub/config.toml"),
         "missing config_file:\n{info}"
     );
     assert!(
@@ -2006,9 +2012,12 @@ fn conversation_init_calls_apply_ui_state_and_honors_info_flag() {
 
         fn paths(&self) -> StoragePaths {
             StoragePaths {
-                config_file: PathBuf::from("/stub/config.yaml"),
-                clients_file: PathBuf::from("/stub/clients.yaml"),
-                available_models_file: PathBuf::from("/stub/available_models.yaml"),
+                config_file: PathBuf::from("/stub/config.toml"),
+                clients_file: PathBuf::from("/stub/clients.toml"),
+                tools_file: PathBuf::from("/stub/tools.toml"),
+                tui_file: PathBuf::from("/stub/tui.toml"),
+                code_file: PathBuf::from("/stub/code.toml"),
+                available_models_file: PathBuf::from("/stub/available_models.json"),
                 env_file: PathBuf::from("/stub/.env"),
                 tools_dir: PathBuf::from("/stub/tools"),
                 agents_dir: PathBuf::from("/stub/agents"),

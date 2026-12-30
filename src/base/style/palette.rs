@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
 /// The palette of the settings, for what prints outside of a reply: warnings, errors, the
-/// penguin. Set at startup, and when `config.yaml` changes.
+/// penguin. Set at startup, and when `tui.toml` changes.
 static PALETTE: LazyLock<RwLock<Palette>> = LazyLock::new(Default::default);
 
 pub fn error_text(input: &str) -> String {

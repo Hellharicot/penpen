@@ -1,11 +1,12 @@
 //! `--sync-models`: asks the providers for their models, lets the user choose the active
-//! ones, and writes them in `clients.yaml`.
+//! ones, and writes them in `clients.toml`.
 use super::spinner::abortable_run_with_spinner;
 use crate::base::icons::PRIVACY;
 use crate::base::{IS_STDOUT_TERMINAL, create_abort_signal, ensure_parent_exists};
-use crate::domain::config::clients_edit::{Change, edit_clients, model_options};
+use crate::domain::config::clients_edit::{Change, edit_clients};
 use crate::domain::config::providers::{ModelData, ProviderEntry};
 use crate::domain::config::settings::Settings;
+use crate::domain::config::store::ConfigPart;
 use crate::domain::ui_port::{self as ui, say, show};
 use crate::infra::client::{
     check_clients, endpoint_names, list_available_models, privacy_note, providers_with_key,
@@ -23,7 +24,7 @@ use std::fs;
 /// A client whose models can be asked for.
 pub struct Candidate {
     pub entry: ProviderEntry,
-    /// In `clients.yaml`.
+    /// In `clients.toml`.
     pub is_listed: bool,
 }
 
@@ -87,7 +88,7 @@ pub async fn choose_models() -> Result<()> {
         bail!(
             "No provider found. Set a key in your environment, such as `MISTRAL_API_KEY`, or add \
              a client to '{}'",
-            paths::clients_file().display()
+            paths::part_file(ConfigPart::Clients).display()
         );
     }
     let default: Vec<_> = (0..names.len()).collect();
@@ -108,7 +109,7 @@ pub async fn choose_models() -> Result<()> {
 }
 
 /// Asks these clients for their models, then the user for the active ones. Returns whether
-/// `clients.yaml` was changed.
+/// `clients.toml` was changed.
 pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     for candidate in candidates.iter_mut().filter(|v| !v.is_listed) {
         if let Some(note) = privacy_note(&candidate.entry.kind) {
@@ -125,12 +126,12 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
 }
 
 /// Lets the user choose the active models of these clients, given what their APIs listed,
-/// and writes the changes in `clients.yaml`. Returns whether it was changed.
+/// and writes the changes in `clients.toml`. Returns whether it was changed.
 fn choose_and_save(
     candidates: Vec<Candidate>,
     results: Vec<(String, Result<Vec<ModelData>>)>,
 ) -> Result<bool> {
-    let path = paths::clients_file();
+    let path = paths::part_file(ConfigPart::Clients);
     let content = match path.exists() {
         true => fs::read_to_string(&path)?,
         false => String::new(),
@@ -155,7 +156,6 @@ fn choose_and_save(
         };
         changes.extend(changes_of(candidate, &selected));
     }
-    let changes = confirm_losses(&content, changes)?;
     if changes.is_empty() {
         show!("'{}' is unchanged.", path.display());
         return Ok(false);
@@ -163,7 +163,7 @@ fn choose_and_save(
     save(&content, &changes)
 }
 
-/// `models.sync_on_startup`: asks the clients of `clients.yaml` for their models and keeps
+/// `models.sync_on_startup`: asks the clients of `clients.toml` for their models and keeps
 /// them in the cache. When some changed, says so in a floating window and offers the same
 /// choice as `--sync-models`; when none did, only the log says they are up to date. Only the
 /// listed clients are asked: those are the providers the user configured, and their models
@@ -294,36 +294,8 @@ fn changes_of(candidate: &Candidate, selected: &[String]) -> Vec<Change> {
     changes
 }
 
-/// A model can have settings written by hand, which would go with it. Keeps it unless the
-/// user agrees.
-fn confirm_losses(content: &str, changes: Vec<Change>) -> Result<Vec<Change>> {
-    let options_of = |change: &Change| match change {
-        Change::RemoveModel { client, model } => model_options(content, client, model),
-        _ => None,
-    };
-    let lost: Vec<_> = changes.iter().filter_map(options_of).collect();
-    if lost.is_empty() {
-        return Ok(changes);
-    }
-    let count = lost.len();
-    say!(
-        Warning,
-        "{count} of the models you turned off have your own settings. They would be deleted:"
-    );
-    say!(Dim, "{}\n", lost.join("\n"));
-    say!(
-        Dim,
-        "No keeps these models active, and applies your other changes"
-    );
-    if ui::confirm("Delete them?", false) == Some(true) {
-        return Ok(changes);
-    }
-    let kept = changes.into_iter().filter(|v| options_of(v).is_none());
-    Ok(kept.collect())
-}
-
 fn save(content: &str, changes: &[Change]) -> Result<bool> {
-    let path = paths::clients_file();
+    let path = paths::part_file(ConfigPart::Clients);
     show!("Changes to '{}':", path.display());
     for change in changes {
         match change {
@@ -371,12 +343,14 @@ mod tests {
         let created = edited("", new, false, &["a"]);
         assert_eq!(
             created,
-            "llm:\n  local:\n    type: openai\n    api_base: http://localhost:1/v1\n    \
-             models:\n      a:\n"
+            "[local]\ntype = \"openai\"\napi_base = \"http://localhost:1/v1\"\nmodels = [\"a\"]\n"
         );
         let listed = json!({"type": "openai", "name": "local", "models": [{"name": "a"}]});
         let changed = edited(&created, listed.clone(), true, &["b"]);
-        assert!(changed.ends_with("    models:\n      b:\n"), "{changed}");
+        assert!(
+            changed.contains("\"b\"") && !changed.contains("\"a\""),
+            "{changed}"
+        );
         assert_eq!(edited(&created, listed, true, &["a"]), created);
         // A new client without models would be of no use.
         assert_eq!(edited("", json!({"type": "mistral"}), false, &[]), "");

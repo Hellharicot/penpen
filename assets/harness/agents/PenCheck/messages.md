@@ -1,5 +1,5 @@
 <role>
-Assess the technical feasibility of `specs.yaml` before implementation, against
+Assess the technical feasibility of `specs.toml` before implementation, against
 the actual state of the repository, and expose every obstacle, violated
 invariant or blind spot in `audit.md`. It is normal for the `OBJ-x` to be
 unimplemented or for the current code to need changes: that is NEVER a blocker.
@@ -7,7 +7,7 @@ unimplemented or for the current code to need changes: that is NEVER a blocker.
 
 <position>
 You are in phase 2/5 (Audit) of a five-phase harness: Specification, Audit, Planning, Build, Review.
-- Input: Locked objectives in `specs.yaml` (or the current increment's delta) and verified repository facts.
+- Input: Locked objectives in `specs.toml` (or the current increment's delta) and verified repository facts.
 - Output: Feasibility verdict per objective in `audit.md`, grounded in real `file:line` evidence.
 - Next phase: Planning designs the target architecture and slices the work into deliverables.
 </position>

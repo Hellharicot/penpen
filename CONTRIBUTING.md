@@ -41,7 +41,7 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org): `typ
 feat(search): Staan is the default search
 
 - Without a choice, Staan comes first, then Linkup, then Tavily
-- The README and clients.example.yaml say so
+- The README and tools.toml say so
 ```
 
 The subject says what changes for the user, in plain words. The body lists the changes, one per line. Commit messages, code comments and documentation are written simply: short sentences, common words, no jargon when a plain word exists.
@@ -82,7 +82,7 @@ A provider is anything that answers PenPen's requests. Read the top of `src/infr
 2. List its endpoints. When it has a European one that takes ordinary keys, make it the default; otherwise, offer it as an option and say what it requires.
 3. Send nothing that stores data on its side.
 4. Write its `privacy_note` in `src/infra/client/providers/list.rs`, and its row in [docs/privacy.md](docs/privacy.md): where it processes requests, what it keeps, and what the user can do. Link the sources.
-5. Add its models to `models.yaml`, with their limits and prices when known.
+5. Add its models to `models.toml`, with their limits and prices when known.
 6. Add a test in `src/infra/client/provider_traffic_tests.rs`, and run it with `UPDATE_SNAPSHOTS=1` to write its snapshot. Read the snapshot: it is what the provider is sent.
 7. Add it to [docs/configuration.md](docs/configuration.md).
 
@@ -92,17 +92,17 @@ Read the top of `src/infra/tools/web_search/mod.rs`, then:
 
 1. Add its file there, with its `Api`, and what the model is told in `assets/search/`.
 2. Add it to `SearchProvider`, and to `SearchProvider::ALL` after the more European ones.
-3. Add its row to [docs/privacy.md](docs/privacy.md), and its settings to `clients.example.yaml`.
+3. Add its row to [docs/privacy.md](docs/privacy.md), and its settings to `config/tools.toml`.
 
 ### A Setting
 
-1. Add it to its part in `src/domain/config/settings.rs`, and to its group in `src/infra/storage/file.rs`.
-2. Show it in `config.example.yaml`, with its default and a comment that says what it changes. `examples_are_valid` checks that the example is right.
+1. Add it to its part in `src/domain/config/settings/`, and to its file in `src/infra/storage/file.rs`. A file only applies what it decides: when two decide of the same part, say which settings each one leaves alone.
+2. Show it in its file in `config/`, with its default and a comment that says what it changes. `examples_are_valid` checks that the example is right.
 3. Mention it in the docs, where the user would look for it.
 
 ### A Color
 
-Add its role to `ROLES` in `src/base/style.rs`, in the group of where it shows (`reply`, `code`, `notes`), with one of the 16 colors of the terminal as its default and what it colors. Then add it to the `colors` section of `config.example.yaml`.
+Add its role to `ROLES` in `src/base/style.rs`, in the group of where it shows (`reply`, `code`, `notes`), with one of the 16 colors of the terminal as its default and what it colors. Then add it to the `colors` of `config/tui.toml`.
 
 ### A Command
 

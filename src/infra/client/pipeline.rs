@@ -139,7 +139,7 @@ pub async fn fetch_models(
         find_provider(&entry.kind).ok_or_else(|| anyhow!("Unknown type '{}'", entry.kind))?;
     let api = provider.models_api().ok_or_else(|| {
         anyhow!(
-            "Its API does not list the models you can use: add them to its `models` in clients.yaml"
+            "Its API does not list the models you can use: add them to its `models` in clients.toml"
         )
     })?;
     let request = provider.request(entry, &Model::default(), Api::Models, Value::Null)?;

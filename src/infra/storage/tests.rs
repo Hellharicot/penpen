@@ -1,16 +1,47 @@
-use super::clients::{ClientsFile, provider_setting};
-use super::file::ConfigFile;
+use super::clients::provider_setting;
+use super::file::PartFile;
 use crate::domain::config::providers::ProviderEntry;
 use crate::domain::config::settings::{
     DEFAULT_CHAT_MODEL, DEFAULT_CODE_MODEL, ModelDefaults, SearchProvider, Settings,
 };
+use crate::domain::config::store::ConfigPart;
 
-const EXAMPLE: &str = include_str!("../../../config.example.yaml");
-const CLIENTS_EXAMPLE: &str = include_str!("../../../clients.example.yaml");
+use serde_json::json;
 
-fn load(config: &str) -> (Settings, ModelDefaults) {
-    let file = ConfigFile::parse(config).unwrap();
-    file.into_parts(ClientsFile::default())
+/// What PenPen ships, to start from.
+fn example(part: ConfigPart) -> &'static str {
+    match part {
+        ConfigPart::Config => include_str!("../../../config/config.toml"),
+        ConfigPart::Clients => include_str!("../../../config/clients.toml"),
+        ConfigPart::Tools => include_str!("../../../config/tools.toml"),
+        ConfigPart::Tui => include_str!("../../../config/tui.toml"),
+        ConfigPart::Code => include_str!("../../../config/code.toml"),
+    }
+}
+
+/// The settings of these files. The others are missing.
+fn load_files(files: &[(ConfigPart, &str)]) -> anyhow::Result<Settings> {
+    let settings = Settings::default();
+    for part in ConfigPart::ALL {
+        let content = files.iter().find(|v| v.0 == part).map_or("", |v| v.1);
+        PartFile::parse(part, content)?.apply(&settings);
+    }
+    Ok(settings)
+}
+
+fn load(part: ConfigPart, content: &str) -> Settings {
+    load_files(&[(part, content)]).unwrap()
+}
+
+fn models(config: &str) -> ModelDefaults {
+    match PartFile::parse(ConfigPart::Config, config).unwrap() {
+        PartFile::Config(file) => file.models.clone(),
+        file => panic!("{file:?}"),
+    }
+}
+
+fn error(part: ConfigPart, content: &str) -> String {
+    format!("{:#}", PartFile::parse(part, content).unwrap_err())
 }
 
 /// Every setting must reach its part.
@@ -19,51 +50,64 @@ fn load(config: &str) -> (Settings, ModelDefaults) {
     clippy::too_many_lines,
     reason = "test scenario kept intact for readability"
 )]
-fn groups_are_distributed_to_their_parts() {
-    let (settings, models) = load(
-        r#"
-models: { chat: a:chat, code: a:code, compress: a:mini }
-start: { session: temp, agent: short }
-tui:
-  keybindings: vi
-  editor: vim
-  status:
-    - { fields: [penpen, mode], background: '#b4befe', text: black }
-    - fields: [model, cost]
-  status_separator: '⋅'
-  highlight: false
-  show_thinking: false
-  show_tools: false
-  default_auto_mode: { chat: normal, code: test }
-  wrap: "80"
-  wrap_code: true
-colors: { reply: { list_marker: '#7aa2f7' } }
-tools: { enabled: false, use: fs, max_output_chars: 8, keep_last_turns: 3 }
-history:
-  save_session: true
-  compress_threshold: 123
-  compress_keep_last: 3
-  compress_merge: false
-  summarize_agent: sum
-  merge_agent: merge
-files:
-  loaders: { pdf: mine $1 }
-chat:
-  activity_log: false
-code:
-  read_commands: [jq]
-  test_commands: [cargo test]
-  oracle_timeout_secs: 7
-  language_servers:
-    - command: rust-analyzer
-      languages: { rs: rust }
-  language_server_timeout_secs: 5
-  max_rounds_before_nudge: 3
-  activity_log: false
-  activity_log_max_lines: 11
-requests: { stream: false, date: false, user_agent: agent/1 }
-"#,
-    );
+fn files_are_distributed_to_their_parts() {
+    let config = r#"
+models = { chat = "a:chat", code = "a:code", compress = "a:mini" }
+start = { session = "temp", agent = "short" }
+requests = { stream = false, date = false, user_agent = "agent/1" }
+chat = { activity_log = false }
+
+[history]
+save_session = true
+compress_threshold = 123
+compress_keep_last = 3
+compress_merge = false
+summarize_agent = "sum"
+merge_agent = "merge"
+"#;
+    let tui = r##"
+keybindings = "vi"
+editor = "vim"
+status_separator = "⋅"
+highlight = false
+show_thinking = false
+show_tools = false
+default_auto_mode = { chat = "normal", code = "test" }
+wrap = "80"
+wrap_code = true
+status = [
+  { fields = ["penpen", "mode"], background = "#b4befe", text = "black" },
+  { fields = ["model", "cost"] },
+]
+colors.reply.list_marker = "#7aa2f7"
+"##;
+    let tools = r#"
+enabled = false
+use = ["fs", "read"]
+max_output_chars = 8
+keep_last_turns = 3
+read_commands = ["jq"]
+test_commands = ["cargo test"]
+read_dotfiles = true
+oracle_timeout_secs = 7
+max_command_length = 9
+language_server_timeout_secs = 5
+search = { use = "linkup", staan = { market = "fr-fr" } }
+loaders = { pdf = "mine $1" }
+
+[[language_servers]]
+command = "rust-analyzer"
+languages = { rs = "rust" }
+"#;
+    let code = "max_rounds_before_nudge = 3\nactivity_log = false\nactivity_log_max_lines = 11\n";
+    let settings = load_files(&[
+        (ConfigPart::Config, config),
+        (ConfigPart::Tui, tui),
+        (ConfigPart::Tools, tools),
+        (ConfigPart::Code, code),
+    ])
+    .unwrap();
+    let models = models(config);
     assert_eq!(models.chat, "a:chat");
     assert_eq!(models.code.as_deref(), Some("a:code"));
 
@@ -101,7 +145,7 @@ requests: { stream: false, date: false, user_agent: agent/1 }
 
     let tools = settings.tools.read();
     assert!(!tools.function_calling);
-    assert_eq!(tools.use_tools.as_deref(), Some("fs"));
+    assert_eq!(tools.use_tools.as_deref(), Some("fs,read"));
     assert_eq!(tools.max_tool_output_chars, 8);
     assert_eq!(tools.tool_output_mask_keep_last, 3);
 
@@ -123,7 +167,8 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     let code = settings.harness.read();
     assert_eq!(code.read_commands, ["jq"]);
     assert_eq!(code.test_commands, ["cargo test"]);
-    assert_eq!(code.oracle_timeout_secs, 7);
+    assert!(code.read_dotfiles);
+    assert_eq!((code.oracle_timeout_secs, code.max_command_length), (7, 9));
     assert_eq!(code.language_servers[0].command, "rust-analyzer");
     assert_eq!(code.language_server_timeout_secs, 5);
     assert_eq!(
@@ -134,63 +179,58 @@ requests: { stream: false, date: false, user_agent: agent/1 }
 
     let run = settings.run.read();
     assert!(!run.stream && !run.system_prompt_date);
+    let search = settings.search.read();
+    assert_eq!(search.provider, Some(SearchProvider::Linkup));
+    assert_eq!(search.staan.market, "fr-fr");
     let providers = settings.providers.read();
     assert_eq!(providers.user_agent.as_deref(), Some("agent/1"));
 }
 
 #[test]
 fn unknown_settings_are_errors_that_say_where() {
-    for (config, name) in [
-        ("chat_model: a:b\n", "chat_model"),
-        ("models: { chat: a:b }\nclients: []\n", "clients"),
-        ("tui:\n  light_theme: false\n", "light_theme"),
-        ("repl:\n  keybindings: vi\n", "repl"),
-        ("tools:\n  keep: 3\n", "keep"),
+    for (part, content, name) in [
+        (ConfigPart::Config, "chat_model = \"a:b\"\n", "chat_model"),
+        (ConfigPart::Config, "[tui]\n", "tui"),
+        (ConfigPart::Tui, "light_theme = false\n", "light_theme"),
+        (ConfigPart::Tools, "keep = 3\n", "keep"),
+        // They are in tools.toml.
+        (ConfigPart::Code, "test_commands = []\n", "test_commands"),
+        (
+            ConfigPart::Code,
+            "[limits]\ntask_failure = 3\n",
+            "task_failure",
+        ),
     ] {
-        let error = format!("{:#}", ConfigFile::parse(config).unwrap_err());
+        let error = error(part, content);
         assert!(error.contains(name) && error.contains("line"), "{error}");
     }
-    for config in [
-        "",
-        "# nothing\n",
-        "tools:\n",
-        "tools:\n  # use: fs\nhistory:\n",
-    ] {
-        ConfigFile::parse(config).unwrap();
+    for part in ConfigPart::ALL {
+        for content in ["", "# nothing\n"] {
+            PartFile::parse(part, content).unwrap();
+        }
     }
 }
 
 #[test]
-fn code_agent_settings_are_strict_and_nullable_fields_inherit() {
+fn code_agent_settings_are_strict_and_missing_fields_inherit() {
     use crate::domain::config::settings::AgentSettings;
 
-    let (settings, _) = load(
+    let settings = load(
+        ConfigPart::Code,
         r#"
-history:
-  compress_threshold: 32000
-  compress_keep_last: 6
-  compress_merge: true
-code:
-  max_rounds_before_nudge: 12
-  agents:
-    PenCare:
-      model: a:review
-      reasoning: { effort: high }
-      temperature: 0.25
-      top_p: 0.75
-      compress_threshold: 0
-      compress_keep_last: 2
-      compress_merge: false
-      max_rounds_before_nudge: 5
-    PenSpecs:
-      model: null
-      reasoning: null
-      temperature: null
-      top_p: null
-      compress_threshold: null
-      compress_keep_last: null
-      compress_merge: null
-      max_rounds_before_nudge: null
+max_rounds_before_nudge = 12
+
+[agents.PenCare]
+model = "a:review"
+reasoning = { effort = "high" }
+temperature = 0.25
+top_p = 0.75
+compress_threshold = 0
+compress_keep_last = 2
+compress_merge = false
+max_rounds_before_nudge = 5
+
+[agents.PenSpecs]
 "#,
     );
     let code = settings.harness.read();
@@ -229,97 +269,198 @@ code:
     );
 
     for (config, expected) in [
-        ("code:\n  agents:\n    unknown: {}\n", "unknown"),
-        ("code:\n  agents:\n    _reviewer: {}\n", "_reviewer"),
-        (
-            "code:\n  agents:\n    PenCare:\n      prompt: nope\n",
-            "prompt",
-        ),
-        (
-            "code:\n  agents:\n    PenCare:\n      temperature: hot\n",
-            "temperature",
-        ),
+        ("[agents.unknown]\n", "unknown"),
+        ("[agents._reviewer]\n", "_reviewer"),
+        ("[agents.PenCare]\nprompt = \"nope\"\n", "prompt"),
+        ("[agents.PenCare]\ntemperature = \"hot\"\n", "temperature"),
     ] {
-        let error = format!("{:#}", ConfigFile::parse(config).unwrap_err());
+        let error = error(ConfigPart::Code, config);
         assert!(error.contains(expected), "{error}");
     }
 }
 
 #[test]
-#[expect(
-    unsafe_code,
-    reason = "sets test-only env var for config precedence check"
-)]
 fn environment_variables_win_over_the_file() {
-    let with = |name: &str, value: &str, config: &str| {
-        unsafe { std::env::set_var(name, value) };
-        let result = ConfigFile::parse(config);
-        unsafe { std::env::remove_var(name) };
-        result.map(|v| v.into_parts(ClientsFile::default()))
+    let with = |name: &str, value: &str, part: ConfigPart, content: &str| {
+        let variables = [(name.to_string(), value.to_string())];
+        PartFile::parse_with(part, content, &variables).map(|file| {
+            let models = match &file {
+                PartFile::Config(file) => file.models.clone(),
+                _ => ModelDefaults::default(),
+            };
+            let settings = Settings::default();
+            file.apply(&settings);
+            (settings, models)
+        })
     };
-    let (settings, models) = with("PENPEN_MODELS_CHAT", "b:c", "models: { code: a:b }").unwrap();
+    let code = "[models]\ncode = \"a:b\"\n";
+    // A text needs no quotes.
+    let (settings, models) = with("PENPEN_MODELS_CHAT", "b:c", ConfigPart::Config, code).unwrap();
     assert_eq!(models.chat, "b:c");
     assert_eq!(models.code.as_deref(), Some("a:b"), "the rest stays");
     assert_eq!(settings.sessions.read().compress_keep_last, 6);
-    let (settings, _) = with("PENPEN_HISTORY_COMPRESS_KEEP_LAST", "8", "history:\n").unwrap();
+    let name = "PENPEN_HISTORY_COMPRESS_KEEP_LAST";
+    let (settings, _) = with(name, "8", ConfigPart::Config, "").unwrap();
     assert_eq!(settings.sessions.read().compress_keep_last, 8);
-    assert!(with("PENPEN_HISTORY_NOPE", "8", "").is_err());
-    with("PENPEN_TOOLS_DIR", "/tmp", "").unwrap();
-    let (settings, models) = with("PENPEN_MODELS_SYNC_ON_STARTUP", "true", "").unwrap();
+    assert!(with("PENPEN_HISTORY_NOPE", "8", ConfigPart::Config, "").is_err());
+    with("PENPEN_TOOLS_DIR", "/tmp", ConfigPart::Tools, "").unwrap();
+    let name = "PENPEN_MODELS_SYNC_ON_STARTUP";
+    let (settings, models) = with(name, "true", ConfigPart::Config, "").unwrap();
     assert!(models.sync_on_startup && settings.run.read().sync_on_startup);
-    assert!(!load("").1.sync_on_startup, "off by default");
-    let (_, models) = load("models: { sync_on_startup: true }\n");
-    assert!(models.sync_on_startup);
+
+    // Those of the other files are named after them.
+    let name = "PENPEN_TOOLS_TEST_COMMANDS";
+    let value = r#"["cargo test", "just check"]"#;
+    let (settings, _) = with(name, value, ConfigPart::Tools, "test_commands = []\n").unwrap();
+    assert_eq!(
+        settings.harness.read().test_commands,
+        ["cargo test", "just check"]
+    );
+    let (settings, _) = with("PENPEN_CODE_AUDIT", "never", ConfigPart::Code, "").unwrap();
+    assert!(settings.harness.read().audit == crate::domain::config::settings::AuditMode::Never);
+    // Empty or null, it takes the setting away.
+    for value in ["", "null"] {
+        let (_, models) = with("PENPEN_MODELS_CODE", value, ConfigPart::Config, code).unwrap();
+        assert_eq!(models.code.as_deref(), Some(DEFAULT_CODE_MODEL));
+    }
+}
+
+/// `models.code` and `wrap` apart, whose default is not to be unset.
+#[test]
+fn an_empty_text_is_as_if_it_were_not_there() {
+    let empty = |names: &[&str]| {
+        names
+            .iter()
+            .map(|v| format!("{v} = \"\"\n"))
+            .collect::<String>()
+    };
+    let config = [
+        "start.session",
+        "start.agent",
+        "models.compress",
+        "requests.user_agent",
+    ];
+    let config = empty(&config) + &empty(&["history.summarize_agent", "history.merge_agent"]);
+    let tools = [
+        "use",
+        "search.use",
+        "search.tavily.endpoint",
+        "search.tavily.api_base",
+    ];
+    let code = "[agents.PenDev]\nmodel = \"\"\nreasoning = \"\"\n";
+    for (part, content, without) in [
+        (ConfigPart::Config, config.as_str(), ""),
+        (ConfigPart::Tools, &empty(&tools), ""),
+        (ConfigPart::Tui, &empty(&["editor", "wrap"]), ""),
+        (ConfigPart::Code, code, "[agents.PenDev]\n"),
+    ] {
+        let (settings, expected) = (load(part, content), load(part, without));
+        for settings in [&settings, &expected] {
+            settings.files.write().loaders.clear();
+        }
+        assert_eq!(format!("{settings:?}"), format!("{expected:?}"));
+    }
+    let client = ["type", "endpoint", "api_base", "organization_id", "proxy"];
+    let client = format!("[mistral]\nmodels = [\"a\"]\n{}", empty(&client));
+    let model = empty(&["real_name", "reasoning", "system_prompt_prefix"]);
+    let clients = load(
+        ConfigPart::Clients,
+        &format!("{client}[mistral.a]\n{model}"),
+    );
+    let expected = load(ConfigPart::Clients, "[mistral]\nmodels = [\"a\"]\n");
+    let text = |settings: &Settings| format!("{:?}", settings.providers.read());
+    assert_eq!(text(&clients), text(&expected));
+    assert!(error(ConfigPart::Tools, "search.use = \"nope\"\n").contains("nope"));
+}
+
+#[test]
+fn models_are_synced_at_launch_only_when_asked() {
+    assert!(!models("").sync_on_startup, "off by default");
+    assert!(models("[models]\nsync_on_startup = true\n").sync_on_startup);
 }
 
 #[test]
 fn activity_logs_are_opt_in() {
-    for (config, chat_expected, code_expected) in [
-        ("", false, false),
-        ("chat:\n  activity_log: true\n", true, false),
-        ("code:\n  activity_log: true\n", false, true),
-        (
-            "chat:\n  activity_log: true\ncode:\n  activity_log: true\n",
-            true,
-            true,
-        ),
-    ] {
-        let (settings, _) = load(config);
-        assert_eq!(settings.chat.read().activity_log, chat_expected, "{config}");
-        assert_eq!(
-            settings.harness.read().activity_log,
-            code_expected,
-            "{config}"
-        );
+    for (chat, code) in [(false, false), (true, false), (false, true), (true, true)] {
+        let config = format!("[chat]\nactivity_log = {chat}\n");
+        let settings = load_files(&[
+            (ConfigPart::Config, if chat { &config } else { "" }),
+            (
+                ConfigPart::Code,
+                if code { "activity_log = true\n" } else { "" },
+            ),
+        ])
+        .unwrap();
+        assert_eq!(settings.chat.read().activity_log, chat);
+        assert_eq!(settings.harness.read().activity_log, code);
     }
 }
 
 /// The examples show the default of each setting: they must stay valid and match the defaults.
 #[test]
 fn examples_are_valid() {
-    let example = load(EXAMPLE);
-    let default = load("");
     let text = |settings: &Settings| {
-        let settings = settings.clone();
         // In no given order.
         let loaders = std::mem::take(&mut settings.files.write().loaders);
         assert_eq!(loaders.len(), 2);
         format!("{settings:?}")
     };
-    assert_eq!(text(&example.0), text(&default.0));
-    let (entries, _) = ClientsFile::parse(CLIENTS_EXAMPLE).unwrap().entries();
-    assert!(entries.len() > 3);
+    for part in ConfigPart::ALL
+        .into_iter()
+        .filter(|v| *v != ConfigPart::Clients)
+    {
+        let example = load(part, example(part));
+        assert_eq!(text(&example), text(&load_files(&[]).unwrap()), "{part:?}");
+    }
+    let (example, default) = (models(example(ConfigPart::Config)), models(""));
+    assert_eq!(format!("{example:?}"), format!("{default:?}"));
 }
 
-fn provider_entry(yaml: &str) -> ProviderEntry {
-    serde_yaml_ng::from_str(yaml).unwrap()
+/// What is commented out in the examples is also right, once uncommented.
+#[test]
+fn commented_settings_are_valid() {
+    for part in ConfigPart::ALL {
+        let content = uncommented(part);
+        PartFile::parse(part, &content).unwrap_or_else(|e| panic!("{part:?}: {e:#}\n{content}"));
+    }
+}
+
+fn uncommented(part: ConfigPart) -> String {
+    let lines = example(part)
+        .lines()
+        .map(|line| match line.strip_prefix("# ") {
+            Some(v)
+                if v.starts_with('[')
+                    || v.split_once(" = ").is_some_and(|v| !v.0.contains(' ')) =>
+            {
+                v
+            }
+            _ => line,
+        });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn the_example_of_clients_has_settings_for_its_models() {
+    let file = PartFile::parse(ConfigPart::Clients, example(ConfigPart::Clients)).unwrap();
+    let settings = Settings::default();
+    file.apply(&settings);
+    let clients = settings.providers.read().clients.clone();
+    assert!(clients.len() > 3);
+    assert_eq!(clients[0].models[1].name, "mistral-large-latest");
+    assert_eq!(clients[0].models[1].reasoning, Some(json!("low")));
+}
+
+fn provider_entry(entry: serde_json::Value) -> ProviderEntry {
+    serde_json::from_value(entry).unwrap()
 }
 
 #[test]
 fn provider_entry_separates_shared_fields_from_settings() {
-    let entry = provider_entry(
-        "type: mistral\nname: mine\napi_key: 123\nregion: null\nextra:\n  connect_timeout: 3\nextensions:\n  safe_prompt: true\n",
-    );
+    let entry = provider_entry(json!({
+        "type": "mistral", "name": "mine", "api_key": 123, "region": null,
+        "extra": {"connect_timeout": 3}, "extensions": {"safe_prompt": true},
+    }));
     assert_eq!((entry.kind.as_str(), entry.name()), ("mistral", "mine"));
     assert_eq!(provider_setting(&entry, "api_key").as_deref(), Some("123"));
     assert_eq!(provider_setting(&entry, "region"), None);
@@ -333,7 +474,7 @@ fn provider_entry_separates_shared_fields_from_settings() {
     reason = "sets test-only env var for provider precedence check"
 )]
 fn environment_wins_over_the_provider_entry() {
-    let entry = provider_entry("type: openai\nname: env-test\napi_key: file\n");
+    let entry = provider_entry(json!({"type": "openai", "name": "env-test", "api_key": "file"}));
     unsafe { std::env::set_var("ENV_TEST_API_KEY", "env") };
     let value = provider_setting(&entry, "api_key");
     unsafe { std::env::remove_var("ENV_TEST_API_KEY") };
@@ -349,8 +490,8 @@ fn model_default_resolves_to_mistral_models_without_user_config() {
         Some("mistral:mistral-large-latest")
     );
 
-    // Loading an empty config (first run, no `models:` key) yields the same pinned defaults.
-    let (_, models) = load("");
+    // Loading an empty config (first run, no `models`) yields the same pinned defaults.
+    let models = models("");
     assert_eq!(models.chat, "mistral:mistral-small-latest");
     assert_eq!(models.code.as_deref(), Some("mistral:mistral-large-latest"));
 }
@@ -435,29 +576,11 @@ fn the_readme_states_the_european_defaults_and_links_why() {
     assert!(std::path::Path::new("docs/why-european.md").exists());
 }
 
-// empty chat model in config is parsed as empty; application applies pinned default later
+/// The pinned model is applied later for CHAT. CODE then follows the model of CHAT.
 #[test]
-fn empty_chat_model_config_parsed_as_empty() {
-    use super::file::ConfigFile;
-    let config_str = r#"
-models:
-  chat: ""
-  code: null
-start: {}
-tui: {}
-tools: { enabled: false, use: none }
-history: { compress_merge: false }
-files: {}
-code: {}
-requests: {}
-"#;
-    let file = ConfigFile::parse(config_str).unwrap();
-    let (_settings, models) = file.into_parts(super::clients::ClientsFile::default());
-    // The user explicitly set chat to empty string; the application applies pinned default later (e.g., ModelDefaults::default())
-    assert_eq!(
-        models.chat, "",
-        "Empty chat model in config is parsed as empty; application applies pinned default later"
-    );
+fn an_empty_model_is_not_the_default_one() {
+    let models = models("[models]\nchat = \"\"\ncode = \"\"\n");
+    assert_eq!((models.chat.as_str(), models.code), ("", None));
 }
 
 #[cfg(unix)]
@@ -483,7 +606,7 @@ fn what_penpen_keeps_is_for_its_owner_only() {
 fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
     use crate::domain::config::settings::{AuditMode, MergeAfter};
 
-    let (defaults, _) = load("");
+    let defaults = load_files(&[]).unwrap();
     let h = defaults.harness.read();
     assert_eq!(h.audit, AuditMode::Ask);
     assert!(h.review_deliverables);
@@ -493,16 +616,18 @@ fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
     assert!(h.merge_review_warning().is_none());
     drop(h);
 
-    let (off, _) =
-        load("code:\n  audit: never\n  review_deliverables: false\n  review_global: false\n");
+    let off = "audit = \"never\"\nreview_deliverables = false\nreview_global = false\n";
+    let off = load(ConfigPart::Code, off);
     let h = off.harness.read();
     assert_eq!(h.audit, AuditMode::Never);
     assert!(!h.reviews_enabled());
     assert!(!h.effective_review_global());
     drop(h);
 
-    let (always, _) = load(
-        "code:\n  audit: always\n  merge_after: deliverable\n  review_deliverables: false\n  review_global: true\n",
+    let always = load(
+        ConfigPart::Code,
+        "audit = \"always\"\nmerge_after = \"deliverable\"\nreview_deliverables = false\n\
+         review_global = true\n",
     );
     let h = always.harness.read();
     assert_eq!(h.audit, AuditMode::Always);
@@ -513,32 +638,33 @@ fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
     drop(h);
 
     // Removed `ask_before_review` must be rejected by `deny_unknown_fields`.
-    assert!(ConfigFile::parse("code:\n  ask_before_review: true\n").is_err());
+    assert!(PartFile::parse(ConfigPart::Code, "ask_before_review = true\n").is_err());
 }
 
 #[test]
 fn code_split_parses_deduplicates_and_rejects_empty_or_unknown() {
     use crate::domain::config::settings::CodePane;
 
-    let (defaults, _) = load("");
+    let defaults = load_files(&[]).unwrap();
     assert_eq!(
         defaults.harness.read().split,
         vec![CodePane::Spec, CodePane::Plan, CodePane::Build]
     );
 
-    let (custom, _) = load("code:\n  split: [plan, build, plan, review]\n");
+    let split = "split = [\"plan\", \"build\", \"plan\", \"review\"]\n";
+    let custom = load(ConfigPart::Code, split);
     assert_eq!(
         custom.harness.read().split,
         vec![CodePane::Plan, CodePane::Build, CodePane::Review]
     );
 
-    assert!(ConfigFile::parse("code:\n  split: []\n").is_err());
-    assert!(ConfigFile::parse("code:\n  split: [audit]\n").is_err());
+    assert!(PartFile::parse(ConfigPart::Code, "split = []\n").is_err());
+    assert!(PartFile::parse(ConfigPart::Code, "split = [\"audit\"]\n").is_err());
 }
 
 #[test]
 fn limits_are_one_or_more() {
-    let code = load("code:\n  limits:\n    task_failures: 5\n").0;
+    let code = load(ConfigPart::Code, "[limits]\ntask_failures = 5\n");
     let limits = code.harness_limits();
     assert_eq!((limits.task_failures, limits.outline_gaps), (5, 2));
     for name in [
@@ -547,8 +673,8 @@ fn limits_are_one_or_more() {
         "fixer_questions",
         "review_rounds",
     ] {
-        let err = ConfigFile::parse(&format!("code:\n  limits:\n    {name}: 0\n")).unwrap_err();
-        assert!(err.to_string().contains(name), "{err}");
+        let err = error(ConfigPart::Code, &format!("[limits]\n{name} = 0\n"));
+        assert!(err.contains(name), "{err}");
     }
 }
 
@@ -556,7 +682,7 @@ fn limits_are_one_or_more() {
 fn default_auto_mode_supports_scalar_map_and_defaults_to_normal() {
     use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
 
-    let (empty, _) = load("");
+    let empty = load_files(&[]).unwrap();
     assert_eq!(
         empty.tui.read().default_auto_mode,
         DefaultAutoMode {
@@ -565,7 +691,7 @@ fn default_auto_mode_supports_scalar_map_and_defaults_to_normal() {
         }
     );
 
-    let (scalar, _) = load("tui:\n  default_auto_mode: test\n");
+    let scalar = load(ConfigPart::Tui, "default_auto_mode = \"test\"\n");
     assert_eq!(
         scalar.tui.read().default_auto_mode,
         DefaultAutoMode {
@@ -574,7 +700,7 @@ fn default_auto_mode_supports_scalar_map_and_defaults_to_normal() {
         }
     );
 
-    let (partial_map, _) = load("tui:\n  default_auto_mode:\n    code: yes_test\n");
+    let partial_map = load(ConfigPart::Tui, "default_auto_mode.code = \"yes_test\"\n");
     assert_eq!(
         partial_map.tui.read().default_auto_mode,
         DefaultAutoMode {
@@ -583,17 +709,17 @@ fn default_auto_mode_supports_scalar_map_and_defaults_to_normal() {
         }
     );
 
-    let err = ConfigFile::parse("tui:\n  default_auto_mode:\n    other: test\n").unwrap_err();
-    assert!(err.to_string().contains("other"), "{err}");
+    let err = error(ConfigPart::Tui, "default_auto_mode.other = \"test\"\n");
+    assert!(err.contains("other"), "{err}");
 }
 
 #[test]
 fn rejects_negative_max_rounds_before_nudge() {
-    let err = ConfigFile::parse("code:\n  max_rounds_before_nudge: -1\n").unwrap_err();
-    assert!(err.to_string().contains("max_rounds_before_nudge"), "{err}");
-
-    let err =
-        ConfigFile::parse("code:\n  agents:\n    PenDev:\n      max_rounds_before_nudge: -1\n")
-            .unwrap_err();
-    assert!(err.to_string().contains("max_rounds_before_nudge"), "{err}");
+    for agent in ["", "[agents.PenDev]\n"] {
+        let err = error(
+            ConfigPart::Code,
+            &format!("{agent}max_rounds_before_nudge = -1\n"),
+        );
+        assert!(err.contains("max_rounds_before_nudge"), "{err}");
+    }
 }

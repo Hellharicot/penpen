@@ -10,7 +10,7 @@ mod registry;
 mod types;
 
 pub use self::registry::{
-    answer, ask_valid, cancel_build_prompts, cancel_plan_prompts, choose, choose_many,
+    announce, answer, ask_valid, cancel_build_prompts, cancel_plan_prompts, choose, choose_many,
     choose_many_from, clear_history, confirm, edit_text, heading, is_mascot_shown, is_tui,
     mascot_head, mascot_hello, mascot_say, note, pick, quit_requested, render_error, request_quit,
     reset_quit_request, secret, select_design, set_diff_preview, set_mascot, set_ui, show_diff,

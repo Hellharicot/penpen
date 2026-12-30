@@ -1,6 +1,6 @@
 //! Persistent user UI preferences (display toggles and interactive `:auto default` choices),
-//! stored in `~/.config/penpen/ui_state.yaml` so they survive across sessions and restarts
-//! without modifying the user's hand-edited `config.yaml`.
+//! stored in `~/.config/penpen/ui_state.toml` so they survive across sessions and restarts
+//! without modifying the user's hand-edited `tui.toml`.
 use super::paths::ensure_parent_exists;
 use crate::domain::config::settings::{AutoMode, Settings};
 
@@ -33,7 +33,7 @@ impl DefaultAutoModeOverrides {
 }
 
 /// User display toggles and interactive default auto-mode choices persisted between sessions.
-/// Each field is `Option<...>` so untouched settings continue to inherit from `config.yaml`.
+/// Each field is `Option<...>` so untouched settings continue to inherit from `tui.toml`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiState {
@@ -52,24 +52,12 @@ pub struct UiState {
 }
 
 impl UiState {
-    pub fn is_empty(&self) -> bool {
-        self.show_thinking.is_none()
-            && self.show_tools.is_none()
-            && self.show_progress.is_none()
-            && self.split.is_none()
-            && self.mouse.is_none()
-            && self.default_auto_mode.is_empty()
-    }
-
     /// Loads persisted UI preferences from `path`. Missing or unreadable files yield defaults.
     pub fn load(path: &Path) -> Self {
         let Ok(content) = fs::read_to_string(path) else {
             return Self::default();
         };
-        if content.trim().is_empty() {
-            return Self::default();
-        }
-        match serde_yaml_ng::from_str(&content) {
+        match toml_edit::de::from_str(&content) {
             Ok(state) => state,
             Err(err) => {
                 log::warn!("Ignoring malformed UI state '{}': {err}", path.display());
@@ -81,13 +69,9 @@ impl UiState {
     /// Persists `self` atomically to `path`.
     pub fn save(&self, path: &Path) -> Result<()> {
         ensure_parent_exists(path)?;
-        let body = if self.is_empty() {
-            "{}\n".to_string()
-        } else {
-            serde_yaml_ng::to_string(self).context("Failed to serialize UI state")?
-        };
+        let body = toml_edit::ser::to_string(self).context("Failed to serialize UI state")?;
         let payload = format!("{HEADER}{body}");
-        let tmp = path.with_extension("yaml.tmp");
+        let tmp = path.with_extension("toml.tmp");
         fs::write(&tmp, &payload)
             .with_context(|| format!("Failed to write '{}'", tmp.display()))?;
         fs::rename(&tmp, path).with_context(|| {
@@ -107,7 +91,7 @@ impl UiState {
         Ok(state)
     }
 
-    /// Applies any persisted overrides on top of settings loaded from `config.yaml`.
+    /// Applies any persisted overrides on top of settings loaded from `tui.toml`.
     pub fn apply_to_settings(&self, settings: &Settings) {
         if self.show_thinking.is_some() || self.show_tools.is_some() {
             let mut display = settings.display.write();
@@ -140,7 +124,7 @@ mod tests {
 
     fn temp_path() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "penpen-ui-state-test-{}-{}.yaml",
+            "penpen-ui-state-test-{}-{}.toml",
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         ))
@@ -151,7 +135,7 @@ mod tests {
         let path = temp_path();
         assert_eq!(UiState::load(&path), UiState::default());
 
-        fs::write(&path, "not: [valid: yaml").unwrap();
+        fs::write(&path, "not = [valid").unwrap();
         assert_eq!(UiState::load(&path), UiState::default());
         let _ = fs::remove_file(&path);
     }

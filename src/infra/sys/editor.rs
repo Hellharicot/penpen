@@ -1,27 +1,20 @@
 use super::command::edit_file;
 use crate::domain::config::settings::TuiSettings;
+use crate::domain::config::store::ConfigPart;
 use crate::domain::ui_port::{self, Kind};
 use crate::infra::storage::paths;
 
 use anyhow::{Result, anyhow};
 
 use std::env;
-use std::path::Path;
 use std::sync::OnceLock;
 
 static EDITOR: OnceLock<Option<String>> = OnceLock::new();
 
-pub fn edit_config(settings: &TuiSettings) -> Result<()> {
-    edit(settings, &paths::config_file())
-}
-
-pub fn edit_clients_file(settings: &TuiSettings) -> Result<()> {
-    edit(settings, &paths::clients_file())
-}
-
-/// One that is reloaded when it changes.
-fn edit(settings: &TuiSettings, path: &Path) -> Result<()> {
-    edit_file(&editor(settings)?, path)?;
+/// One of the files that are reloaded when they change.
+pub fn edit_config(settings: &TuiSettings, part: ConfigPart) -> Result<()> {
+    let path = paths::part_file(part);
+    edit_file(&editor(settings)?, &path)?;
     let note = format!(
         "Changes to '{}' are reloaded automatically.",
         path.display()

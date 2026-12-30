@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const TRACE_INDEX_FILE: &str = "traces/index.yaml";
+const TRACE_INDEX_FILE: &str = "traces/index.json";
 const MAX_PLACES_PER_FILE: usize = 24;
 const MAX_NAMES: usize = 4;
 const MAX_START_CHARS: usize = 90;
@@ -48,7 +48,7 @@ struct Current {
 
 fn load(dir: &Path) -> TraceIndex {
     let text = std::fs::read_to_string(dir.join(TRACE_INDEX_FILE)).unwrap_or_default();
-    serde_yaml_ng::from_str(&text).unwrap_or_default()
+    serde_json::from_str(&text).unwrap_or_default()
 }
 
 /// Keeps the code that `body` cites, to change or not.
@@ -74,12 +74,12 @@ pub fn remember_outline(dir: &Path, project: &Path, body: &str) {
         traced.places = merge(&mut code, &file, places.into_iter().chain(before));
     }
     let path = dir.join(TRACE_INDEX_FILE);
-    if let Ok(yaml) = serde_yaml_ng::to_string(&index)
+    if let Ok(text) = serde_json::to_string_pretty(&index)
         && let Some(parent) = path.parent()
         && std::fs::create_dir_all(parent).is_ok()
     {
         // Without it, the next outline only reads more.
-        let _ = lock::write_whole(&path, &yaml);
+        let _ = lock::write_whole(&path, &text);
     }
 }
 

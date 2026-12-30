@@ -14,7 +14,7 @@ pub fn summarize_dir(dir: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     let mut summary = summarize_files(&files)?;
-    if let Ok(specs) = crate::infra::harness::board::specs::load_specs_yaml(dir) {
+    if let Ok(specs) = crate::infra::harness::board::specs::load_specs(dir) {
         summary.counts.objectives = specs.objectives.len() as u64;
     }
     let text = format_text(&summary, DEFAULT_TOP);

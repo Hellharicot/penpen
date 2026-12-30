@@ -143,12 +143,14 @@ fn an_editor_chats_is_asked_and_cancels() {
         }
     });
     let clients = format!(
-        "llm:\n  fake:\n    type: openai\n    api_base: http://{address}/v1\n    models:\n      \
-         m:\n        supports_function_calling: true\n"
+        "[fake]\ntype = \"openai\"\napi_base = \"http://{address}/v1\"\nmodels = [\"m\"]\n\n\
+         [fake.m]\nsupports_function_calling = true\n"
     );
-    fs::write(config.join("clients.yaml"), clients).unwrap();
-    let settings = "models: {chat: 'fake:m'}\ntools: {use: 'run_read,write_file,move_file'}\nchat: {activity_log: true}\n";
-    fs::write(config.join("config.yaml"), settings).unwrap();
+    fs::write(config.join("clients.toml"), clients).unwrap();
+    let settings = "[models]\nchat = \"fake:m\"\n\n[chat]\nactivity_log = true\n";
+    fs::write(config.join("config.toml"), settings).unwrap();
+    let tools = "use = [\"run_read\", \"write_file\", \"move_file\"]\n";
+    fs::write(config.join("tools.toml"), tools).unwrap();
 
     let mut penpen = Command::new(env!("CARGO_BIN_EXE_penpen"))
         .arg("acp")

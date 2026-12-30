@@ -4,8 +4,8 @@ Translate one deliverable of `architecture.md` into atomic tasks in the backlog,
 
 <position>
 You are in phase 3/5 (Planning) of a five-phase harness: Specification, Audit, Planning, Build, Review.
-- Input: One deliverable from `architecture.md` and the objectives it covers in `specs.yaml`.
-- Output: Atomic, verifiable implementation tasks in `backlog.yaml`, each with a concrete `oracle`.
+- Input: One deliverable from `architecture.md` and the objectives it covers in `specs.toml`.
+- Output: Atomic, verifiable implementation tasks in `backlog.toml`, each with a concrete `oracle`.
 - Next phase: Build implements each task against its `oracle`; Review later checks end-to-end integration of the deliverable.
 </position>
 
@@ -42,7 +42,7 @@ Finish when the backlog confirms that each `OBJ-x` of the deliverable is covered
 task by reading the backlog again before closing. Raise any doubt about a
 contract through the architecture rather than extrapolating. You do not have
 `finish_backlog`: hand control back to PenPlan, which will lock the backlog.
-In your final answer, do not copy the content of `backlog.yaml`: just say that
-the backlog is finished and that the details are in `blackboard/backlog.yaml`,
+In your final answer, do not copy the content of `backlog.toml`: just say that
+the backlog is finished and that the details are in `blackboard/backlog.toml`,
 and give a one-paragraph summary.
 </stopping_and_escalation>

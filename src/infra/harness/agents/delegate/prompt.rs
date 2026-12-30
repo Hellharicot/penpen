@@ -52,7 +52,7 @@ pub(super) fn build_subagent_functions(
     let mut out = vec![];
     for name in filter_tools_for_role(role, requested) {
         if let Some(schema) = harness_tool_schema(name)
-            && let Ok(decl) = serde_yaml_ng::from_str::<FunctionDeclaration>(schema)
+            && let Ok(decl) = FunctionDeclaration::parse(schema)
         {
             out.push(decl);
             continue;
@@ -95,7 +95,7 @@ pub(super) fn session_name(role: &str, arguments: &Value) -> (String, bool) {
     }
 }
 
-/// The context of `dispatch_dev` and `dispatch_fixer` is built from `backlog.yaml`, never by
+/// The context of `dispatch_dev` and `dispatch_fixer` is built from `backlog.toml`, never by
 /// the caller, who only gives a `task_id`. The other tools take a free `question`.
 #[cfg(test)]
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
@@ -120,7 +120,7 @@ pub(super) fn build_delegate_user_message_for_role(
             let tasks = crate::infra::harness::board::backlog::load_backlog(&dir)?;
             let deliverables = crate::infra::harness::board::backlog::load_deliverables(&dir)?;
             let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
-                bail!("Deliverable `{id}` not found in `backlog.yaml`");
+                bail!("Deliverable `{id}` not found in `backlog.toml`");
             };
             let subject =
                 crate::infra::harness::agents::lead::Subject::acceptance(deliverable, &tasks);
@@ -188,7 +188,7 @@ pub(super) fn build_delegate_user_message_for_role(
             let deliverables = crate::infra::harness::board::backlog::load_deliverables(&dir)?;
             let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
                 bail!(
-                    "Deliverable `{id}` not found in `backlog.yaml`: add it with `add_deliverable`"
+                    "Deliverable `{id}` not found in `backlog.toml`: add it with `add_deliverable`"
                 );
             };
             let context =

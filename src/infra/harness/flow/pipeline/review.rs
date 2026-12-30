@@ -35,7 +35,7 @@ pub(super) async fn start_review(config: &AppContext, dir: &Path, id: &str) -> R
 pub(super) fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
     let deliverables = load_deliverables(dir)?;
     let Some(deliverable) = deliverables.iter().find(|d| d.id == id).cloned() else {
-        bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
+        bail!("Deliverable `{id}` is no longer in `backlog.toml`");
     };
     let objectives = crate::infra::harness::board::increments::specs_for(
         &crate::infra::harness::runtime::actor::capture(),

@@ -1,4 +1,5 @@
 use super::display::{AutoMode, DisplaySettings, TuiSettings};
+use super::filled::filled;
 use super::harness::{AskBefore, DEFAULT_ACTIVITY_LOG, HarnessLimits, HarnessSettings};
 use crate::domain::config::mode::WorkingMode;
 use crate::domain::config::providers::ProviderEntry;
@@ -30,12 +31,14 @@ pub struct ModelDefaults {
     /// `mistral:mistral-small-latest` when unset; the first available model only as a last
     /// resort, when even that is empty.
     pub chat: String,
-    /// For CODE mode. `mistral:mistral-large-latest` when unset, then the one to chat.
+    /// For CODE mode. `mistral:mistral-large-latest` when unset, the one to chat when empty.
+    #[serde(deserialize_with = "filled")]
     pub code: Option<String>,
     /// To compress sessions. The one to chat, when unset.
+    #[serde(deserialize_with = "filled")]
     pub compress: Option<String>,
-    /// Ask the clients of `clients.yaml` for their models at launch, and offer to update
-    /// `clients.yaml` when some changed. Off by default: PenPen then contacts no provider
+    /// Ask the clients of `clients.toml` for their models at launch, and offer to update
+    /// `clients.toml` when some changed. Off by default: PenPen then contacts no provider
     /// unless you ask. See docs/privacy.md.
     pub sync_on_startup: bool,
 }
@@ -55,7 +58,9 @@ impl Default for ModelDefaults {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StartSettings {
+    #[serde(deserialize_with = "filled")]
     pub session: Option<String>,
+    #[serde(deserialize_with = "filled")]
     pub agent: Option<String>,
 }
 
@@ -79,7 +84,7 @@ impl Default for ChatSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct SearchSettings {
     /// The first one that has a key, when unset.
-    #[serde(rename = "use")]
+    #[serde(rename = "use", deserialize_with = "filled")]
     pub provider: Option<SearchProvider>,
     pub tavily: SearchClient,
     pub linkup: LinkupClient,
@@ -98,7 +103,9 @@ pub enum SearchProvider {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SearchClient {
+    #[serde(deserialize_with = "filled")]
     pub endpoint: Option<String>,
+    #[serde(deserialize_with = "filled")]
     pub api_base: Option<String>,
 }
 
@@ -184,7 +191,9 @@ pub struct SessionSettings {
     pub compress_keep_last: usize,
     pub compress_merge: bool,
     /// Roles whose prompts replace the built-in ones.
+    #[serde(deserialize_with = "filled")]
     pub summarize_agent: Option<String>,
+    #[serde(deserialize_with = "filled")]
     pub merge_agent: Option<String>,
     /// From `models`.
     #[serde(skip)]
@@ -263,8 +272,8 @@ pub struct RunFlags {
     pub system_prompt_date: bool,
     /// Session-scoped auto-approval mode (never loaded from or written to disk).
     pub auto_mode: AutoMode,
-    /// From `models.sync_on_startup`. Only read at launch: ask the clients of `clients.yaml`
-    /// for their models, and offer to update `clients.yaml` when some changed.
+    /// From `models.sync_on_startup`. Only read at launch: ask the clients of `clients.toml`
+    /// for their models, and offer to update `clients.toml` when some changed.
     pub sync_on_startup: bool,
     /// Answers with the messages instead of calling a provider.
     #[cfg(test)]

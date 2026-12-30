@@ -170,6 +170,11 @@ pub fn note(kind: Kind, text: &str) {
     with(|ui| ui.show(Message::Note(kind, text.to_string())));
 }
 
+/// What a background thread tells the user, wherever they are. See [`Ui::announce`].
+pub fn announce(kind: Kind, text: &str) {
+    with(|ui| ui.announce(kind, text));
+}
+
 pub fn tool_call(name: &str, detail: &str) {
     with(|ui| {
         ui.show(Message::ToolCall {

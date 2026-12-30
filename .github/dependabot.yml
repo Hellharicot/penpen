@@ -11,8 +11,6 @@ updates:
         exclude-patterns:
           - "syntect"
           - "bincode"
-          - "serde_yaml_ng"
-          - "unsafe-libyaml"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

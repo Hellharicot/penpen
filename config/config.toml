@@ -1,0 +1,30 @@
+# The essentials. Goes in ~/.config/penpen, with clients.toml, tools.toml, tui.toml and code.toml.
+#
+# Each setting has its default value here: yours only need what you change. An unknown setting
+# is an error. PenPen applies what you change as soon as you save it.
+
+[models]                                  # As "client:model"
+chat = "mistral:mistral-small-latest"
+code = "mistral:mistral-large-latest"     # "" uses the chat model
+# compress = "mistral:mistral-small-latest" # Unset: the model in use
+sync_on_startup = false                   # Look for new models at launch
+
+[start]
+# session = "work"                        # Resume this session
+# agent = "PenCode"                       # Start with this agent
+
+[history]
+# save_session = true                     # Unset: ask when leaving a session
+compress_threshold = 32_000               # In tokens. 0 never compresses
+compress_keep_last = 6                    # Recent messages kept word for word
+compress_merge = true                     # Merge with the previous summary in a second call
+# summarize_agent = "my-summarizer"       # Replace the built-in prompts
+# merge_agent = "my-merger"
+
+[requests]
+stream = true                             # Show the answer as it is written
+date = true                               # Tell the model today's date
+# user_agent = "auto"                     # "auto" sends penpen/<version>
+
+[chat]
+activity_log = false                      # For debugging, in logs/

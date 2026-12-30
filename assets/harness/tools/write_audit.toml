@@ -1,0 +1,10 @@
+name = "write_audit"
+description = "Writes (replaces) the content of audit.md on the harness blackboard, including the verdict (GO | BLOCKED)."
+
+[parameters]
+type = "object"
+required = ["body"]
+
+[parameters.properties.body]
+type = "string"
+description = "Full content of audit.md to write."

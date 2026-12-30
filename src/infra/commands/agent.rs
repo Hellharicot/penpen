@@ -167,7 +167,8 @@ mod tests {
                     .try_write()
                     .expect("conversation lock must not be held during AgentStore call");
             }
-            (name == "custom").then(|| "---\ndescription: Custom desc\n---\nCustom prompt.".into())
+            (name == "custom")
+                .then(|| "+++\ndescription = \"Custom desc\"\n+++\nCustom prompt.".into())
         }
 
         fn agent_file(&self, name: &str) -> PathBuf {

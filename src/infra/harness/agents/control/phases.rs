@@ -6,11 +6,11 @@ use std::path::Path;
 
 /// Locks nothing: the user does.
 pub fn finish_specs(dir: &Path) -> Result<()> {
-    if crate::infra::harness::board::specs::load_specs_yaml(dir)?
+    if crate::infra::harness::board::specs::load_specs(dir)?
         .objectives
         .is_empty()
     {
-        bail!("`finish_specs` rejected: `specs.yaml` has no objective yet");
+        bail!("`finish_specs` rejected: `specs.toml` has no objective yet");
     }
     crate::infra::harness::runtime::routing::set_specs_finished(true);
     crate::infra::harness::runtime::routing::set_next_prompted(false);
@@ -123,7 +123,7 @@ pub fn add_task(
 ) -> Result<String> {
     if !architecture_approved_for_deliverable(dir, deliverable)? {
         bail!(
-            "`add_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+            "`add_task` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
         );
     }
     crate::infra::harness::board::backlog::add_task(
@@ -136,13 +136,13 @@ pub fn add_task(
 
 #[cfg(test)]
 pub(super) fn backlog_approved(dir: &Path) -> Result<bool> {
-    let state = crate::infra::harness::board::state::simple_state(dir, "backlog.yaml")?;
+    let state = crate::infra::harness::board::state::simple_state(dir, "backlog.toml")?;
     Ok(state.status == Some(Status::Approved))
 }
 
 /// Requires `specs: LOCKED`, `gate: APPROVED` (the audit verdict is not enough),
 /// `architecture: APPROVED`, and a plan that [`check_plan`] accepts: deliverables covering
-/// every objective of `specs.yaml`, each with tasks covering its own.
+/// every objective of `specs.toml`, each with tasks covering its own.
 ///
 /// [`check_plan`]: crate::infra::harness::board::backlog::check_plan
 pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
@@ -152,17 +152,17 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
     let spec = crate::infra::harness::board::state::spec_state(dir)?;
     if spec.status != Some(Status::Locked) {
-        bail!("`finish_backlog` locked: requires `specs: LOCKED` in `state.yaml`");
+        bail!("`finish_backlog` locked: requires `specs: LOCKED` in `state.json`");
     }
     let audit = crate::infra::harness::board::state::audit_state(dir)?;
     if !audit.gate.is_some_and(|v| v.is_passed()) {
         bail!(
-            "`finish_backlog` locked: requires `gate: APPROVED` or `SKIPPED` in `state.yaml` (never `audit: APPROVED` — audit GO+APPROVED is not enough)"
+            "`finish_backlog` locked: requires `gate: APPROVED` or `SKIPPED` in `state.json` (never `audit: APPROVED` — audit GO+APPROVED is not enough)"
         );
     }
     if !architecture_approved(dir)? {
         bail!(
-            "`finish_backlog` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+            "`finish_backlog` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
         );
     }
     let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
@@ -199,14 +199,14 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     }
     if !errors.is_empty() {
         bail!(
-            "`finish_backlog` rejected, the plan in `backlog.yaml` is not complete:\n- {}",
+            "`finish_backlog` rejected, the plan in `backlog.toml` is not complete:\n- {}",
             errors.join("\n- ")
         );
     }
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
-        "backlog.yaml",
+        "backlog.toml",
         &[("status", "APPROVED")],
     )?;
     crate::infra::harness::runtime::routing::set_next_prompted(false);

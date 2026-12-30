@@ -365,8 +365,8 @@ mod tests {
 
         let step3 = complete_at_mention("read @assets/search/t", 21).unwrap();
         assert_eq!(step3.len(), 1);
-        assert_eq!(step3[0].display, "tavily.yaml");
-        assert_eq!(step3[0].value, "@assets/search/tavily.yaml");
+        assert_eq!(step3[0].display, "tavily.toml");
+        assert_eq!(step3[0].value, "@assets/search/tavily.toml");
         assert!(step3[0].append_whitespace);
 
         // Prefix completion finds `Cargo.toml`
@@ -381,7 +381,7 @@ mod tests {
         let deep = complete_at_mention("read @tavily", 12).unwrap();
         assert!(
             deep.iter()
-                .any(|c| c.value == "@assets/search/tavily.yaml" && c.append_whitespace)
+                .any(|c| c.value == "@assets/search/tavily.toml" && c.append_whitespace)
         );
 
         // Extraction picks existing files, handles trailing punctuation, skips unknown @mentions

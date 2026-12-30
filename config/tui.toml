@@ -1,0 +1,58 @@
+# How PenPen looks and feels.
+
+keybindings = "emacs"                     # Or "vi"
+# editor = "hx"                           # Unset: $VISUAL, then $EDITOR
+wrap = "auto"                             # Or a width such as "100", or "no"
+wrap_code = false
+highlight = true                          # Colors in the answers
+show_thinking = true
+show_tools = true                         # Details of tool calls. Alt+T toggles
+mascot = true
+mascot_speech_chance = 5                  # In %
+
+# ── Approvals ────────────────────────────────────────────
+auto_modes = ["normal", "test", "yes_man"] # What Shift+Tab cycles through. Also: "yolo"
+default_auto_mode = { chat = "normal", code = "normal" }
+
+# ── Status line ──────────────────────────────────────────
+# Fields: penpen, mode, model, reasoning, agent, session, branch, tokens, context, cached, cost
+status_style = "blocks"                   # Or "plain"
+status_separator = "·"
+status = [
+  { fields = ["mode"] },
+  { fields = ["model", "reasoning", "agent", "session"] },
+  { fields = ["tokens", "cost"] },
+]
+
+# ── Colors ───────────────────────────────────────────────
+# A terminal color ("blue", "bright_black"...), "default", or a hex value ("#7aa2f7").
+# These are the defaults: uncomment one to change it.
+[colors.reply]
+# text = "default"
+# heading = "blue"
+# link = "cyan"
+# inline_code = "yellow"
+# quote = "bright_black"
+# list_marker = "blue"
+
+[colors.code]
+# keyword = "magenta"
+# string = "green"
+# number = "yellow"
+# function = "blue"
+# type = "cyan"
+# comment = "bright_black"
+
+[colors.notes]
+# dim = "bright_black"
+# success = "green"
+# warning = "yellow"
+# error = "red"
+
+[colors.ui]
+# border = "default"
+# accent = "default"
+# user_bar = "default"
+# user_bg = "bright_black"
+# user_text = "bright_white"
+# code_bg = "auto"

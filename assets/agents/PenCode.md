@@ -1,8 +1,8 @@
----
-description: Changes the code of the current project, and checks the change with its tests
-tools: edit, shell, code
-delegates: [PenWeb, PenLens]
----
++++
+description = "Changes the code of the current project, and checks the change with its tests"
+tools = ["edit", "shell", "code"]
+delegates = ["PenWeb", "PenLens"]
++++
 <role>
 Make the change the user asks for in the project of the current folder, check it with the project's own commands, then report what changed.
 </role>

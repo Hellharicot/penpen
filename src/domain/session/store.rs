@@ -58,7 +58,7 @@ pub trait SessionStore: Debug + Send + Sync {
     /// Lists saved sessions (those in folders are named `folder/session`).
     fn list_sessions(&self) -> Vec<String>;
 
-    /// Lists archived unnamed sessions stored under `_/` without the `.yaml` suffix.
+    /// Lists archived unnamed sessions stored under `_/` without the `.json` suffix.
     fn list_saved_temp_sessions(&self) -> Vec<String>;
 
     /// Loads a session from `path`, resolving its model and optional role through callbacks.

@@ -1,6 +1,6 @@
 //! Cumulative CODE usage, kept without the optional debug activity log.
 //!
-//! `usage.yaml` contains only aggregate tokens, cost and request counts. It is archived and
+//! `usage.json` contains only aggregate tokens, cost and request counts. It is archived and
 //! deleted with the rest of the harness session.
 use crate::domain::conversation::usage::TokenUsage;
 
@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::Path;
 
-pub const USAGE_FILE: &str = "usage.yaml";
+pub const USAGE_FILE: &str = "usage.json";
 
 /// The saved total, or `None` when the file does not exist. Legacy `logs.csv` is the fallback.
 /// Read and parse errors are returned so a damaged total is never silently overwritten.
@@ -21,7 +21,7 @@ pub fn load(dir: &Path) -> Result<Option<TokenUsage>> {
             return Err(err).with_context(|| format!("Unable to read `{}`", path.display()));
         }
     };
-    serde_yaml_ng::from_str(&text)
+    serde_json::from_str(&text)
         .map(Some)
         .with_context(|| format!("Malformed `{}`", path.display()))
 }
@@ -30,7 +30,7 @@ pub fn load(dir: &Path) -> Result<Option<TokenUsage>> {
 /// lanes cannot save an older snapshot over a newer one.
 pub fn save(dir: &Path, usage: &TokenUsage) -> Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = serde_yaml_ng::to_string(usage).context("Unable to serialize CODE usage")?;
+    let text = serde_json::to_string_pretty(usage).context("Unable to serialize CODE usage")?;
     crate::infra::harness::board::lock::write_whole(&dir.join(USAGE_FILE), &text)
 }
 
@@ -85,7 +85,7 @@ mod tests {
         let dir = temp_dir("malformed");
         assert_eq!(load(&dir).unwrap(), None);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(USAGE_FILE), "requests: nope\n").unwrap();
+        fs::write(dir.join(USAGE_FILE), r#"{"requests": "nope"}"#).unwrap();
         assert!(load(&dir).is_err());
         let _ = fs::remove_dir_all(&dir);
     }

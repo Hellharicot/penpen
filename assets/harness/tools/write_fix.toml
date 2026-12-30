@@ -1,0 +1,10 @@
+name = "write_fix"
+description = "Writes (replaces) the content of fix.md on the harness blackboard."
+
+[parameters]
+type = "object"
+required = ["body"]
+
+[parameters.properties.body]
+type = "string"
+description = "Full content of fix.md to write."

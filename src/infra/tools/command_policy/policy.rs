@@ -304,7 +304,7 @@ impl CommandPolicy {
             }
             if dotfiles::is_penpen_env(&path) {
                 return Err(format!(
-                    "`{candidate}` is PenPen's own `.env` and cannot be read even with `read_dotfiles: true`"
+                    "`{candidate}` is PenPen's own `.env` and cannot be read even with `read_dotfiles = true`"
                 ));
             }
         }

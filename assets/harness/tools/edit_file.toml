@@ -1,0 +1,22 @@
+name = "edit_file"
+description = "Replaces a text in a file of the project with another one. Read the file first, and copy the text exactly, with its spaces. Prefer several small edits to a large one."
+
+[parameters]
+type = "object"
+required = ["path", "old_text", "new_text"]
+
+[parameters.properties.path]
+type = "string"
+description = "The file, from the project root."
+
+[parameters.properties.old_text]
+type = "string"
+description = "The text to replace. It must be there only once, unless `replace_all` is set."
+
+[parameters.properties.new_text]
+type = "string"
+description = "What replaces it. Empty to remove it."
+
+[parameters.properties.replace_all]
+type = "boolean"
+description = "Replaces the text everywhere in the file."

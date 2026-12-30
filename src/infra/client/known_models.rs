@@ -1,24 +1,36 @@
 //! The models of the clients: the active ones, which the user lists, then the others that
 //! are available. What the user leaves out about a model comes from its API, then from the
-//! bundled `models.yaml`, which knows what APIs do not tell, such as prices.
+//! bundled `models.toml`, which knows what APIs do not tell, such as prices.
 use super::available_models::available_models;
 use super::providers::{can_chat, find_provider, guess_model};
+use crate::base::toml::parse_toml;
 use crate::domain::client::Model;
 use crate::domain::config::providers::{ModelData, ProviderEntry};
 use crate::domain::config::settings::ProviderSettings;
-use crate::infra::storage::clients::provider_setting;
+use crate::infra::storage::clients::{ModelOptions, provider_setting};
 
 use anyhow::{Result, anyhow, bail};
-use serde::Deserialize;
+use indexmap::IndexMap;
 
 use std::sync::LazyLock;
 
-const MODELS_YAML: &str = include_str!("../../../models.yaml");
+const MODELS: &str = include_str!("../../../models.toml");
 
-pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> =
-    LazyLock::new(|| serde_yaml_ng::from_str(MODELS_YAML).unwrap());
+pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(|| {
+    let providers: IndexMap<String, IndexMap<String, ModelOptions>> =
+        parse_toml(MODELS).expect("valid bundled models");
+    let providers = providers.into_iter().map(|(provider, models)| {
+        let models = models.into_iter();
+        let models = models.map(|(name, options)| options.into_model(name));
+        ProviderModels {
+            provider,
+            models: models.collect(),
+        }
+    });
+    providers.collect()
+});
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ProviderModels {
     pub provider: String,
     pub models: Vec<ModelData>,
@@ -36,8 +48,8 @@ pub fn check_clients(config: &ProviderSettings) -> Result<()> {
     for entry in &config.clients {
         if find_provider(&entry.kind).is_none() {
             bail!(
-                "Unknown provider '{}' in clients.yaml. For a server with the API of OpenAI, add \
-                 `type: openai` and its `api_base` to '{}'",
+                "Unknown provider '{}' in clients.toml. For a server with the API of OpenAI, add \
+                 `type = \"openai\"` and its `api_base` to '{}'",
                 entry.kind,
                 entry.name()
             );

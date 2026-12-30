@@ -173,6 +173,9 @@ impl Conversation {
         items.extend([
             ("config_file", display_path(&paths.config_file)),
             ("clients_file", display_path(&paths.clients_file)),
+            ("tools_file", display_path(&paths.tools_file)),
+            ("tui_file", display_path(&paths.tui_file)),
+            ("code_file", display_path(&paths.code_file)),
             (
                 "available_models",
                 display_path(&paths.available_models_file),

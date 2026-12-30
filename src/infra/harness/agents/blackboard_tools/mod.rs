@@ -1,5 +1,5 @@
 //! The tools that read and write the blackboard. They only write Markdown bodies:
-//! the locks live in `state.yaml`, which belongs to the harness.
+//! the locks live in `state.json`, which belongs to the harness.
 
 mod args;
 mod dispatch;

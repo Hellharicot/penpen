@@ -1,0 +1,7 @@
+name = "read_specs"
+description = "Reads all the structured OBJ-x objectives from the blackboard's specs.toml — the harness's machine-readable source of truth."
+
+[parameters]
+type = "object"
+required = []
+properties = {}

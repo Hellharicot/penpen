@@ -25,7 +25,7 @@ Run `penpen`. Without any provider set up, it asks:
 3. **The endpoint**, where a provider has several, such as Mistral's `eu`, the default. PenPen first shows what to do on the provider's side for your data. See [Privacy](privacy.md).
 4. **The models** you want active, then the one to chat with by default.
 
-PenPen writes your choices in `~/.config/penpen/clients.yaml` and `config.yaml`. Run `penpen --sync-models` whenever you want to add a provider or new models. See [Configuration](configuration.md).
+PenPen writes your choices in `~/.config/penpen/clients.toml` and `config.toml`. Run `penpen --sync-models` whenever you want to add a provider or new models. See [Configuration](configuration.md).
 
 ## Starting PenPen
 

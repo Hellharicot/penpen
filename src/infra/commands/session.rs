@@ -59,23 +59,18 @@ pub fn new_session(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// Peeks at the `agent:` metadata line of a saved session YAML without parsing full messages.
+/// The agent of a saved session.
 fn session_agent_hint(path: &std::path::Path) -> String {
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return String::new();
-    };
-    for line in content.lines().take(20) {
-        if line.starts_with("messages:") || line.starts_with("compressed_messages:") {
-            break;
-        }
-        if let Some(val) = line.strip_prefix("agent:") {
-            let agent = val.trim().trim_matches('"').trim_matches('\'');
-            if !agent.is_empty() {
-                return format!("agent: {agent}");
-            }
-        }
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        agent: Option<String>,
     }
-    String::new()
+    let saved = std::fs::read_to_string(path).ok();
+    let saved = saved.and_then(|v| serde_json::from_str::<Saved>(&v).ok());
+    match saved.and_then(|v| v.agent).filter(|v| !v.is_empty()) {
+        Some(agent) => format!("agent: {agent}"),
+        None => String::new(),
+    }
 }
 
 pub fn clear(call: &Invocation) -> Result<Flow> {

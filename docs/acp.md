@@ -64,10 +64,10 @@ Then `:CodeCompanionChat`. `/acp_session_options` in the chat changes the agent 
 ## What It Does
 
 - **Each chat is a session** in the folder that the editor gives, usually its current one. It is never saved.
-- **The agent and the model** are options of the session. The agent can change until the first message. `start.agent` in `config.yaml` chooses the first one.
-- **Reading the project takes a tool.** With no agent and no `tools.use` in `config.yaml`, the model gets `read`. Otherwise it only has the tools that they give: with only `web_search`, it sees what you share and nothing else.
+- **The agent and the model** are options of the session. The agent can change until the first message. `start.agent` in `config.toml` chooses the first one.
+- **Reading the project takes a tool.** With no agent and no `use` in `tools.toml`, the model gets `read`. Otherwise it only has the tools that they give: with only `web_search`, it sees what you share and nothing else.
 - **A selection keeps its lines**: in a link, `#L12-18` after the file sends only these, and says which they are.
-- **`config.yaml` is read again** for each new chat.
+- **The configuration is read again** for each new chat.
 
 ## Approvals
 

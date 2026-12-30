@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-/// What users can set under `params:` in `clients.yaml`. They go in `generationConfig`, but
+/// What users can set in `params`, in `clients.toml`. They go in `generationConfig`, but
 /// those that have their own place in the request.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

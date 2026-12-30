@@ -304,8 +304,9 @@ async fn max_rounds_before_nudge_sends_single_nudge_without_truncating() {
     config.conversation.write().chat_model = "mock:mock-model".to_string();
     config.tool_registry.write().functions = {
         let mut f = crate::domain::tools::registry::Functions::default();
-        let decl: FunctionDeclaration = serde_yaml_ng::from_str(
-            "name: read_spec\ndescription: test\nparameters:\n  type: object\n  properties: {}\n  required: []\n",
+        let decl = FunctionDeclaration::parse(
+            "name = \"read_spec\"\ndescription = \"test\"\n[parameters]\ntype = \"object\"\n\
+             properties = {}\nrequired = []\n",
         )
         .unwrap();
         f.add_for_test(decl);
@@ -654,7 +655,7 @@ fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
         assert_eq!(state.pilot_top_p, Some(0.9));
     }
 
-    // The next complete parent turn loads the reloaded YAML.
+    // The next complete parent turn loads the reloaded file.
     crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "PenCare");
     let next_turn = resolve_subagent_model(&config).unwrap();
     assert_eq!(next_turn.id(), "mock:other");

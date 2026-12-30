@@ -360,7 +360,7 @@ fn read_commands_find_penpen_and_error_hints() {
     let project = Project::new("new_reads");
     let root = project.dir.join("project");
     fs::create_dir_all(root.join(".penpen/harness")).unwrap();
-    fs::write(root.join(".penpen/harness/backlog.yaml"), "").unwrap();
+    fs::write(root.join(".penpen/harness/backlog.toml"), "").unwrap();
     fs::write(root.join(".env"), "SECRET=1").unwrap();
     fs::write(root.join("a.txt"), "hello").unwrap();
 
@@ -436,10 +436,10 @@ fn read_commands_find_penpen_and_error_hints() {
     };
     let policy = CommandPolicy::new(&settings, &root).unwrap();
     assert!(policy.check("cat .env").is_ok());
-    assert!(policy.check("cat .penpen/harness/backlog.yaml").is_err());
+    assert!(policy.check("cat .penpen/harness/backlog.toml").is_err());
     assert!(
         policy
-            .check("git show HEAD~1:.penpen/harness/state.yaml")
+            .check("git show HEAD~1:.penpen/harness/state.json")
             .is_err()
     );
 }

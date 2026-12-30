@@ -1,35 +1,75 @@
-//! Hot reload of `config.yaml` and `clients.yaml`: a background thread polls their metadata
-//! and, on change, parses them and swaps every `Arc<RwLock<…>>` part of `Settings` in place,
-//! so existing readers see the new values. A file that fails to parse is skipped:
-//! the previous configuration stays active.
+//! Hot reload of the configuration: a background thread polls the metadata of its files. Each
+//! file that changes is parsed and swaps in place the parts of `Settings` that it decides, so
+//! existing readers see the new values. The others are left alone, with what the user changed
+//! since. A file that fails to parse is skipped: what it said before stays active.
 //!
 //! Polling (mtime + size) instead of a filesystem-event crate keeps the dependency
 //! tree unchanged and works the same on every platform.
-use super::clients::ClientsFile;
-use super::file::ConfigFile;
+use super::file::PartFile;
 use crate::domain::config::settings::Settings;
+use crate::domain::config::store::ConfigPart;
+use crate::domain::ui_port::{Kind, announce};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{JoinHandle, spawn};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-/// How often the config file is checked for modifications.
+/// How often the files are checked for modifications.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
-/// Quiet period after the last modification before the file is reloaded, so a file
-/// written in several steps (as editors often do) is read only once it settles.
+/// Quiet period after the last modification before a file is reloaded, so one written in
+/// several steps (as editors often do) is read only once it settles.
 const DEBOUNCE: Duration = Duration::from_millis(200);
 
-#[derive(Debug, Clone)]
-pub struct ConfigFiles {
-    pub config: PathBuf,
-    pub clients: PathBuf,
+type Stamp = Option<(SystemTime, u64)>;
+
+/// A file, as it was last seen.
+struct Watched {
+    part: ConfigPart,
+    path: PathBuf,
+    stamp: Stamp,
+    /// Not reloaded yet.
+    changed_at: Option<Instant>,
+    /// As of the last reload. PenPen does not start with an invalid one.
+    is_valid: bool,
 }
 
-impl ConfigFiles {
-    fn stamps(&self) -> [Option<(SystemTime, u64)>; 2] {
-        [file_stamp(&self.config), file_stamp(&self.clients)]
+impl Watched {
+    fn new((part, path): (ConfigPart, PathBuf)) -> Self {
+        Self {
+            stamp: file_stamp(&path),
+            part,
+            path,
+            changed_at: None,
+            is_valid: true,
+        }
+    }
+
+    /// Whether it changed, and has settled since.
+    fn take_change(&mut self) -> bool {
+        let stamp = file_stamp(&self.path);
+        if stamp != self.stamp {
+            self.stamp = stamp;
+            self.changed_at = Some(Instant::now());
+            return false;
+        }
+        let has_settled = self.changed_at.is_some_and(|v| v.elapsed() >= DEBOUNCE);
+        if has_settled {
+            self.changed_at = None;
+        }
+        has_settled
+    }
+
+    fn reload(&mut self, settings: &Settings) {
+        let was_valid = self.is_valid;
+        self.is_valid = reload_part(self.part, &self.path, settings);
+        if self.is_valid && !was_valid {
+            announce(
+                Kind::Done,
+                &format!("{}.toml is applied.", self.part.name()),
+            );
+        }
     }
 }
 
@@ -40,12 +80,13 @@ pub struct ConfigWatcher {
 }
 
 impl ConfigWatcher {
-    /// Reloads the files into `settings` whenever one changes.
-    pub fn start(files: ConfigFiles, settings: Settings) -> Self {
+    /// Reloads a file into `settings` whenever it changes, appears or goes away.
+    pub fn start(files: Vec<(ConfigPart, PathBuf)>, settings: Settings) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let files: Vec<_> = files.into_iter().map(Watched::new).collect();
         let handle = {
             let stop = stop.clone();
-            spawn(move || poll_loop(files, settings, stop))
+            spawn(move || poll_loop(files, &settings, &stop))
         };
         Self {
             stop,
@@ -63,179 +104,213 @@ impl Drop for ConfigWatcher {
     }
 }
 
-/// Reloads the files into `settings`, keeping the old values when one is invalid.
-pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
-    // Never asks the terminal for its theme: this runs in a background thread while
-    // the TUI reads stdin, and would get the answer. The one found at startup is kept.
-    let loaded = ConfigFile::load(&files.config)
-        .and_then(|config| Ok(config.into_parts(ClientsFile::load(&files.clients)?)));
-    match loaded {
-        Ok((new_settings, _)) => {
-            *settings.providers.write() = new_settings.providers.read().clone();
-            *settings.display.write() = new_settings.display.read().clone();
-            crate::domain::ui_port::set_mascot(new_settings.display.read().mascot);
-            crate::base::style::set_palette(new_settings.display.read().palette.clone());
-            let prev_tui = settings.tui.read().clone();
-            let mut next_tui = new_settings.tui.read().clone();
-            if next_tui.default_auto_mode == prev_tui.config_default_auto_mode {
-                next_tui.default_auto_mode = prev_tui.default_auto_mode;
-            }
-            *settings.tui.write() = next_tui;
-            *settings.sessions.write() = new_settings.sessions.read().clone();
-            *settings.files.write() = new_settings.files.read().clone();
-            *settings.tools.write() = new_settings.tools.read().clone();
-            *settings.chat.write() = new_settings.chat.read().clone();
-            let prev_warn = settings.harness.read().merge_review_warning();
-            let next_harness = new_settings.harness.read().clone();
-            let next_warn = next_harness.merge_review_warning();
-            *settings.harness.write() = next_harness;
-            if let Some(msg) = next_warn
-                && prev_warn.is_none()
-            {
-                log::warn!("{msg}");
-                if crate::domain::ui_port::is_tui() {
-                    crate::domain::ui_port::say!(Warning, "{msg}");
-                }
-            }
-            let current_auto_mode = settings.run.read().auto_mode;
-            let mut next_run = new_settings.run.read().clone();
-            next_run.auto_mode = current_auto_mode;
-            *settings.run.write() = next_run;
-            *settings.start.write() = new_settings.start.read().clone();
-            *settings.search.write() = new_settings.search.read().clone();
-            log::info!("Reloaded the config");
-        }
+/// Reloads one file into `settings`, keeping the old values when it is invalid. Returns whether
+/// it was valid.
+fn reload_part(part: ConfigPart, path: &Path, settings: &Settings) -> bool {
+    let name = part.name();
+    let file = match PartFile::load(part, path) {
+        Ok(file) => file,
         Err(err) => {
-            log::warn!("Ignoring an invalid config: {err:#}. Keeping the previous one.");
-            if crate::domain::ui_port::is_tui() {
-                crate::domain::ui_port::say!(
-                    Warning,
-                    "Config reload failed (keeping previous settings): {err:#}"
-                );
+            log::warn!("Ignoring an invalid {name}.toml: {err:#}. Keeping the previous one.");
+            let message = format!("{name}.toml keeps its previous settings: {err:#}");
+            announce(Kind::Warning, &message);
+            return false;
+        }
+    };
+    let warning_before = settings.harness.read().merge_review_warning();
+    file.apply(settings);
+    match part {
+        // Never asks the terminal for its theme: this runs in a background thread while
+        // the TUI reads stdin, and would get the answer. The one found at startup is kept.
+        ConfigPart::Tui => {
+            let display = settings.display.read().clone();
+            crate::domain::ui_port::set_mascot(display.mascot);
+            crate::base::style::set_palette(display.palette);
+        }
+        ConfigPart::Code => {
+            let warning = settings.harness.read().merge_review_warning();
+            if let (Some(message), None) = (warning, warning_before) {
+                log::warn!("{message}");
+                announce(Kind::Warning, message);
             }
         }
+        ConfigPart::Config | ConfigPart::Clients | ConfigPart::Tools => {}
     }
+    log::info!("Reloaded {name}.toml");
+    true
 }
 
-fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+fn file_stamp(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn poll_loop(files: ConfigFiles, settings: Settings, stop: Arc<AtomicBool>) {
-    let mut last_stamp = files.stamps();
-    let mut changed_at: Option<std::time::Instant> = None;
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return;
-        }
+fn poll_loop(mut files: Vec<Watched>, settings: &Settings, stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(POLL_INTERVAL);
-        let stamp = files.stamps();
-        if stamp != last_stamp {
-            last_stamp = stamp;
-            changed_at = Some(std::time::Instant::now());
-        } else if let Some(at) = changed_at
-            && at.elapsed() >= DEBOUNCE
-        {
-            changed_at = None;
-            reload_config(&files, &settings);
+        for file in &mut files {
+            if file.take_change() {
+                file.reload(settings);
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigFiles, ConfigWatcher, DEBOUNCE, POLL_INTERVAL, reload_config};
-    use crate::domain::config::settings::Settings;
+    use super::{ConfigWatcher, DEBOUNCE, POLL_INTERVAL, reload_part};
+    use crate::domain::config::settings::{AutoMode, DefaultAutoMode, Settings};
+    use crate::domain::config::store::ConfigPart;
 
-    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
 
-    fn temp_config(contents: &str) -> (ConfigFiles, TempfileGuard) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "penpen-watcher-test-{}-{}.yaml",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = std::fs::File::create(&path).unwrap();
-        file.write_all(contents.as_bytes()).unwrap();
-        let files = ConfigFiles {
-            config: path.clone(),
-            clients: path.with_extension("clients"),
-        };
-        (files, TempfileGuard(path))
+    /// A folder of configuration files.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "penpen-watcher-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self, part: ConfigPart) -> PathBuf {
+            self.0.join(format!("{}.toml", part.name()))
+        }
+
+        fn write(&self, part: ConfigPart, content: &str) {
+            std::fs::write(self.path(part), content).unwrap();
+        }
+
+        fn reload(&self, part: ConfigPart, content: &str, settings: &Settings) {
+            self.write(part, content);
+            reload_part(part, &self.path(part), settings);
+        }
+
+        fn watch(&self, settings: &Settings) -> ConfigWatcher {
+            let files = ConfigPart::ALL.map(|v| (v, self.path(v)));
+            ConfigWatcher::start(files.to_vec(), settings.clone())
+        }
     }
 
-    struct TempfileGuard(std::path::PathBuf);
-    impl Drop for TempfileGuard {
+    impl Drop for Folder {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn wait_until(what: &str, is_done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !is_done() {
+            assert!(Instant::now() < deadline, "not reloaded in time: {what}");
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
     #[test]
-    fn reload_swaps_settings_in_place() {
-        let (files, _guard) = temp_config("history: { compress_keep_last: 7 }\n");
-        let settings = Settings::default();
-        assert_eq!(settings.sessions.read().compress_keep_last, 6);
-
-        reload_config(&files, &settings);
-        assert_eq!(
-            settings.sessions.read().compress_keep_last,
-            7,
-            "reload must swap the part"
-        );
-    }
-
-    #[test]
-    fn reload_keeps_old_config_on_parse_error() {
-        let (files, _guard) = temp_config("history: { compress_keep_last: 7 }\n");
-        let settings = Settings::default();
-        reload_config(&files, &settings);
-        assert_eq!(settings.sessions.read().compress_keep_last, 7);
-
-        std::fs::write(
-            &files.config,
-            "history: { compress_keep_last: [not, a, number] }\n",
-        )
-        .unwrap();
-        reload_config(&files, &settings);
-        assert_eq!(
-            settings.sessions.read().compress_keep_last,
-            7,
-            "an invalid file must not clobber the live settings"
-        );
-    }
-
-    #[test]
-    fn watcher_picks_up_external_changes_and_stops() {
-        let (files, _guard) = temp_config("history: { compress_keep_last: 3 }\n");
-        let settings = Settings::default();
-        let watcher = ConfigWatcher::start(files.clone(), settings.clone());
-
-        // Wait for the first stamp to settle, then change the file: the watcher
-        // must apply the new value without a restart.
-        std::thread::sleep(POLL_INTERVAL * 2 + DEBOUNCE);
-        std::fs::write(&files.config, "history: { compress_keep_last: 42 }\n").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while settings.sessions.read().compress_keep_last != 42 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "watcher did not reload the config in time (compress_keep_last={})",
-                settings.sessions.read().compress_keep_last
+    fn reload_swaps_settings_in_place_and_keeps_them_on_an_error() {
+        let (folder, settings) = (Folder::new(), Settings::default());
+        let keep_last = || settings.sessions.read().compress_keep_last;
+        assert_eq!(keep_last(), 6);
+        let config = "[history]\ncompress_keep_last = 7\n";
+        folder.reload(ConfigPart::Config, config, &settings);
+        assert_eq!(keep_last(), 7, "reload must swap the part");
+        for invalid in ["[history]\ncompress_keep_last = [1]\n", "[history\n"] {
+            folder.reload(ConfigPart::Config, invalid, &settings);
+            assert_eq!(
+                keep_last(),
+                7,
+                "an invalid file must not clobber the live settings"
             );
-            std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn every_file_is_watched_from_the_start_even_when_it_does_not_exist() {
+        let (folder, settings) = (Folder::new(), Settings::default());
+        folder.write(ConfigPart::Config, "[history]\ncompress_keep_last = 3\n");
+        let watcher = folder.watch(&settings);
+        std::thread::sleep(POLL_INTERVAL + DEBOUNCE);
+        folder.write(ConfigPart::Config, "[history]\ncompress_keep_last = 42\n");
+        folder.write(ConfigPart::Clients, "[mistral]\nmodels = [\"a\"]\n");
+        // A mistake in one file does not hold up the others.
+        folder.write(ConfigPart::Tui, "keybindings = \n");
+        folder.write(ConfigPart::Tools, "test_commands = [\"cargo test\"]\n");
+        folder.write(ConfigPart::Code, "ask_before_corrections = true\n");
+        wait_until("config", || {
+            settings.sessions.read().compress_keep_last == 42
+        });
+        wait_until("clients", || settings.providers.read().clients.len() == 1);
+        wait_until("tools", || {
+            settings.harness.read().test_commands == ["cargo test"]
+        });
+        wait_until("code", || settings.harness.read().ask_before_corrections);
+        assert_eq!(settings.tui.read().keybindings, "emacs");
+        folder.write(ConfigPart::Tui, "keybindings = \"vi\"\n");
+        wait_until("tui", || settings.tui.read().keybindings == "vi");
+        // Back to the defaults, for this one only.
+        std::fs::remove_file(folder.path(ConfigPart::Code)).unwrap();
+        wait_until("no code", || {
+            !settings.harness.read().ask_before_corrections
+        });
+        assert_eq!(settings.harness.read().test_commands, ["cargo test"]);
         drop(watcher);
     }
+
+    /// `code.toml` and `tools.toml` decide of the same part, as do `clients.toml` and
+    /// `config.toml`.
+    #[test]
+    fn a_file_only_changes_what_it_decides() {
+        let (folder, settings) = (Folder::new(), Settings::default());
+        let tools = "oracle_timeout_secs = 7\nread_commands = [\"jq\"]\n";
+        folder.reload(ConfigPart::Tools, tools, &settings);
+        let code = "audit = \"never\"\n[limits]\ntask_failures = 5\n";
+        folder.reload(ConfigPart::Code, code, &settings);
+        folder.reload(ConfigPart::Clients, "[mistral]\n", &settings);
+        folder.reload(
+            ConfigPart::Config,
+            "[requests]\nuser_agent = \"me\"\n",
+            &settings,
+        );
+        // What the user changed while PenPen runs.
+        settings.display.write().show_tools = false;
+        settings.tools.write().use_tools = Some("read".into());
+
+        folder.reload(ConfigPart::Code, "[limits]\ntask_failures = 4\n", &settings);
+        {
+            let harness = settings.harness.read();
+            assert_eq!(harness.limits.task_failures, 4);
+            assert_eq!(harness.audit, Default::default(), "no longer in its file");
+            assert_eq!(harness.oracle_timeout_secs, 7);
+            assert_eq!(harness.read_commands, ["jq"]);
+        }
+        assert!(!settings.display.read().show_tools);
+        assert_eq!(settings.tools.read().use_tools.as_deref(), Some("read"));
+
+        folder.reload(ConfigPart::Tools, "oracle_timeout_secs = 8\n", &settings);
+        assert_eq!(settings.harness.read().oracle_timeout_secs, 8);
+        assert_eq!(settings.harness.read().limits.task_failures, 4);
+        assert_eq!(settings.tools.read().use_tools, None);
+
+        folder.reload(ConfigPart::Config, "", &settings);
+        assert_eq!(settings.providers.read().clients.len(), 1);
+        assert_eq!(settings.providers.read().user_agent, None);
+    }
+
     #[test]
     fn reload_updates_code_agent_settings() {
-        let (files, _guard) = temp_config(
-            "code:\n  agents:\n    PenCare:\n      model: mock:review\n      reasoning: high\n      temperature: 0.2\n",
-        );
-        let settings = Settings::default();
-        reload_config(&files, &settings);
+        let (folder, settings) = (Folder::new(), Settings::default());
+        let agent = "[agents.PenCare]\nmodel = \"mock:review\"\nreasoning = \"high\"\n\
+                     temperature = 0.2\n";
+        folder.reload(ConfigPart::Code, agent, &settings);
         {
             let harness = settings.harness.read();
             let reviewer = &harness.agents["PenCare"];
@@ -243,29 +318,24 @@ mod tests {
             assert_eq!(reviewer.reasoning, Some(serde_json::json!("high")));
             assert_eq!(reviewer.temperature, Some(0.2));
         }
-
-        std::fs::write(
-            &files.config,
-            "code:\n  agents:\n    PenCare:\n      model: null\n      reasoning: null\n      temperature: null\n",
-        )
-        .unwrap();
-        reload_config(&files, &settings);
-        let harness = settings.harness.read();
+        folder.reload(ConfigPart::Code, "[agents.PenCare]\n", &settings);
         assert_eq!(
-            harness.agents["PenCare"],
+            settings.harness.read().agents["PenCare"],
             crate::domain::config::settings::AgentSettings::default()
         );
     }
 
     #[test]
     fn reload_preserves_session_auto_mode_and_updates_cycle() {
-        use crate::domain::config::settings::AutoMode;
-
-        let (files, _guard) = temp_config("tui:\n  auto_modes: [normal, test, yes_man, yolo]\n");
-        let settings = Settings::default();
+        let (folder, settings) = (Folder::new(), Settings::default());
         settings.set_auto_mode(AutoMode::YesMan);
-
-        reload_config(&files, &settings);
+        let tui = "auto_modes = [\"normal\", \"test\", \"yes_man\", \"yolo\"]\n";
+        folder.reload(ConfigPart::Tui, tui, &settings);
+        folder.reload(
+            ConfigPart::Config,
+            "[requests]\nstream = false\n",
+            &settings,
+        );
         assert_eq!(settings.auto_mode(), AutoMode::YesMan);
         assert_eq!(
             settings.tui.read().auto_modes,
@@ -280,36 +350,24 @@ mod tests {
 
     #[test]
     fn reload_preserves_interactive_default_auto_mode_until_config_changes_it() {
-        use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
-
-        let (files, _guard) = temp_config("tui:\n  status_separator: '·'\n");
-        let settings = Settings::default();
-        // Simulate `:auto default code test` without editing config.yaml.
+        let (folder, settings) = (Folder::new(), Settings::default());
+        // Simulate `:auto default code test` without editing tui.toml.
         settings.tui.write().default_auto_mode.code = AutoMode::Test;
 
         // Unrelated config reload preserves the interactive override.
-        reload_config(&files, &settings);
+        folder.reload(ConfigPart::Tui, "status_separator = \"·\"\n", &settings);
+        let modes = |chat, code| DefaultAutoMode { chat, code };
         assert_eq!(
             settings.tui.read().default_auto_mode,
-            DefaultAutoMode {
-                chat: AutoMode::Normal,
-                code: AutoMode::Test,
-            }
+            modes(AutoMode::Normal, AutoMode::Test)
         );
 
-        // Explicitly changing `default_auto_mode` in config.yaml applies the new config value.
-        std::fs::write(
-            &files.config,
-            "tui:\n  default_auto_mode:\n    chat: test\n    code: yes_man\n",
-        )
-        .unwrap();
-        reload_config(&files, &settings);
+        // Explicitly changing `default_auto_mode` in tui.toml applies the new config value.
+        let tui = "default_auto_mode = { chat = \"test\", code = \"yes_man\" }\n";
+        folder.reload(ConfigPart::Tui, tui, &settings);
         assert_eq!(
             settings.tui.read().default_auto_mode,
-            DefaultAutoMode {
-                chat: AutoMode::Test,
-                code: AutoMode::YesMan,
-            }
+            modes(AutoMode::Test, AutoMode::YesMan)
         );
     }
 }

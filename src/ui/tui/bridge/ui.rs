@@ -3,7 +3,7 @@ use super::handle::TuiHandle;
 use super::scope::is_command_mode;
 use crate::base::style::Line;
 use crate::domain::tui_host::LaneProbe;
-use crate::domain::ui_port::{Eye, Message, Pick, Ui};
+use crate::domain::ui_port::{Eye, Kind, Message, Pick, Ui};
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -56,6 +56,11 @@ impl Ui for TuiUi {
             return;
         }
         self.handle.show(self.handle.current_circuit(), message);
+    }
+
+    fn announce(&self, kind: Kind, text: &str) {
+        let text = text.to_string();
+        self.handle.send(TuiEvent::Announce { kind, text });
     }
 
     fn choose(&self, title: &str, options: &[String]) -> Option<usize> {

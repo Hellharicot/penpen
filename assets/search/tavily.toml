@@ -1,0 +1,88 @@
+name = "web_search"
+description = "Searches the web. Returns the title, URL and relevant passages of each result. Start simple: most searches only need `query`. Refine when the results are off: by domain, date, language, or with a greater `depth`."
+
+[parameters]
+type = "object"
+required = ["query"]
+
+[parameters.properties.query]
+type = "string"
+description = "A few precise words, or a short question. One subject per search."
+
+[parameters.properties.max_results]
+type = "integer"
+description = "From 1 to 20. 5 by default."
+
+[parameters.properties.depth]
+type = "string"
+description = "`basic` by default. `advanced` finds more relevant passages for precise questions, and costs twice as much. `ultra-fast` only gives one summary per page."
+enum = ["ultra-fast", "fast", "basic", "advanced"]
+
+[parameters.properties.topic]
+type = "string"
+description = "`news` for current events, with their dates."
+enum = ["general", "news", "finance"]
+
+[parameters.properties.time_range]
+type = "string"
+description = "Only what was published since then. For pages that change all the time, such as prices or weather, use `max_age_hours` instead."
+enum = ["day", "week", "month", "year"]
+
+[parameters.properties.start_date]
+type = "string"
+description = "Only what was published after this day, YYYY-MM-DD."
+
+[parameters.properties.end_date]
+type = "string"
+description = "Only what was published before this day, YYYY-MM-DD."
+
+[parameters.properties.only_dated]
+type = "boolean"
+description = "With a period, also leaves out the pages whose date is unknown."
+
+[parameters.properties.max_age_hours]
+type = "integer"
+description = "How old the copy of a page can be, from 1 to 720. 0 reads each page now, which is slower."
+
+[parameters.properties.include_domains]
+type = "array"
+description = "Only search these sites, such as `docs.rs`."
+items = { type = "string" }
+
+[parameters.properties.prefer_domains]
+type = "boolean"
+description = "Searches `include_domains` first, but other sites too."
+
+[parameters.properties.exclude_domains]
+type = "array"
+description = "Leave these sites out."
+items = { type = "string" }
+
+[parameters.properties.country]
+type = "string"
+description = "Favors a country, by its English name in lowercase, such as `france`. Only for the `general` topic."
+
+[parameters.properties.language]
+type = "string"
+description = "Favors a language, such as `fr`. Write `query` in it too."
+
+[parameters.properties.only_language]
+type = "boolean"
+description = "Only gives results in `language`."
+
+[parameters.properties.exact_match]
+type = "boolean"
+description = "Only gives pages with the phrases between quotes in `query`, such as an error message."
+
+[parameters.properties.passages]
+type = "integer"
+description = "How many passages of each page, from 1 to 5."
+
+[parameters.properties.full_content]
+type = "boolean"
+description = "Gives the whole pages instead of passages. Long, so ask for few results."
+
+[parameters.properties.answer]
+type = "string"
+description = "Also gives an answer written from the results, short or detailed."
+enum = ["basic", "advanced"]

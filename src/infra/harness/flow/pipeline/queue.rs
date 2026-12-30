@@ -1,7 +1,7 @@
 //! Work held until a lane is free: its state and readiness. It starts nothing.
 use crate::base::AbortSignal;
 use crate::infra::chat::AppContext;
-use crate::infra::harness::board::specs::SpecsYaml;
+use crate::infra::harness::board::specs::Specs;
 use crate::infra::harness::flow::gate::Answer;
 
 use anyhow::{Result, bail};
@@ -47,7 +47,7 @@ pub(super) struct DeferredPlan {
     pub(super) abort_signal: AbortSignal,
     pub(super) answer: Answer,
     pub(super) dir: PathBuf,
-    pub(super) specs: SpecsYaml,
+    pub(super) specs: Specs,
     pub(super) wait: WaitFor,
     pub(super) plan_generation: u64,
     pub(super) build_generation: u64,
@@ -95,7 +95,7 @@ pub(super) fn reset_deferred_work() {
 pub(super) fn validate_deferred_plan(
     plan: &DeferredPlan,
     current_dir: &Path,
-    current_specs: &SpecsYaml,
+    current_specs: &Specs,
 ) -> Result<()> {
     if plan.dir != current_dir {
         bail!("the project changed while Build was running");
@@ -190,7 +190,7 @@ mod tests {
     fn deferred_plan_refuses_another_project_or_changed_specs() {
         use crate::base::create_abort_signal;
         use crate::infra::chat::AppContext;
-        use crate::infra::harness::board::specs::SpecsYaml;
+        use crate::infra::harness::board::specs::Specs;
         use crate::infra::harness::flow::gate::Answer;
         use std::path::PathBuf;
 
@@ -200,20 +200,20 @@ mod tests {
             abort_signal: create_abort_signal(),
             answer: Answer::GoOn,
             dir: dir.clone(),
-            specs: SpecsYaml::default(),
+            specs: Specs::default(),
             wait: WaitFor::Build,
             plan_generation: 0,
             build_generation: 0,
         };
-        validate_deferred_plan(&plan, &dir, &SpecsYaml::default()).unwrap();
+        validate_deferred_plan(&plan, &dir, &Specs::default()).unwrap();
 
         let other = PathBuf::from("/tmp/other/.penpen/harness");
-        let err = validate_deferred_plan(&plan, &other, &SpecsYaml::default()).unwrap_err();
+        let err = validate_deferred_plan(&plan, &other, &Specs::default()).unwrap_err();
         assert!(err.to_string().contains("project changed"), "{err}");
 
-        let changed = SpecsYaml {
+        let changed = Specs {
             next_id: 2,
-            ..SpecsYaml::default()
+            ..Specs::default()
         };
         let err = validate_deferred_plan(&plan, &dir, &changed).unwrap_err();
         assert!(err.to_string().contains("specs changed"), "{err}");

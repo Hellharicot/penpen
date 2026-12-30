@@ -40,7 +40,7 @@ the terminal.
 It says hello when PenPen starts, and sits in the status line above your input.
 While a reply arrives, it follows the text and blinks now and then. Its eye
 shows how things went: `^` when work is done, `@` when you are asked something,
-`x` after an error. `tui.mascot: false` sends it home.
+`x` after an error. `tui.mascot = false` sends it home.
 
 ## Two Ways to Work
 
@@ -108,15 +108,14 @@ Then run `penpen`: it asks for a provider, its key and your models. Icons need a
 | [PenPen in Your Editor](docs/acp.md)           | `penpen acp`, CodeCompanion, approvals                                                |
 | [Tools](docs/tools.md)                         | Toolkits, web search, the commands agents can run, language servers                   |
 | [CODE Mode](docs/code-mode.md)                 | The phases, checking the work, tasks, the review, the end of a feature                |
-| [Configuration](docs/configuration.md)         | Providers and models, `config.yaml`, environment variables                            |
+| [Configuration](docs/configuration.md)         | Providers and models, the five files, environment variables                           |
 | [Privacy](docs/privacy.md)                     | What PenPen keeps, what providers get, and what to ask them                           |
 | [Why PenPen Is European](docs/why-european.md) | The choices behind the defaults                                                       |
 | [Decisions](docs/adr/)                         | Why CODE mode and the terminal UI are built as they are                               |
 | [Architecture](docs/architecture.md)           | How the code is organized, and the rules it keeps                                     |
 | [Contributing](CONTRIBUTING.md)                | Building, testing, commits, and checklists for adding a provider, a setting or a tool |
 
-[config.example.yaml](config.example.yaml) and
-[clients.example.yaml](clients.example.yaml) describe every setting.
+The files in [config/](config/) show every setting.
 
 ## License
 

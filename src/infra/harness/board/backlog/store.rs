@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::types::PlannedTask;
-use super::types::{BACKLOG_FILE, Backlog, BacklogTask, Deliverable};
-use crate::domain::harness::yaml_text::to_spaced_yaml;
+use super::types::{BACKLOG_FILE, BacklogTask, Deliverable};
+use crate::domain::harness::document::Document;
 use crate::infra::harness::board::copies::{self, write_document};
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::run::{DeliverableStatus, TaskStatus};
@@ -14,10 +14,21 @@ pub fn backlog_path(dir: &Path) -> std::path::PathBuf {
     dir.join(BACKLOG_FILE)
 }
 
-/// Parses the deliverables section from `backlog.yaml` text.
+/// The field of a deliverable whose items get a table each.
+const TASKS: &str = "tasks";
+
+/// Parses the deliverables of `backlog.toml`, or the only one of a copy.
 pub(crate) fn parse_deliverables(text: &str) -> Result<Vec<Deliverable>> {
-    let backlog: Backlog = serde_yaml_ng::from_str(text)?;
-    Ok(backlog.deliverables)
+    Ok(Document::parse(text, Some(TASKS))?.items)
+}
+
+/// As in `backlog.toml`.
+pub(crate) fn deliverables_text(deliverables: &[Deliverable]) -> Result<String> {
+    let document = Document {
+        next_id: None,
+        items: deliverables.to_vec(),
+    };
+    document.to_toml(Some(TASKS))
 }
 
 /// The plan alone, to change it.
@@ -33,11 +44,8 @@ pub fn load_deliverables(dir: &Path) -> Result<Vec<Deliverable>> {
 
 pub fn save_deliverables(dir: &Path, deliverables: &[Deliverable]) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let backlog = Backlog {
-        deliverables: deliverables.to_vec(),
-    };
     let before = read_to_string(backlog_path(dir)).ok();
-    let text = to_spaced_yaml(&backlog, BACKLOG_FILE)?;
+    let text = deliverables_text(deliverables)?;
     write_document(dir, BACKLOG_FILE, &text)?;
     copies::refresh(dir, copies::DELIVERABLE_COPY, |known| {
         refreshed_deliverable(known, before.as_deref()?, &text)
@@ -48,11 +56,11 @@ pub fn save_deliverables(dir: &Path, deliverables: &[Deliverable]) -> Result<()>
 
 /// The new copy of the deliverable that `known` holds, if it was as in `before`.
 fn refreshed_deliverable(known: &str, before: &str, after: &str) -> Option<String> {
-    let id = serde_yaml_ng::from_str::<Deliverable>(known).ok()?.id;
+    let id = parse_deliverables(known).ok()?.pop()?.id;
     let as_copy = |text| {
         let deliverables = parse_deliverables(text).ok()?;
-        let deliverable = deliverables.iter().find(|d| d.id == id)?;
-        serde_yaml_ng::to_string(deliverable).ok()
+        let deliverable = deliverables.into_iter().find(|d| d.id == id)?;
+        deliverables_text(&[deliverable]).ok()
     };
     if as_copy(before)? != known {
         return None;
@@ -120,7 +128,7 @@ pub fn read_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {
     load_backlog(dir)?
         .into_iter()
         .find(|t| t.id == task_id)
-        .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.yaml`"))
+        .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.toml`"))
 }
 
 /// Its success command passed.

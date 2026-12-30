@@ -4,7 +4,7 @@ Models can call tools, which run on your machine. In CODE mode, each agent gets 
 
 ## Toolkits
 
-Name tools, or their toolkit, in the `tools` of an [agent](chat.md#agents), or in `tools.use` of `config.yaml` for the model alone:
+Name tools, or their toolkit, in the `tools` of an [agent](chat.md#agents), or in `use`, in `tools.toml`, for the model alone:
 
 | Toolkit | Tools | Use |
 | ------- | ----- | --- |
@@ -14,15 +14,15 @@ Name tools, or their toolkit, in the `tools` of an [agent](chat.md#agents), or i
 | `code`  | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
 | `web`   | `web_fetch`, `web_search` | Reads a page, and finds some. The search needs the key of a provider. |
 
-The model gets the tools that you name at once. Those of a toolkit only take room once it has loaded it with `load_toolkit`, unless there is only one. Your own toolkits are in `~/.config/penpen/tools/toolkits.yaml`: one with the same name as a built-in one replaces it.
+The model gets the tools that you name at once. Those of a toolkit only take room once it has loaded it with `load_toolkit`, unless there is only one. Your own toolkits are in `~/.config/penpen/tools/toolkits.toml`, such as `[notes]` with its `description` and its `tools`. One with the same name as a built-in one replaces it.
 
 What a tool gives beyond `tools.max_output_chars` is cut, and the outputs of turns older than `tools.keep_last_turns` are no longer sent.
 
 ## Web Search
 
-`web_search` searches with Staan, Linkup or Tavily, whose keys are `STAAN_API_KEY`, `LINKUP_API_KEY` and `TAVILY_API_KEY`. Without a choice, it uses the first of them you have a key for, in that order. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now.
+`web_search` searches with Staan, Linkup or Tavily, whose keys are `STAAN_API_KEY`, `LINKUP_API_KEY` and `TAVILY_API_KEY`. Without a choice, it uses the first of them you have a key for, in that order. Choose one with `use` in the `[search]` of `tools.toml`, or `:set search linkup` for now.
 
-The model gets the options of the one in use, such as the sites, the dates, the language or the depth of a search. With Staan, it chooses the market of the results from the language of its query, and searches again in English when it finds too little. See [clients.example.yaml](../clients.example.yaml) for the defaults, and [Privacy](privacy.md) for where each one processes your searches.
+The model gets the options of the one in use, such as the sites, the dates, the language or the depth of a search. With Staan, it chooses the market of the results from the language of its query, and searches again in English when it finds too little. See [tools.toml](../config/tools.toml) for the defaults, and [Privacy](privacy.md) for where each one processes your searches.
 
 ## Web Pages
 
@@ -32,15 +32,11 @@ The model gets the options of the one in use, such as the sites, the dates, the 
 
 Agents can read your project without asking, with `ls`, `cat`, `head`, `tail`, `wc`, `du`, `grep`, `rg`, `find`, `sort`, `uniq`, `which` and `git status/log/diff/show/blame/ls-files/ls-tree/branch/rev-parse`. Options that write a file or run another program are refused, and so are paths outside the project.
 
-List in `config.yaml` the other commands you trust:
+List in `tools.toml` the other commands you trust:
 
-```yaml
-code:
-  test_commands:    # check the work
-    - cargo test
-    - cargo clippy
-  read_commands:    # read more
-    - jq
+```toml
+test_commands = ["cargo test", "cargo clippy"] # Check the work
+read_commands = ["jq"]                         # Read more
 ```
 
 Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of Git. Entries of `test_commands` are only an allowlist of convenience: `run_oracle` runs them without asking you. Any test the tester runs counts in a review, listed or not; a command whose success is required belongs in the specs' success criteria.
@@ -69,15 +65,13 @@ The rules above, and the copy in which `_tester` works, protect your work from m
 
 ## Language Servers
 
-Agents can trace the code with your language servers, instead of reading whole files. List them in `config.yaml`:
+Agents can trace the code with your language servers, instead of reading whole files. List them in `tools.toml`:
 
-```yaml
-code:
-  language_servers:
-    - command: rust-analyzer
-      languages: { rs: rust }          # file extension: LSP language id
-      initialization_options:          # optional, specific to the server
-        checkOnSave: false
+```toml
+[[language_servers]]
+command = "rust-analyzer"
+languages = { rs = "rust" }                      # File extension = LSP language id
+initialization_options = { checkOnSave = false } # Optional, specific to the server
 ```
 
 In CODE mode, only the agents that need them get these tools:
@@ -92,4 +86,4 @@ In CODE mode, only the agents that need them get these tools:
 
 A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
 
-No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [config.example.yaml](../config.example.yaml) has examples for other languages. Without any, `_outliner` works with text searches.
+No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [tools.toml](../config/tools.toml) has examples for other languages. Without any, `_outliner` works with text searches.

@@ -18,7 +18,7 @@ pub(super) struct Api {
     /// The default one first.
     pub endpoints: &'static [(&'static str, &'static str)],
     pub path: &'static str,
-    /// What the model is told of the tool, as YAML.
+    /// What the model is told of the tool, as TOML.
     pub declaration: &'static str,
     /// Adapts it to the settings.
     pub describe: fn(&SearchSettings, &mut FunctionDeclaration),
@@ -134,7 +134,7 @@ pub(super) struct SearchResult {
 }
 
 pub(super) fn parse_declaration(declaration: &str) -> FunctionDeclaration {
-    serde_yaml_ng::from_str(declaration).expect("a valid declaration")
+    FunctionDeclaration::parse(declaration).expect("a valid declaration")
 }
 
 pub(super) fn read_results(

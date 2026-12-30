@@ -48,7 +48,7 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
     let plan = state
         .backlog
         .clone()
-        .unwrap_or_else(|| default_simple("backlog.yaml"));
+        .unwrap_or_else(|| default_simple("backlog.toml"));
     let plan = PlanSnapshot {
         status: plan.status.unwrap_or(Status::Draft),
     };

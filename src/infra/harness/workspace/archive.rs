@@ -1,5 +1,5 @@
 //! Past sessions of a project, kept in `.penpen/harness/archive/<timestamp>/`.
-use crate::infra::harness::board::specs::{SPECS_FILE, load_specs_yaml};
+use crate::infra::harness::board::specs::{SPECS_FILE, load_specs};
 
 use anyhow::{Context, Result, bail};
 
@@ -18,7 +18,7 @@ pub struct Archive {
 impl Archive {
     /// What the session was about.
     pub fn description(&self) -> String {
-        let specs = load_specs_yaml(&self.path).unwrap_or_default();
+        let specs = load_specs(&self.path).unwrap_or_default();
         let titles: Vec<&str> = specs.objectives.iter().map(|v| v.title.as_str()).collect();
         match titles.is_empty() {
             true => "(no objective)".to_string(),
@@ -132,25 +132,25 @@ mod tests {
     #[test]
     fn a_session_comes_back_whole_and_archives_are_kept() {
         let dir = temp_dir("round-trip");
-        write(&dir.join("specs.yaml"), "objectives: []\n");
-        write(&dir.join("pilot_sessions/build/dev.yaml"), "messages");
-        write(&dir.join("archive/older/specs.yaml"), "older");
+        write(&dir.join("specs.toml"), "next_id = 1\n");
+        write(&dir.join("pilot_sessions/build/dev.json"), "messages");
+        write(&dir.join("archive/older/specs.toml"), "older");
 
         let archive = archive_session(&dir, "2026-01-01T00-00-00").unwrap();
-        assert!(!dir.join("specs.yaml").exists());
+        assert!(!dir.join("specs.toml").exists());
         assert!(!dir.join("pilot_sessions").exists());
         assert!(!archive.join("archive").exists());
         assert!(archive_session(&dir, "2026-01-01T00-00-01").is_err());
 
-        let session = fs::read_to_string(archive.join("pilot_sessions/build/dev.yaml")).unwrap();
+        let session = fs::read_to_string(archive.join("pilot_sessions/build/dev.json")).unwrap();
         assert_eq!(session, "messages");
-        assert!(archive.join("specs.yaml").exists());
-        write(&dir.join("specs.yaml"), "objectives: []\n");
+        assert!(archive.join("specs.toml").exists());
+        write(&dir.join("specs.toml"), "next_id = 1\n");
 
         delete_session(&dir).unwrap();
-        assert!(!dir.join("specs.yaml").exists());
-        assert!(dir.join("archive/older/specs.yaml").exists());
-        assert!(archive.join("specs.yaml").exists());
+        assert!(!dir.join("specs.toml").exists());
+        assert!(dir.join("archive/older/specs.toml").exists());
+        assert!(archive.join("specs.toml").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -162,8 +162,8 @@ mod tests {
             "archive/2026-01-01T00-00-00",
             "archive/2026-01-02T00-00-00",
         ] {
-            let specs = "objectives:\n- {id: OBJ-1, title: A title, given: g, when: w, then: t}\n";
-            write(&root.join(path).join("specs.yaml"), specs);
+            let specs = "[OBJ-1]\ntitle = \"A title\"\n";
+            write(&root.join(path).join("specs.toml"), specs);
         }
         write(
             &root.join("archive/2026-01-06T00-00-00/audit.md"),

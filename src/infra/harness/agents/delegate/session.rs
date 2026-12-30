@@ -200,7 +200,7 @@ impl RoundNudge {
         let limit = self.limit;
         say!(
             Warning,
-            "Sub-agent _{role}_ reached {limit} rounds (max_rounds_before_nudge) — sending a wrap-up nudge; adjust code.agents.{role}.max_rounds_before_nudge or code.max_rounds_before_nudge in config.yaml if needed"
+            "Sub-agent _{role}_ reached {limit} rounds (max_rounds_before_nudge) — sending a wrap-up nudge; adjust agents.{role}.max_rounds_before_nudge or max_rounds_before_nudge in code.toml if needed"
         );
         crate::infra::harness::logs::activity::log_event(
             &config.settings.harness,

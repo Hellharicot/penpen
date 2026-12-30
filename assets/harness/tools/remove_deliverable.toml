@@ -1,0 +1,10 @@
+name = "remove_deliverable"
+description = "Marks a planned or stale deliverable and its pending tasks as superseded, preserving every entry and its history. Refused for active or completed Build work and closed tasks. Dependents stay pending and must be replanned."
+
+[parameters]
+type = "object"
+required = ["deliverable"]
+
+[parameters.properties.deliverable]
+type = "string"
+description = "Identifier of the deliverable to remove (e.g. D-1)."

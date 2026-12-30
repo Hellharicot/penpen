@@ -54,8 +54,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-completion-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("alpha.yaml"), "").unwrap();
-        fs::write(dir.join("beta.yaml"), "").unwrap();
+        fs::write(dir.join("alpha.json"), "").unwrap();
+        fs::write(dir.join("beta.json"), "").unwrap();
 
         let names: Vec<String> = with_test_sessions_dir(dir.clone(), || {
             sessions(OsStr::new("al"))

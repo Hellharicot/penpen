@@ -1,0 +1,10 @@
+name = "remove_spec"
+description = "Removes an objective from specs.toml. The removed OBJ-<n> ID is never reused. Fails if the ID is unknown."
+
+[parameters]
+type = "object"
+required = ["id"]
+
+[parameters.properties.id]
+type = "string"
+description = "Identifier of the objective to remove (format OBJ-<n>)."

@@ -1,0 +1,10 @@
+name = "write_architecture"
+description = "Writes (replaces) the content of architecture.md on the harness blackboard."
+
+[parameters]
+type = "object"
+required = ["body"]
+
+[parameters.properties.body]
+type = "string"
+description = "Full content of architecture.md to write."

@@ -1,6 +1,7 @@
-//! `specs.yaml`: the objectives `OBJ-x`. Every write also records the file's checksum in
-//! `state.yaml`.
+//! `specs.toml`: the objectives `OBJ-x`. Every write also records the file's checksum in
+//! `state.json`.
 
+use crate::domain::harness::document::Document;
 use crate::infra::harness::board::copies::write_document;
 use crate::infra::harness::board::state::record_checksum;
 
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{create_dir_all, read_to_string};
 use std::path::Path;
 
-pub const SPECS_FILE: &str = "specs.yaml";
+pub const SPECS_FILE: &str = "specs.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecObjective {
@@ -29,20 +30,14 @@ pub struct SpecObjective {
     pub covers: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct SpecsYaml {
-    #[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Specs {
     pub objectives: Vec<SpecObjective>,
     /// Never goes down, so the id of a removed objective is not reused.
-    #[serde(default = "default_next_id")]
     pub next_id: u64,
 }
 
-fn default_next_id() -> u64 {
-    1
-}
-
-impl SpecsYaml {
+impl Specs {
     pub fn allocate_id(&mut self) -> String {
         // `next_id` is missing from old files.
         let max_present = self
@@ -67,24 +62,31 @@ pub fn specs_path(dir: &Path) -> std::path::PathBuf {
     dir.join(SPECS_FILE)
 }
 
-pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
+pub fn persist_specs(dir: &Path, specs: &Specs) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = crate::domain::harness::yaml_text::to_spaced_yaml(specs, SPECS_FILE)?;
+    let document = Document {
+        next_id: Some(specs.next_id.max(1)),
+        items: specs.objectives.clone(),
+    };
+    let text = document.to_toml(None)?;
     write_document(dir, SPECS_FILE, &text)?;
     record_checksum(dir, SPECS_FILE)?;
     Ok(())
 }
 
-pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
+pub fn load_specs(dir: &Path) -> Result<Specs> {
     let path = specs_path(dir);
     if !path.exists() {
-        return Ok(SpecsYaml::default());
+        return Ok(Specs::default());
     }
     let text =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let specs: SpecsYaml = serde_yaml_ng::from_str(&text)
-        .with_context(|| format!("Malformed `{}`", path.display()))?;
-    Ok(specs)
+    let document =
+        Document::parse(&text, None).with_context(|| format!("Malformed `{}`", path.display()))?;
+    Ok(Specs {
+        objectives: document.items,
+        next_id: document.next_id.unwrap_or(1),
+    })
 }
 
 pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
@@ -94,7 +96,7 @@ pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
     if path.exists() {
         return Ok(false);
     }
-    persist_specs_yaml(dir, &SpecsYaml::default())?;
+    persist_specs(dir, &Specs::default())?;
     Ok(true)
 }
 
@@ -137,7 +139,7 @@ pub fn add_specs(dir: &Path, items: &[NewSpec<'_>]) -> Result<Vec<String>> {
     }
     let _lock =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
-    let mut specs = load_specs_yaml(dir)?;
+    let mut specs = load_specs(dir)?;
     let mut ids = Vec::with_capacity(items.len());
     for item in items {
         let id = specs.allocate_id();
@@ -152,7 +154,7 @@ pub fn add_specs(dir: &Path, items: &[NewSpec<'_>]) -> Result<Vec<String>> {
         });
         ids.push(id);
     }
-    persist_specs_yaml(dir, &specs)?;
+    persist_specs(dir, &specs)?;
     Ok(ids)
 }
 
@@ -178,7 +180,7 @@ pub fn update_spec(dir: &Path, id: &str, patch: SpecPatch<'_>) -> Result<()> {
     } = patch;
     let _lock =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
-    let mut specs = load_specs_yaml(dir)?;
+    let mut specs = load_specs(dir)?;
     let obj = specs
         .objectives
         .iter_mut()
@@ -202,25 +204,25 @@ pub fn update_spec(dir: &Path, id: &str, patch: SpecPatch<'_>) -> Result<()> {
     if let Some(v) = covers {
         obj.covers = v.to_vec();
     }
-    persist_specs_yaml(dir, &specs)?;
+    persist_specs(dir, &specs)?;
     Ok(())
 }
 
 pub fn remove_spec(dir: &Path, id: &str) -> Result<()> {
     let _lock =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
-    let mut specs = load_specs_yaml(dir)?;
+    let mut specs = load_specs(dir)?;
     let before = specs.objectives.len();
     specs.objectives.retain(|o| o.id != id);
     if specs.objectives.len() == before {
         bail!("Unknown spec id `{id}` in `{SPECS_FILE}`");
     }
-    persist_specs_yaml(dir, &specs)?;
+    persist_specs(dir, &specs)?;
     Ok(())
 }
 
 pub fn read_spec(dir: &Path, id: &str) -> Result<SpecObjective> {
-    let specs = load_specs_yaml(dir)?;
+    let specs = load_specs(dir)?;
     specs
         .objectives
         .into_iter()
@@ -229,7 +231,7 @@ pub fn read_spec(dir: &Path, id: &str) -> Result<SpecObjective> {
 }
 
 pub fn read_specs(dir: &Path) -> Result<Vec<SpecObjective>> {
-    Ok(load_specs_yaml(dir)?.objectives)
+    Ok(load_specs(dir)?.objectives)
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ pub const API: Api = Api {
         ("eu", "https://api.eu.tavily.com"),
     ],
     path: "/search",
-    declaration: include_str!("../../../../assets/search/tavily.yaml"),
+    declaration: include_str!("../../../../assets/search/tavily.toml"),
     describe: |_, _| {},
     fields: &[
         ("query", "query"),

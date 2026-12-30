@@ -1,3 +1,5 @@
+use super::filled::{filled, filled_value};
+
 use anyhow::{Result, bail};
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -218,11 +220,13 @@ pub const HARNESS_AGENT_ROLES: [&str; 13] = [
     "PenTrim",
 ];
 
-/// API parameters of one internal agent. Missing and `null` values keep the configured defaults.
+/// API parameters of one internal agent. Missing values keep the configured defaults.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentSettings {
+    #[serde(deserialize_with = "filled")]
     pub model: Option<String>,
+    #[serde(deserialize_with = "filled_value")]
     pub reasoning: Option<serde_json::Value>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
@@ -233,10 +237,11 @@ pub struct AgentSettings {
     pub max_rounds_before_nudge: Option<usize>,
 }
 
-/// Limits and pipeline options of the DEV orchestration harness.
+/// Limits and pipeline options of the DEV orchestration harness, from `code.toml`. Those that
+/// are skipped are in `tools.toml`, as they also apply outside of CODE mode.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent YAML/serde CODE-mode configuration switches"
+    reason = "independent TOML/serde CODE-mode configuration switches"
 )]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -252,7 +257,7 @@ pub struct HarnessSettings {
     /// Skipped when there is only one deliverable and `review_global` will run instead.
     pub review_deliverables: bool,
     /// Run a global review of the whole branch once all deliverables finish (default: `true`).
-    /// Ignored with a warning when `merge_after: deliverable`.
+    /// Ignored with a warning when `merge_after = "deliverable"`.
     pub review_global: bool,
     /// Which CODE-mode panes appear side by side in split view (`Alt+S`), in order.
     /// Does not affect the tab bar (which always shows Spec, Plan, Build, and Review when enabled).
@@ -267,15 +272,20 @@ pub struct HarnessSettings {
     pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
+    #[serde(skip)]
     pub read_commands: Vec<String>,
     /// Commands that check the work, such as `cargo test`: `run_oracle` runs them without
     /// asking the user. Purely an allowlist of convenience — any test the tester runs counts
     /// in a review, listed or not. A command whose success is required is stated in the
     /// specs' success criteria.
+    #[serde(skip)]
     pub test_commands: Vec<String>,
+    #[serde(skip)]
     pub oracle_timeout_secs: u64,
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
+    #[serde(skip)]
     pub language_servers: Vec<LanguageServerConfig>,
+    #[serde(skip)]
     pub language_server_timeout_secs: u64,
     /// Rounds per invocation before sending a wrap-up nudge (`0` disables the nudge).
     pub max_rounds_before_nudge: usize,
@@ -286,8 +296,10 @@ pub struct HarnessSettings {
     pub activity_log: bool,
     pub activity_log_max_lines: usize,
     /// Longest command line the harness accepts, in characters.
+    #[serde(skip)]
     pub max_command_length: usize,
     /// Lets `run_read` read dotfiles (still never PenPen's own `.env` or `.penpen/`).
+    #[serde(skip)]
     pub read_dotfiles: bool,
     /// Maximum concurrent `ask_pensearch` calls inside one tool batch (`1` runs sequentially).
     pub max_parallel_searches: usize,
@@ -352,21 +364,21 @@ impl HarnessSettings {
         self.review_deliverables || self.effective_review_global()
     }
 
-    /// With `merge_after: deliverable`.
+    /// With `merge_after = "deliverable"`.
     pub fn merges_each(&self) -> bool {
         self.merge_after == MergeAfter::Deliverable
     }
 
     /// Whether a global review of the whole branch will run at the end.
-    /// Always `false` with `merge_after: deliverable` (deliverables are merged one by one).
+    /// Always `false` with `merge_after = "deliverable"` (deliverables are merged one by one).
     pub fn effective_review_global(&self) -> bool {
         self.review_global && self.merge_after != MergeAfter::Deliverable
     }
 
-    /// Warning when `merge_after: deliverable` and `review_global: true` are both set.
+    /// Warning when `merge_after = "deliverable"` and `review_global = true` are both set.
     pub fn merge_review_warning(&self) -> Option<&'static str> {
         (self.merge_after == MergeAfter::Deliverable && self.review_global).then_some(
-            "`code.review_global: true` has no effect with `code.merge_after: deliverable` —              each deliverable is merged as it finishes, so no global review runs.",
+            "`review_global = true` has no effect with `merge_after = \"deliverable\"` in code.toml: each deliverable is merged as it finishes, so no global review runs.",
         )
     }
 }

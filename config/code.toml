@@ -1,0 +1,57 @@
+# CODE mode: how the agents work, and when they ask you.
+
+ask_before = "commit"                     # Or each "edit", or only the "merge"
+ask_before_corrections = false            # Before fixing what the final review found
+split = ["spec", "plan", "build"]         # Panes side by side with Alt+S. Also: "review"
+
+# ── Reviews ──────────────────────────────────────────────
+audit = "ask"                             # Check the specs before planning: "never", "ask", "always"
+review_deliverables = true                # Not when there is only one, and review_global is on
+review_global = true                      # The whole branch, at the end
+
+# ── Commits ──────────────────────────────────────────────
+merge_after = "feature"                   # Or "deliverable": no global review then
+history = "deliverables"                  # One commit for each, or for each of the "tasks"
+commit_scopes = []                        # Those your project allows. Empty: any
+commit_signature = "ai"                   # Or "full" (also what you did), or "none"
+commit_mascot = true                      # Signed by the penguin
+
+# ── Speed ────────────────────────────────────────────────
+max_parallel_searches = 3
+max_parallel_reads = 8
+speculative_trace = true                  # Trace the next task while this one is coded
+async_oracle = false                      # Check each commit in the background
+
+# ── Context ──────────────────────────────────────────────
+max_rounds_before_nudge = 0               # Then agents are told to wrap up. 0: never
+# keep_last_turns = 0                     # Unset: as in tools.toml
+
+# ── Log, for debugging ───────────────────────────────────
+activity_log = false
+activity_log_max_lines = 50_000
+
+# ── How long agents try before you decide ────────────────
+[limits]                                  # Each one is 1 or more
+task_failures = 3                         # Failed attempts on a task
+outline_gaps = 2                          # Times the outline of a task can be completed
+fixer_questions = 3                       # Asked to the lead in one attempt
+review_rounds = 2                         # Reviews that reject the same deliverable
+
+# ── Lines of test for each line of code ──────────────────
+[tests]                                   # 0: no limit
+ratio_target = 1.0
+ratio_max = 1.5
+
+# ── Agents, one at a time ────────────────────────────────
+# PenSpecs, PenCheck, PenPlan, PenScribe, PenSearch, PenTrace, PenDev, PenFix, PenBuild, PenCare,
+# PenTest, PenTag, PenTrim. What is unset follows `models.code`, and `history` in config.toml.
+# [agents.PenSpecs]
+# model = "mistral:mistral-small-latest"
+# reasoning = "high"                      # An effort, a budget, or the fields of the API
+# temperature = 0.2
+# top_p = 0.9
+# compress_threshold = 32_000             # 0 never compresses
+# compress_keep_last = 6
+# compress_merge = true
+# keep_last_turns = 0
+# max_rounds_before_nudge = 0

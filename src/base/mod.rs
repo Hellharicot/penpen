@@ -12,6 +12,7 @@ pub mod style;
 pub mod terminal;
 pub mod text;
 pub mod time;
+pub mod toml;
 
 pub use self::abort_signal::{AbortSignal, create_abort_signal, wait_abort_signal};
 pub use self::crypto::{base64_encode, sha256, sha256_bytes};

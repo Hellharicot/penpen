@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const WEB_FETCH: &str = "web_fetch";
-const DECLARATION: &str = include_str!("../../../assets/harness/tools/web_fetch.yaml");
+const DECLARATION: &str = include_str!("../../../assets/harness/tools/web_fetch.toml");
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BYTES: u64 = 10_000_000;
 const MAX_REDIRECTS: usize = 5;
@@ -30,7 +30,7 @@ const USER_AGENT: &str = concat!(
 );
 
 pub fn web_fetch_declaration() -> FunctionDeclaration {
-    serde_yaml_ng::from_str(DECLARATION).expect("a valid declaration")
+    FunctionDeclaration::parse(DECLARATION).expect("a valid declaration")
 }
 
 pub async fn eval_web_fetch(

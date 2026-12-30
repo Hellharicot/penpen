@@ -3,7 +3,7 @@ use crate::infra::chat::Conversation;
 use anyhow::{Result, anyhow};
 
 /// The keys of `:set`: what tunes the model of the conversation, until the user leaves.
-/// The other settings are in `config.yaml`, which `:config` opens and PenPen reloads.
+/// The other settings are in the files that `:config` opens and PenPen reloads.
 pub(super) const SETTABLE: [&str; 5] = [
     "temperature",
     "top_p",

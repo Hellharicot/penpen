@@ -219,7 +219,7 @@ pub(super) async fn ask_user_acceptance(
     show!("{}", attempts::describe_failures(id));
     let deliverables = load_deliverables(dir)?;
     let Some(deliverable) = deliverables.into_iter().find(|d| d.id == *id) else {
-        bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
+        bail!("Deliverable `{id}` is no longer in `backlog.toml`");
     };
     let title = format!("{id} failed its acceptance. What do you want to do?");
     let options = vec![

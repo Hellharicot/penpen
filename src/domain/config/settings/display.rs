@@ -1,3 +1,4 @@
+use super::filled::filled;
 use crate::base::style::{Color, Palette};
 use crate::domain::config::mode::WorkingMode;
 
@@ -64,9 +65,9 @@ pub const STATUS_FIELDS: [&str; 11] = [
 #[serde(deny_unknown_fields)]
 pub struct StatusSegment {
     pub fields: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filled")]
     pub background: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filled")]
     pub text: Option<String>,
 }
 
@@ -298,8 +299,8 @@ pub struct TuiSettings {
     pub auto_modes: Vec<AutoMode>,
     /// Effective default auto-approval mode for new sessions (CHAT and CODE).
     pub default_auto_mode: DefaultAutoMode,
-    /// Value last loaded from `config.yaml`, used to preserve interactive `:auto default`
-    /// overrides across unrelated `config.yaml` reloads.
+    /// Value last loaded from `tui.toml`, used to preserve interactive `:auto default`
+    /// overrides across unrelated `tui.toml` reloads.
     pub config_default_auto_mode: DefaultAutoMode,
 }
 

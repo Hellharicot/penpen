@@ -54,7 +54,7 @@ impl NativeTools for HarnessTools {
                 };
                 let schemas = tools.iter().filter_map(|v| harness_tool_schema(v));
                 let declarations = schemas
-                    .map(|v| serde_yaml_ng::from_str(v).expect("a valid declaration"))
+                    .map(|v| FunctionDeclaration::parse(v).expect("a valid declaration"))
                     .collect();
                 (*name, toolkit, declarations)
             })

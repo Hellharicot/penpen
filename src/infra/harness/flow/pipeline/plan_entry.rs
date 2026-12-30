@@ -41,7 +41,7 @@ async fn go_on_raw(
     if read_specs(&dir)?.is_empty() {
         say!(
             Failed,
-            "`:plan` blocked — `specs.yaml` has no objective yet"
+            "`:plan` blocked — `specs.toml` has no objective yet"
         );
         return Ok(None);
     }

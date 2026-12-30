@@ -224,8 +224,8 @@ mod tests {
             ("The parser accepts empty files", true),
             ("", true),
         ] {
-            let yaml = json!({"id": "T-1", "title": "t", "oracle": oracle});
-            let task = serde_json::from_value::<PlannedTask>(yaml).unwrap().into();
+            let task = json!({"id": "T-1", "title": "t", "oracle": oracle});
+            let task = serde_json::from_value::<PlannedTask>(task).unwrap().into();
             let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
             assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
         }
@@ -237,8 +237,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("state.yaml"),
-            "active_phase: specs\nspecs:\n  status: APPROVED\n  base_branch: dev\n",
+            dir.join("state.json"),
+            r#"{"active_phase": "specs", "specs": {"status": "APPROVED", "base_branch": "dev"}}"#,
         )
         .unwrap();
         let without_flag = super::diff_base_in(&dir, false);

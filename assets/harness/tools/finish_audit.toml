@@ -1,0 +1,11 @@
+name = "finish_audit"
+description = "Gives the audit verdict (GO | BLOCKED) in audit.md. A GO verdict with gate APPROVED (set by the user, who is asked once you end your turn) allows moving to Phase 3 (Plan)."
+
+[parameters]
+type = "object"
+required = ["verdict"]
+
+[parameters.properties.verdict]
+type = "string"
+description = "Final verdict of the audit."
+enum = ["GO", "BLOCKED"]

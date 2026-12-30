@@ -117,9 +117,7 @@ async fn with_reader<T: Send + 'static>(
         (harness.language_servers.clone(), timeout)
     };
     if !configs.iter().any(|v| !v.languages.is_empty()) {
-        bail!(
-            "No language server is listed in `code.language_servers` (config.yaml): use `run_read`"
-        );
+        bail!("No language server is listed in `language_servers` (tools.toml): use `run_read`");
     }
     let root = root.to_path_buf();
     run_cancellable(abort_signal, move |cancelled| {

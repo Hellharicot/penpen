@@ -448,6 +448,6 @@ async fn run_delegate(
             "output_tokens": out_tok,
             "cost_usd": cost,
         },
-        "session": format!("persistent-pilot_sessions/{phase}/{session_name}.yaml"),
+        "session": format!("persistent-pilot_sessions/{phase}/{session_name}.json"),
     }))
 }

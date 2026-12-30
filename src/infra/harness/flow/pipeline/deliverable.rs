@@ -114,7 +114,7 @@ fn finish_deliverable_without_review(config: &AppContext, dir: &Path, id: &str) 
     if !config.settings.harness.read().review_deliverables {
         say!(
             Dim,
-            "{id} is built — `code.review_deliverables: false`: done, no deliverable review."
+            "{id} is built — `review_deliverables = false` in code.toml: done, no deliverable review."
         );
     } else {
         say!(
@@ -163,7 +163,7 @@ pub async fn run_deliverables(
 }
 
 /// Whether a built deliverable should go through a per-deliverable review.
-/// Skipped when `review_deliverables: false`, OR when there is only a single deliverable in the
+/// Skipped when `review_deliverables = false`, OR when there is only a single deliverable in the
 /// backlog (and Plan is no longer adding more) and the global review will run instead.
 fn should_review_deliverable(config: &AppContext, dir: &Path) -> Result<bool> {
     let harness = config.settings.harness.read();
@@ -248,7 +248,7 @@ async fn build_deliverable(
         }
         let deliverables = load_deliverables(dir)?;
         let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
-            bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
+            bail!("Deliverable `{id}` is no longer in `backlog.toml`");
         };
         let subject = lead::Subject::acceptance(&deliverable, &load_backlog(dir)?);
         if let Some(route) = route.take() {

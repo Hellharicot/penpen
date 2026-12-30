@@ -2,12 +2,12 @@
 use super::types::{Flow, Invocation, show_data_window};
 use crate::domain::commands::menu::choose_model;
 use crate::domain::config::settings::AutoMode;
-use crate::domain::config::store::AutoDefaultScope;
+use crate::domain::config::store::{AutoDefaultScope, ConfigPart};
 use crate::domain::session::state::QuitKind;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use futures_util::future::LocalBoxFuture;
 
 pub fn unknown_command() -> Result<Flow> {
@@ -20,13 +20,24 @@ pub fn info(call: &Invocation) -> Result<Flow> {
     Ok(show_data_window("Info", &output))
 }
 
+/// `:config <file>`, or `:config` alone for `config.toml`.
 pub fn config(call: &Invocation) -> Result<Flow> {
-    crate::infra::sys::editor::edit_config(&call.config.settings.tui.read())?;
-    Ok(Flow::Continue)
+    let part = match call.args().map(str::trim).filter(|v| !v.is_empty()) {
+        None => ConfigPart::Config,
+        Some(name) => ConfigPart::parse(name).ok_or_else(|| {
+            let names = ConfigPart::ALL.map(|v| v.name()).join(", ");
+            anyhow!("Unknown file `{name}`: expected one of {names}")
+        })?,
+    };
+    edit_config(call, part)
 }
 
 pub fn clients(call: &Invocation) -> Result<Flow> {
-    crate::infra::sys::editor::edit_clients_file(&call.config.settings.tui.read())?;
+    edit_config(call, ConfigPart::Clients)
+}
+
+fn edit_config(call: &Invocation, part: ConfigPart) -> Result<Flow> {
+    crate::infra::sys::editor::edit_config(&call.config.settings.tui.read(), part)?;
     Ok(Flow::Continue)
 }
 
@@ -47,7 +58,7 @@ pub fn model(call: &Invocation) -> Result<Flow> {
 }
 
 /// `:sync`: like `--sync-models`, from inside PenPen — asks the providers for their models,
-/// then lets you choose the active ones and writes them in `clients.yaml`.
+/// then lets you choose the active ones and writes them in `clients.toml`.
 pub fn sync(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         crate::infra::sys::model_picker::choose_models().await?;
@@ -118,7 +129,7 @@ fn format_auto_overview(config: &AppContext) -> String {
     ));
     out.push_str(&format!(
         "\nShift+Tab cycle: {cycle_str} (configure via `tui.auto_modes`).\n\
-         Set defaults: `:auto default [chat|code|all] <mode|reset>` or `tui.default_auto_mode` in config.yaml."
+         Set defaults: `:auto default [chat|code|all] <mode|reset>` or `default_auto_mode` in tui.toml."
     ));
     out
 }
@@ -413,7 +424,7 @@ mod tests {
             AutoMode::YesMan
         );
 
-        // Resetting restores config.yaml defaults (Normal).
+        // Resetting restores tui.toml defaults (Normal).
         apply_auto_default(&ctx, "all reset").unwrap();
         assert_eq!(
             ctx.settings.default_auto_mode(WorkingMode::Repl),

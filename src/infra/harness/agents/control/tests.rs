@@ -48,9 +48,9 @@ fn phase4_blackboard(dir: &Path) {
     write_blackboard_file(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
-        "specs.yaml",
+        "specs.toml",
         "status: LOCKED\nbase_branch: main",
-        "objectives: []\n",
+        "next_id = 1\n",
     )
     .unwrap();
     write_blackboard_file(
@@ -64,9 +64,9 @@ fn phase4_blackboard(dir: &Path) {
     write_blackboard_file(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
-        "backlog.yaml",
+        "backlog.toml",
         "status: APPROVED",
-        "deliverables: []\n",
+        "",
     )
     .unwrap();
     write_blackboard_file(
@@ -309,7 +309,7 @@ fn finish_backlog_rejects_drafting_or_superseded_coverage() {
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         &[("status", "LOCKED")],
     )
     .unwrap();
@@ -480,9 +480,9 @@ fn phase3_blackboard(dir: &Path) {
     write_blackboard_file(
         &crate::infra::harness::runtime::actor::capture(),
         dir,
-        "specs.yaml",
+        "specs.toml",
         "status: LOCKED\nbase_branch: main",
-        "objectives: []\n",
+        "next_id = 1\n",
     )
     .unwrap();
     write_blackboard_file(
@@ -501,9 +501,9 @@ fn phase3_blackboard(dir: &Path) {
         "# Architecture\n",
     )
     .unwrap();
-    crate::infra::harness::board::specs::persist_specs_yaml(
+    crate::infra::harness::board::specs::persist_specs(
         dir,
-        &crate::infra::harness::board::specs::SpecsYaml {
+        &crate::infra::harness::board::specs::Specs {
             objectives: vec![
                 crate::infra::harness::board::specs::SpecObjective {
                     id: "OBJ-1".into(),
@@ -563,7 +563,7 @@ fn finish_backlog_requires_specs_locked() {
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         &[("status", "DRAFT")],
     )
     .unwrap();
@@ -597,9 +597,9 @@ fn coverage_rejects_cover_all_task_over_five_objectives() {
     write_blackboard_file(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         "status: LOCKED\nbase_branch: main",
-        "objectives: []\n",
+        "next_id = 1\n",
     )
     .unwrap();
     write_blackboard_file(
@@ -629,9 +629,9 @@ fn coverage_rejects_cover_all_task_over_five_objectives() {
             covers: Vec::new(),
         })
         .collect();
-    crate::infra::harness::board::specs::persist_specs_yaml(
+    crate::infra::harness::board::specs::persist_specs(
         &dir,
-        &crate::infra::harness::board::specs::SpecsYaml {
+        &crate::infra::harness::board::specs::Specs {
             objectives,
             next_id: 7,
         },
@@ -675,7 +675,7 @@ fn add_task_stays_unlocked_for_planned_increment_after_open_next_increment() {
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         &[("status", "LOCKED")],
     )
     .unwrap();
@@ -728,7 +728,7 @@ fn finish_architecture_preserves_user_edited_live_architecture() {
     update_state_typed(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         &[("status", "LOCKED")],
     )
     .unwrap();
@@ -978,7 +978,7 @@ fn parse_reported_tests_validates_axis_c_entries() {
 }
 
 #[test]
-fn set_task_tests_persists_entries_in_run_yaml() {
+fn set_task_tests_persists_entries_in_the_run() {
     use crate::infra::harness::board::run::{ReportedTest, TestKind, set_task_tests, task_run};
 
     let dir = env::temp_dir().join(format!("penpen-report-tests-{}", std::process::id()));
@@ -1012,7 +1012,7 @@ fn set_task_tests_persists_entries_in_run_yaml() {
 fn final_defect_invariant_blocks_review_and_legacy_tuple_deserializes() {
     use crate::infra::harness::board::backlog::{add_deliverable, load_deliverables};
     use crate::infra::harness::board::run::{DefectKind, FinalDefect};
-    let legacy: FinalDefect = serde_yaml_ng::from_str("- OBJ-15\n- legacy finding\n").unwrap();
+    let legacy: FinalDefect = serde_json::from_str(r#"["OBJ-15", "legacy finding"]"#).unwrap();
     assert_eq!(legacy, FinalDefect::objective("OBJ-15", "legacy finding"));
     let inv = FinalDefect::invariant(
         "mod_rs_only_declares_modules_and_imports",
@@ -1020,7 +1020,7 @@ fn final_defect_invariant_blocks_review_and_legacy_tuple_deserializes() {
     );
     assert_eq!(inv.kind, DefectKind::Invariant);
     let round_trip: FinalDefect =
-        serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&inv).unwrap()).unwrap();
+        serde_json::from_str(&serde_json::to_string(&inv).unwrap()).unwrap();
     assert_eq!(round_trip, inv);
 
     let dir = temp_dir("invariant-final-review");

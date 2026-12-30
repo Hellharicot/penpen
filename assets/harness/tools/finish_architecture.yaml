@@ -1,9 +1,0 @@
-name: finish_architecture
-description: >-
-  Locks the architecture: sets architecture APPROVED in state.yaml (requires a
-  non-empty architecture.md, written with write_architecture), which unlocks
-  add_task.
-parameters:
-  type: object
-  properties: {}
-  required: []

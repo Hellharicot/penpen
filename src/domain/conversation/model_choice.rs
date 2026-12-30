@@ -22,7 +22,7 @@ impl ModelChoice {
 pub enum ModelStatus {
     /// The one that answers now.
     Current,
-    /// Listed in `clients.yaml`.
+    /// In the `models` of its client, in `clients.toml`.
     Active,
     /// Its provider has it, and it can be used all the same.
     Available,

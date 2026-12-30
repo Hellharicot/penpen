@@ -621,7 +621,7 @@ mod tests {
         save_tasks(&project.base, &[t1, t2, t3]).unwrap();
         fs::write("src/b.rs", "b fresh").unwrap();
         project.commit();
-        let _ = fs::remove_file(project.base.join("traces/index.yaml"));
+        let _ = fs::remove_file(project.base.join("traces/index.json"));
         project
             .write(json!({
                 "task_id": id3,
@@ -652,7 +652,7 @@ mod tests {
         for (files, new_files, expected) in [
             (json!(["src/typo.rs"]), json!([]), "not an existing file"),
             (json!(["src"]), json!([]), "not an existing file"),
-            (json!(["../backlog.yaml"]), json!([]), "inside the project"),
+            (json!(["../backlog.toml"]), json!([]), "inside the project"),
             (json!([]), json!(["/etc/new"]), "inside the project"),
             (json!([]), json!([]), "requires the files"),
             (json!(["src/a.rs"]), json!([]), "no file to change"),

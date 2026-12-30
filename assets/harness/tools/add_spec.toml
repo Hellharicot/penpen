@@ -1,0 +1,32 @@
+name = "add_spec"
+description = "Adds a structured objective to specs.toml (the harness's machine-readable source of truth). The OBJ-<n> identifier is allocated automatically by the harness (max+1, never reused)."
+
+[parameters]
+type = "object"
+required = ["title", "given", "when", "then"]
+
+[parameters.properties.title]
+type = "string"
+description = "Short title of the objective."
+
+[parameters.properties.given]
+type = "string"
+description = "Context / precondition (Given)."
+
+[parameters.properties.when]
+type = "string"
+description = "Trigger / action (When)."
+
+[parameters.properties.then]
+type = "string"
+description = "Expected measurable result (Then)."
+
+[parameters.properties.examples]
+type = "array"
+description = "Concrete inputs with their exact expected result, given or confirmed by the user, e.g. Alice 60, Bob 0 -> Bob owes Alice 30. Leave empty only when nothing can be shown with values."
+items = { type = "string" }
+
+[parameters.properties.covers]
+type = "array"
+description = "OBJ-x IDs covered by this objective (optional)."
+items = { type = "string" }

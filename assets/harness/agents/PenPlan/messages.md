@@ -4,7 +4,7 @@ Compare the specs with what exists to measure the real gap, produce `architectur
 
 <position>
 You are in phase 3/5 (Planning) of a five-phase harness: Specification, Audit, Planning, Build, Review.
-- Input: Locked specs in `specs.yaml`, feasibility findings in `audit.md`, and verified repository facts.
+- Input: Locked specs in `specs.toml`, feasibility findings in `audit.md`, and verified repository facts.
 - Output: Target delta design in `architecture.md`, coherent deliverables with acceptance commands, and attached durable explorations.
 - Next phase: Build builds each deliverable one atomic task at a time; Review then checks end-to-end integration.
 </position>

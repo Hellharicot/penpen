@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use std::fs::create_dir_all;
 use std::path::Path;
 
-/// Only creates `specs.yaml` and `state.yaml`: the other files are created on entering
+/// Only creates `specs.toml` and `state.json`: the other files are created on entering
 /// their phase.
 pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     if let Some(root) = project::root_of(dir) {
@@ -23,7 +23,7 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     ensure_specs_file(dir)?;
     set_state(
         dir,
-        "specs.yaml",
+        "specs.toml",
         &[("status", "DRAFT"), ("base_branch", base_branch)],
     )?;
     Ok(())
@@ -44,7 +44,7 @@ pub fn record_repo_state() {
         return;
     };
     if let Ok(dir) = project_harness_dir()
-        && dir.join("specs.yaml").exists()
+        && dir.join("specs.toml").exists()
         && let Ok(fingerprint) = repo_fingerprint()
     {
         let _ = set_repo_fingerprint(&dir, &fingerprint);
@@ -68,7 +68,7 @@ pub(in crate::infra::harness) fn verify_git_integrity(
             "No `.git` directory at the project root (current cwd): the harness requires a Git repository. Stopping."
         );
     }
-    let specs = harness_dir.join("specs.yaml");
+    let specs = harness_dir.join("specs.toml");
     let parent = spec_state(harness_dir)
         .ok()
         .and_then(|v| v.base_branch)
@@ -76,7 +76,7 @@ pub(in crate::infra::harness) fn verify_git_integrity(
     let expected = workbench_branch(&parent);
     if specs.exists() && current != expected {
         bail!(
-            "Current branch `{current}` != expected branch `{expected}` (harness resume, `specs.yaml` present in `{}`): resume refused to avoid any change on the wrong branch.",
+            "Current branch `{current}` != expected branch `{expected}` (harness resume, `specs.toml` present in `{}`): resume refused to avoid any change on the wrong branch.",
             harness_dir.display()
         );
     }
@@ -105,9 +105,9 @@ mod tests {
         create_dir_all(&git_dir).unwrap();
         let harness = root.join("harness");
         create_dir_all(&harness).unwrap();
-        write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
-        let state = "specs:\n  status: DRAFT\n  base_branch: main\n";
-        write(harness.join("state.yaml"), state).unwrap();
+        write(harness.join("specs.toml"), "next_id = 1\n").unwrap();
+        let state = r#"{"specs": {"status": "DRAFT", "base_branch": "main"}}"#;
+        write(harness.join("state.json"), state).unwrap();
 
         let err = verify_git_integrity(&harness, &git_dir, "main").unwrap_err();
         let msg = err.to_string();

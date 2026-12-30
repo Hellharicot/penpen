@@ -1,6 +1,6 @@
-//! `backlog.yaml`: the plan, as atomic tasks `T-x`. The planner and the backlogger write it,
-//! and every write also records its checksum in `state.yaml`, which `changed_files`
-//! compares. What happens to each task is in `run.yaml`, which only the harness writes.
+//! `backlog.toml`: the plan, as atomic tasks `T-x`. The planner and the backlogger write it,
+//! and every write also records its checksum in `state.json`, which `changed_files`
+//! compares. What happens to each task is in `run.json`, which only the harness writes.
 
 mod checks;
 mod mutations_deliverable;
@@ -28,6 +28,7 @@ pub use self::store::{
 };
 #[cfg(test)]
 pub use self::store::{all_tasks_done, planned, save_deliverables, save_tasks, seed_backlog};
+pub(crate) use self::store::{deliverables_text, parse_deliverables};
 pub(crate) use self::types::is_plain_exploration_name;
 pub use self::types::{
     BACKLOG_FILE, BacklogTask, Deliverable, DeliverableChange, PlannedTask, TaskChange,

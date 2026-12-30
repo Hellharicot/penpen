@@ -1,0 +1,7 @@
+name = "read_tasks"
+description = "Reads the backlog of atomic tasks (backlog.toml) from the harness blackboard — entries {id, title, description, oracle, depends_on, covers, notes, validation_only?}, with the status of each task (pending, done, or accepted by the user without its check)."
+
+[parameters]
+type = "object"
+required = []
+properties = {}

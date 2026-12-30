@@ -90,15 +90,14 @@ pub(super) fn eval_read_deliverable_in(dir: &std::path::Path) -> Result<Value> {
     let deliverable = deliverables
         .into_iter()
         .find(|d| d.id == id)
-        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.toml`"))?;
     let tasks = crate::infra::harness::board::backlog::load_backlog(dir)?;
     let status: serde_json::Map<String, Value> = tasks
         .iter()
         .filter(|t| t.deliverable == id)
         .map(|t| (t.id.clone(), t.status().as_str().into()))
         .collect();
-    let content =
-        serde_yaml_ng::to_string(&deliverable).context("Unable to format current deliverable")?;
+    let content = crate::infra::harness::board::backlog::deliverables_text(&[deliverable])?;
     Ok(json!({
         "file": crate::infra::harness::board::backlog::BACKLOG_FILE,
         "deliverable": id,

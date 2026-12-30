@@ -346,7 +346,7 @@ fn read_events(path: &Path) -> Result<Vec<String>> {
     }
     let text =
         fs::read_to_string(path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
+    serde_json::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
 }
 
 fn write_events(path: &Path, events: &[String]) -> Result<()> {
@@ -354,7 +354,7 @@ fn write_events(path: &Path, events: &[String]) -> Result<()> {
         fs::create_dir_all(parent)
             .with_context(|| format!("Unable to create `{}`", parent.display()))?;
     }
-    let text = serde_yaml_ng::to_string(events).context("Unable to write what happened")?;
+    let text = serde_json::to_string_pretty(events).context("Unable to write what happened")?;
     fs::write(path, text).with_context(|| format!("Unable to write `{}`", path.display()))
 }
 

@@ -31,7 +31,7 @@ pub enum CloseAction {
 pub enum CloseOutcome {
     /// On a new branch, with an empty blackboard.
     NewFeature { archive: PathBuf },
-    /// `specs.yaml` is a draft again and the later gates are reset; `review.md` is kept.
+    /// `specs.toml` is a draft again and the later gates are reset; `review.md` is kept.
     BackToPhase1,
 }
 
@@ -74,7 +74,7 @@ impl Feature {
 /// The branch that was open when CODE mode started.
 pub fn parent_branch(dir: &Path) -> Result<String> {
     let parent = spec_state(dir)?.base_branch.filter(|v| !v.is_empty());
-    parent.with_context(|| "`state.yaml` does not say which branch the work comes from".to_string())
+    parent.with_context(|| "`state.json` does not say which branch the work comes from".to_string())
 }
 
 /// `final_review` is what the final review of the branch said, if there was one: `true`
@@ -90,7 +90,7 @@ pub fn apply_close_action(
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             dir,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "DRAFT")],
         )?;
         update_state_typed(
@@ -102,7 +102,7 @@ pub fn apply_close_action(
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             dir,
-            "backlog.yaml",
+            "backlog.toml",
             &[("status", "DRAFT")],
         )?;
         // An approved review would still mean the end of the pipeline.
@@ -127,7 +127,7 @@ pub fn apply_close_action(
             run(&["checkout", &parent])?;
         }
     }
-    // Wait for any in-flight save, then stop old lane clones before the archive moves `usage.yaml`
+    // Wait for any in-flight save, then stop old lane clones before the archive moves `usage.json`
     // and a new blackboard takes its place. This also covers closing and quitting from Build.
     let retirement = usage_config.map(crate::infra::harness::runtime::dev_state::retire_usage);
     let result = (|| -> Result<CloseOutcome> {
@@ -417,7 +417,7 @@ fn deliverable_message(
 ) -> Result<(String, String)> {
     let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
     let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
-        bail!("Deliverable `{id}` not found in `backlog.yaml`");
+        bail!("Deliverable `{id}` not found in `backlog.toml`");
     };
     let kind =
         crate::infra::harness::workspace::git::CommitType::parse(deliverable.commit_type.trim())
@@ -512,9 +512,9 @@ mod tests {
         write_blackboard_file(
             &crate::infra::harness::runtime::actor::capture(),
             dir,
-            "specs.yaml",
+            "specs.toml",
             &format!("status: LOCKED\nbase_branch: {base_branch}"),
-            "objectives: []\n",
+            "next_id = 1\n",
         )
         .unwrap();
         write_blackboard_file(
@@ -528,9 +528,9 @@ mod tests {
         write_blackboard_file(
             &crate::infra::harness::runtime::actor::capture(),
             dir,
-            "backlog.yaml",
+            "backlog.toml",
             "status: APPROVED",
-            "deliverables: []\n",
+            "",
         )
         .unwrap();
         write_blackboard_file(
@@ -590,10 +590,10 @@ mod tests {
             assert_eq!(out, CloseOutcome::BackToPhase1);
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec, "{verdict}");
             for (file, key, value) in [
-                ("specs.yaml", "status", "DRAFT"),
+                ("specs.toml", "status", "DRAFT"),
                 ("audit.md", "verdict", "PENDING"),
                 ("audit.md", "gate", "PENDING"),
-                ("backlog.yaml", "status", "DRAFT"),
+                ("backlog.toml", "status", "DRAFT"),
             ] {
                 let state = read_state_file(&dir, file).unwrap();
                 assert!(
@@ -689,7 +689,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((saved.input_tokens, saved.requests), (20, 2));
-        assert!(dir.join("specs.yaml").exists());
+        assert!(dir.join("specs.toml").exists());
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -818,7 +818,7 @@ mod tests {
             deliverable("the login", "feat", "auth"),
             "a.txt",
         );
-        let specs_before = fs::read_to_string(dir.join("specs.yaml")).unwrap();
+        let specs_before = fs::read_to_string(dir.join("specs.toml")).unwrap();
         let brought = with_cwd(&repo, || {
             integrate(&dir, History::Deliverables, false, true, None)
         });
@@ -828,11 +828,11 @@ mod tests {
             workbench_branch("work/login")
         );
         assert_eq!(
-            fs::read_to_string(dir.join("specs.yaml")).unwrap(),
+            fs::read_to_string(dir.join("specs.toml")).unwrap(),
             specs_before,
             "a partial merge keeps the live session"
         );
-        assert!(dir.join("backlog.yaml").exists());
+        assert!(dir.join("backlog.toml").exists());
         assert!(!dir.join("archive").exists());
         build(
             &repo,
@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn feature_read_errors_on_malformed_run_yaml() {
+    fn feature_read_errors_on_malformed_run() {
         let (repo, dir) = feature("malformed-run", "main");
         fs::write(
             dir.join(crate::infra::harness::board::run::RUN_FILE),
@@ -954,7 +954,7 @@ mod tests {
                 workbench_branch("work/login")
             );
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec);
-            let state = read_state_file(&dir, "specs.yaml").unwrap();
+            let state = read_state_file(&dir, "specs.toml").unwrap();
             assert!(state.contains(&("base_branch".into(), "work/login".into())));
             assert!(!dir.join("review.md").exists());
             let _ = fs::remove_dir_all(&repo);
@@ -1041,7 +1041,7 @@ mod tests {
             deliverable("the login", "feat", "auth"),
             "a.txt",
         );
-        fs::write(dir.join("backlog.yaml"), "not: [valid").unwrap();
+        fs::write(dir.join("backlog.toml"), "not: [valid").unwrap();
         assert!(git_in(&repo, &["checkout", "-q", "main"]).0);
         let parent_before = git_in(&repo, &["rev-parse", "HEAD"]).1;
         let workbench_before = git_in(&repo, &["rev-parse", "penpen/main"]).1;

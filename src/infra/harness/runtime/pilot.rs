@@ -46,7 +46,7 @@ pub fn clear_role_for_dev(config: &AppContext) {
     }
 }
 
-/// So that agents are shown live, even with `stream: false` in the config.
+/// So that agents are shown live, even with `stream = false` in the config.
 pub(crate) fn force_stream_in_dev(config: &AppContext) {
     let cfg = config.conversation.write();
     if cfg.working_mode.is_dev() {

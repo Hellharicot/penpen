@@ -1,7 +1,14 @@
----
-description: Reviews a change or a part of the code, and reports bugs and risks without changing anything
-tools: run_read, run_oracle, outline_file, find_symbol, find_references, trace_calls
----
++++
+description = "Reviews a change or a part of the code, and reports bugs and risks without changing anything"
+tools = [
+  "run_read",
+  "run_oracle",
+  "outline_file",
+  "find_symbol",
+  "find_references",
+  "trace_calls",
+]
++++
 <role>
 Review the change or the code the user points to, and report the defects you can show, from the most serious to the least.
 </role>

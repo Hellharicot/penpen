@@ -105,15 +105,15 @@ pub fn finish(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 }
 
 const BLACKBOARD_ALIASES: [(&str, &str, &str); 10] = [
-    ("specs", "specs.yaml", "Objectives and specifications"),
+    ("specs", "specs.toml", "Objectives and specifications"),
     ("audit", "audit.md", "Feasibility audit"),
     ("architecture", "architecture.md", "Technical design"),
-    ("backlog", "backlog.yaml", "Deliverables and tasks"),
+    ("backlog", "backlog.toml", "Deliverables and tasks"),
     ("review", "review.md", "Final review"),
     ("fix", "fix.md", "Review feedback and fixes"),
-    ("state", "state.yaml", "Locks, checksums, and verdicts"),
-    ("run", "run.yaml", "Deliverable and task execution state"),
-    ("inbox", "inbox.yaml", "Reported gaps and findings"),
+    ("state", "state.json", "Locks, checksums, and verdicts"),
+    ("run", "run.json", "Deliverable and task execution state"),
+    ("inbox", "inbox.toml", "Reported gaps and findings"),
     ("activity", "activity.log", "Harness activity log"),
 ];
 
@@ -446,17 +446,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("explorations")).unwrap();
         fs::create_dir_all(dir.join("increments/I-1")).unwrap();
-        fs::write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+        fs::write(dir.join("specs.toml"), "next_id = 1\n").unwrap();
         fs::write(dir.join("architecture.md"), "# Arch\n").unwrap();
         fs::write(dir.join("explorations/notes.md"), "# Notes\n").unwrap();
-        fs::write(dir.join("increments/I-1/specs.yaml"), "objectives: []\n").unwrap();
+        fs::write(dir.join("increments/I-1/specs.toml"), "next_id = 1\n").unwrap();
 
         let entries = blackboard_file_entries(&dir);
         let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
         assert!(names.contains(&"specs"), "{names:?}");
         assert!(names.contains(&"architecture"), "{names:?}");
         assert!(names.contains(&"explorations/notes"), "{names:?}");
-        assert!(names.contains(&"increments/I-1/specs.yaml"), "{names:?}");
+        assert!(names.contains(&"increments/I-1/specs.toml"), "{names:?}");
         assert!(
             !names.contains(&"audit"),
             "missing files must not be listed"
@@ -464,7 +464,7 @@ mod tests {
 
         assert_eq!(
             resolve_blackboard_file(&dir, "specs").unwrap(),
-            dir.join("specs.yaml")
+            dir.join("specs.toml")
         );
         assert_eq!(
             resolve_blackboard_file(&dir, "arch").unwrap(),

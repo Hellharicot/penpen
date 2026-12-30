@@ -132,6 +132,9 @@ pub struct Pick {
 /// Everything PenPen shows and asks goes through it.
 pub trait Ui {
     fn show(&self, message: Message);
+    /// From the background, about PenPen itself: shown in the pane the user looks at. Only the
+    /// TUI has one.
+    fn announce(&self, _kind: Kind, _text: &str) {}
     /// The index of the option chosen, or `None` when the user cancels.
     fn choose(&self, title: &str, options: &[String]) -> Option<usize>;
     /// The indexes of the options chosen, none or several, starting from `chosen`: `None`

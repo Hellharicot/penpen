@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 /// Snapshot of the current building deliverable for `_lead`, kept apart from the full backlog.
-pub const DELIVERABLE_COPY: &str = "current_deliverable.yaml";
+pub const DELIVERABLE_COPY: &str = "current_deliverable.toml";
 
 /// Writes a document for PenPen or for one of its agents: the user did not change it. But what
 /// they changed before, and that was not told yet, still has to be.

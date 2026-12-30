@@ -1,15 +1,15 @@
 //! What a request is built from: a system prompt and the settings of the model. An agent, once
 //! loaded, is one; so is what a session or the base settings give.
+use crate::base::toml::parse_toml;
 use crate::domain::client::{Message, MessageContent, MessageRole, Model};
 
-use fancy_regex::Regex;
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use toml_edit::{Array, DocumentMut, value};
 
-use std::sync::LazyLock;
-
-static RE_METADATA: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)-{3,}\s*(.*?)\s*-{3,}\s*(.*)").unwrap());
+/// Around the settings of an agent file.
+const FENCE: &str = "+++";
 
 pub trait RoleLike {
     fn to_role(&self) -> Role;
@@ -58,47 +58,50 @@ pub struct Role {
 }
 
 impl Role {
-    /// Parses the text of an agent file (YAML front matter, then system prompt)
+    /// Parses the text of an agent file (TOML front matter between `+++`, then system prompt)
     /// without variable interpolation.
     pub fn parse(name: &str, content: &str) -> Self {
         Self::new_with(name, content, |_| {})
     }
 
-    /// Parses the text of an agent file and applies `interpolate` to the prompt.
+    /// Parses the text of an agent file and applies `interpolate` to the prompt. The settings
+    /// of an invalid front matter are left out: see [`Role::check`].
     pub fn new_with(name: &str, content: &str, interpolate: impl FnOnce(&mut String)) -> Self {
-        let mut metadata = "";
-        let mut prompt = content.trim();
-        if let Ok(Some(caps)) = RE_METADATA.captures(content)
-            && let (Some(metadata_value), Some(prompt_value)) = (caps.get(1), caps.get(2))
-        {
-            metadata = metadata_value.as_str().trim();
-            prompt = prompt_value.as_str().trim();
-        }
-        let mut prompt = prompt.to_string();
+        let (metadata, prompt) = split_front_matter(content);
+        let mut prompt = prompt.trim().to_string();
         interpolate(&mut prompt);
         let mut role = Self {
             name: name.to_string(),
             prompt,
             ..Default::default()
         };
-        if !metadata.is_empty()
-            && let Ok(value) = serde_yaml_ng::from_str::<Value>(metadata)
-            && let Some(value) = value.as_object()
-        {
-            for (key, value) in value {
-                role.apply_metadata_field(key, value);
-            }
+        for (key, value) in &read_metadata(metadata).unwrap_or_default() {
+            role.apply_metadata_field(key, value);
         }
         role
     }
 
+    /// Why the settings of an agent file cannot be read, if so: without them, the agent would
+    /// have another model, and none of its tools.
+    pub fn check(content: &str) -> Result<()> {
+        if content.trim_start().lines().next().map(str::trim_end) == Some("---") {
+            bail!("Its settings must be in TOML, between two lines of `{FENCE}`");
+        }
+        let (metadata, _) = split_front_matter(content);
+        read_metadata(metadata).map(|_| ())
+    }
+
     fn apply_metadata_field(&mut self, key: &str, value: &Value) {
-        let text = || value.as_str().map(|v| v.trim().to_string());
+        let text = || {
+            let text = value.as_str().map(|v| v.trim().to_string());
+            text.filter(|v| !v.is_empty())
+        };
         match key {
             "description" => self.description = text(),
             "model" => self.model_id = text(),
             "temperature" => self.temperature = value.as_f64(),
             "top_p" => self.top_p = value.as_f64(),
+            "reasoning" if value.as_str() == Some("") => {}
             "reasoning" => self.reasoning = Some(value.clone()),
             "tools" | "use_tools" => self.use_tools = list(value),
             "compress_threshold" => {
@@ -118,44 +121,53 @@ impl Role {
     }
 
     pub fn export(&self) -> String {
-        let mut metadata = vec![];
-        if let Some(description) = &self.description {
-            metadata.push(format!("description: {description}"));
-        }
-        if let Some(model) = self.model_id() {
-            metadata.push(format!("model: {model}"));
-        }
-        if let Some(temperature) = self.temperature() {
-            metadata.push(format!("temperature: {temperature}"));
-        }
-        if let Some(top_p) = self.top_p() {
-            metadata.push(format!("top_p: {top_p}"));
-        }
-        if let Some(reasoning) = &self.reasoning {
-            metadata.push(format!("reasoning: {reasoning}"));
-        }
-        if let Some(use_tools) = self.use_tools() {
-            metadata.push(format!("tools: {use_tools}"));
-        }
-        if let Some(compress_threshold) = self.compress_threshold {
-            metadata.push(format!("compress_threshold: {compress_threshold}"));
-        }
-        if let Some(compress_keep_last) = self.compress_keep_last {
-            metadata.push(format!("compress_keep_last: {compress_keep_last}"));
-        }
-        if let Some(compress_merge) = self.compress_merge {
-            metadata.push(format!("compress_merge: {compress_merge}"));
-        }
-        if !self.delegates.is_empty() {
-            metadata.push(format!("delegates: [{}]", self.delegates.join(", ")));
-        }
+        let metadata = self.metadata();
         if metadata.is_empty() {
             format!("{}\n", self.prompt)
         } else if self.prompt.is_empty() {
-            format!("---\n{}\n---\n", metadata.join("\n"))
+            format!("{FENCE}\n{metadata}{FENCE}\n")
         } else {
-            format!("---\n{}\n---\n\n{}\n", metadata.join("\n"), self.prompt)
+            format!("{FENCE}\n{metadata}{FENCE}\n\n{}\n", self.prompt)
         }
+    }
+
+    fn metadata(&self) -> DocumentMut {
+        let mut metadata = DocumentMut::new();
+        if let Some(description) = &self.description {
+            metadata["description"] = value(description);
+        }
+        if let Some(model) = self.model_id() {
+            metadata["model"] = value(model);
+        }
+        if let Some(temperature) = self.temperature() {
+            metadata["temperature"] = value(temperature);
+        }
+        if let Some(top_p) = self.top_p() {
+            metadata["top_p"] = value(top_p);
+        }
+        let reasoning = self.reasoning.as_ref().and_then(without_nulls);
+        let reasoning = reasoning.map(|v| v.serialize(toml_edit::ser::ValueSerializer::new()));
+        if let Some(Ok(reasoning)) = reasoning {
+            metadata["reasoning"] = value(reasoning);
+        }
+        if let Some(use_tools) = self.use_tools() {
+            metadata["tools"] = value(names(use_tools.split(',')));
+        }
+        for (key, count) in [
+            ("compress_threshold", self.compress_threshold),
+            ("compress_keep_last", self.compress_keep_last),
+        ] {
+            if let Some(count) = count.and_then(|v| i64::try_from(v).ok()) {
+                metadata[key] = value(count);
+            }
+        }
+        if let Some(compress_merge) = self.compress_merge {
+            metadata["compress_merge"] = value(compress_merge);
+        }
+        if !self.delegates.is_empty() {
+            metadata["delegates"] = value(names(self.delegates.iter().map(String::as_str)));
+        }
+        metadata
     }
 
     pub fn set_name(&mut self, name: &str) {
@@ -261,7 +273,48 @@ impl Role {
     }
 }
 
-/// `read, edit` or `[read, edit]`, as one comma-separated string.
+/// What TOML can hold of a JSON value: a field that is `null` is left out.
+fn without_nulls(value: &Value) -> Option<Value> {
+    match value {
+        Value::Null => None,
+        Value::Object(fields) => {
+            let fields = fields.iter();
+            let fields = fields.filter_map(|(k, v)| Some((k.clone(), without_nulls(v)?)));
+            Some(Value::Object(fields.collect()))
+        }
+        Value::Array(items) => Some(items.iter().filter_map(without_nulls).collect()),
+        value => Some(value.clone()),
+    }
+}
+
+fn names<'a>(names: impl Iterator<Item = &'a str>) -> Array {
+    names.map(str::trim).filter(|v| !v.is_empty()).collect()
+}
+
+/// What is between the two first lines of `+++`, and what follows. All is prompt without them.
+fn split_front_matter(content: &str) -> (&str, &str) {
+    let is_fence = |line: &str| line.trim_end() == FENCE;
+    let text = content.trim_start();
+    let mut lines = text.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|v| is_fence(v)) else {
+        return ("", content);
+    };
+    let start = first.len();
+    let mut end = start;
+    for line in lines {
+        if is_fence(line) {
+            return (&text[start..end], &text[end + line.len()..]);
+        }
+        end += line.len();
+    }
+    ("", content)
+}
+
+fn read_metadata(metadata: &str) -> Result<Map<String, Value>> {
+    parse_toml(metadata).context("Invalid settings at the top of the agent")
+}
+
+/// `"read, edit"` or `["read", "edit"]`, as one comma-separated string.
 fn list(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.trim().to_string()),
@@ -321,17 +374,38 @@ mod tests {
 
     #[test]
     fn an_agent_file_gives_its_prompt_and_settings() {
-        let text = "---\ndescription: Writes code\nmodel: mistral:devstral\ntools: [read, edit]\n\
-                    delegates: reviewer, researcher\nreasoning: high\n---\n\n<role>\nCode.\n</role>\n";
+        let text = r#"+++
+description = "Writes: \"code\""
+model = "mistral:devstral"
+tools = ["read", "edit"]
+delegates = "reviewer, researcher"
+reasoning = { effort = "high" }
++++
+
+<role>
+Code.
++++
+---
+</role>
+"#;
+        Role::check(text).unwrap();
         let agent = Role::parse("coder", text);
-        assert_eq!(agent.description(), "Writes code");
+        assert_eq!(agent.description(), "Writes: \"code\"");
         assert_eq!(agent.model_id(), Some("mistral:devstral"));
         assert_eq!(agent.use_tools.as_deref(), Some("read,edit"));
         assert_eq!(agent.delegates(), ["reviewer", "researcher"]);
-        assert_eq!(agent.reasoning(), Some(&serde_json::json!("high")));
-        assert_eq!(agent.prompt(), "<role>\nCode.\n</role>");
+        assert_eq!(
+            agent.reasoning(),
+            Some(&serde_json::json!({"effort": "high"}))
+        );
+        assert_eq!(agent.prompt(), "<role>\nCode.\n+++\n---\n</role>");
         let again = Role::parse("coder", &agent.export());
         assert_eq!(again.export(), agent.export());
+        assert_eq!(again.description(), agent.description());
+        assert_eq!(again.use_tools, agent.use_tools);
+        assert_eq!(again.delegates(), agent.delegates());
+        assert_eq!(again.reasoning(), agent.reasoning());
+        assert_eq!(again.prompt(), agent.prompt());
         // Without front matter, it is only a system prompt.
         let plain = Role::parse("short", "Answer in one sentence.");
         assert_eq!(plain.prompt(), "Answer in one sentence.");
@@ -339,7 +413,7 @@ mod tests {
 
         let with_compress = Role::parse(
             "coder",
-            "---\ncompress_threshold: 0\ncompress_keep_last: 2\ncompress_merge: false\n---\nCode.\n",
+            "+++\ncompress_threshold = 0\ncompress_keep_last = 2\ncompress_merge = false\n+++\nCode.\n",
         );
         assert_eq!(with_compress.compress_threshold(), Some(0));
         assert_eq!(with_compress.compress_keep_last(), Some(2));
@@ -348,5 +422,39 @@ mod tests {
         assert_eq!(re_parsed.compress_threshold(), Some(0));
         assert_eq!(re_parsed.compress_keep_last(), Some(2));
         assert_eq!(re_parsed.compress_merge(), Some(false));
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_errors() {
+        for text in [
+            "+++\nmodel: a:b\n+++\nCode.",
+            "+++\ntools = [read]\n+++\nCode.",
+            "---\nmodel: a:b\n---\nCode.",
+        ] {
+            assert!(Role::check(text).is_err(), "{text}");
+        }
+        for text in ["Code.", "", "+++\n+++\nCode.", "Code.\n---\nmore\n---\n"] {
+            Role::check(text).unwrap();
+        }
+        assert_eq!(Role::parse("a", "+++\n+++\nCode.").prompt(), "Code.");
+    }
+
+    #[test]
+    fn a_null_in_the_reasoning_does_not_lose_the_rest() {
+        let mut agent = Role::parse("a", "Code.");
+        let reasoning = serde_json::json!({"effort": "high", "summary": null, "a": {"b": null}});
+        agent.reasoning = Some(reasoning);
+        let again = Role::parse("a", &agent.export());
+        let expected = serde_json::json!({"effort": "high", "a": {}});
+        assert_eq!(again.reasoning(), Some(&expected));
+        agent.reasoning = Some(serde_json::Value::Null);
+        assert_eq!(agent.export(), "Code.\n");
+    }
+
+    #[test]
+    fn an_empty_setting_is_as_if_it_were_not_there() {
+        let text =
+            "+++\nmodel = \"\"\ndescription = \"\"\nreasoning = \"\"\ntools = \"\"\n+++\nCode.";
+        assert_eq!(Role::parse("a", text).export(), "Code.\n");
     }
 }

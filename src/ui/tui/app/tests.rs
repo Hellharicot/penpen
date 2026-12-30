@@ -1583,3 +1583,29 @@ fn selection_highlight_skips_code_box_borders_and_padding() {
         );
     }
 }
+
+/// Such as a mistake in a configuration file, found by the thread that watches them.
+#[test]
+fn an_announcement_is_shown_in_the_pane_in_use() {
+    use crate::domain::ui_port::Kind;
+    for is_dev in [false, true] {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = is_dev;
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        let counts = |app: &mut TuiApp| {
+            [CircuitId::Design, chat].map(|circuit| {
+                let palette = crate::base::style::Palette::default();
+                let buffer = app.buffer_mut(circuit);
+                buffer.render_lines(80, 40, &palette, false, true).len()
+            })
+        };
+        let before = counts(&mut app);
+        app.apply_event(TuiEvent::Announce {
+            kind: Kind::Next,
+            text: "tui.toml is applied".into(),
+        });
+        let after = counts(&mut app);
+        assert_eq!(after[0] > before[0], is_dev);
+        assert_eq!(after[1] > before[1], !is_dev);
+    }
+}

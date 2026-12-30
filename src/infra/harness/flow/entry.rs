@@ -103,7 +103,7 @@ fn handle_existing_session(harness_dir: &Path, project: &str) -> Result<Option<B
         ensure_git_integrity(harness_dir)?;
         say!(
             Done,
-            "Resuming the harness for project `{project}` (specs.yaml already exists)."
+            "Resuming the harness for project `{project}` (specs.toml already exists)."
         );
         return Ok(Some(BootstrapOutcome::Resumed));
     }
@@ -217,7 +217,7 @@ pub fn bootstrap_dev() -> Result<BootstrapOutcome> {
         .to_string_lossy()
         .into_owned();
     let harness_dir = project_harness_dir()?;
-    if harness_dir.join("specs.yaml").exists()
+    if harness_dir.join("specs.toml").exists()
         && let Some(outcome) = handle_existing_session(&harness_dir, &project)?
     {
         return Ok(outcome);
@@ -312,7 +312,7 @@ fn resume_changed_repo(harness_dir: &Path) -> Result<()> {
 /// The total of the session goes on after a restart.
 fn restore_usage(config: &AppContext, dir: &Path) -> Result<()> {
     // A saved aggregate already includes the requests in the log: never add the two together.
-    // Logs are only a fallback for sessions created before `usage.yaml`: after rotation they may
+    // Logs are only a fallback for sessions created before `usage.json`: after rotation they may
     // be incomplete, so their request count cannot say whether they are newer than the aggregate.
     let restored = match crate::infra::harness::workspace::usage::load(dir)? {
         Some(saved) => saved,
@@ -368,10 +368,10 @@ mod tests {
                 env::temp_dir().join(format!("penpen-orphan-{choice:?}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             create_dir_all(dir.join("archive/older")).unwrap();
-            write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+            write(dir.join("specs.toml"), "next_id = 1\n").unwrap();
             let result = apply_orphan_session_choice(&dir, choice).unwrap();
             assert_eq!(result.is_some(), goes_on, "{choice:?}");
-            assert_eq!(dir.join("specs.yaml").exists(), !goes_on, "{choice:?}");
+            assert_eq!(dir.join("specs.toml").exists(), !goes_on, "{choice:?}");
             let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
             assert_eq!(
                 archives,
@@ -444,7 +444,7 @@ mod tests {
         let dir = temp_dir("malformed");
         write(
             dir.join(crate::infra::harness::workspace::usage::USAGE_FILE),
-            "requests: nope\n",
+            r#"{"requests": "nope"}"#,
         )
         .unwrap();
         let config = AppContext::default();

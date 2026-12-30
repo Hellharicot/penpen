@@ -15,7 +15,7 @@ use tokio::task::spawn_blocking;
 /// again for the next increment, but what the build started stays approved.
 pub(super) fn backlog_change(call: &ToolCall) -> Option<String> {
     let dir = project_harness_dir().ok()?;
-    let backlog = simple_state(&dir, "backlog.yaml").ok()?;
+    let backlog = simple_state(&dir, "backlog.toml").ok()?;
     let approved = backlog.status == Some(Status::Approved) || touches_started(&dir, call);
     approved
         .then(|| describe_backlog_change(&dir, call))

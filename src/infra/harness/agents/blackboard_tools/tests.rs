@@ -445,7 +445,7 @@ fn the_lead_notes_a_task_and_agents_read_its_status() {
     eval_blackboard_tool_in(&dir, "note_task", &note).unwrap();
     let out = eval_blackboard_tool_in(&dir, "read_task", &json!({"task_id": "T-2"})).unwrap();
     assert_eq!(out["task"]["lead_notes"], "use `a::b`");
-    let plan = read_to_string(dir.join("backlog.yaml")).unwrap();
+    let plan = read_to_string(dir.join("backlog.toml")).unwrap();
     assert!(!plan.contains("a::b"), "{plan}");
     let missing = json!({"task_id": "T-9", "notes": "x"});
     assert!(eval_blackboard_tool_in(&dir, "note_task", &missing).is_err());
@@ -455,10 +455,11 @@ fn the_lead_notes_a_task_and_agents_read_its_status() {
 #[test]
 fn a_plan_that_says_a_status_is_refused() {
     let dir = temp_harness_dir("plan-status");
-    let plan = "tasks:\n- id: T-1\n  title: a\n  status: done\n";
-    fs::write(dir.join("backlog.yaml"), plan).unwrap();
+    let plan = "[D-1]\ntitle = \"a\"\n\n[D-1.T-1]\ntitle = \"a\"\nstatus = \"done\"\n";
+    fs::write(dir.join("backlog.toml"), plan).unwrap();
     let err = crate::infra::harness::board::backlog::load_backlog(&dir).unwrap_err();
     assert!(format!("{err:#}").contains("status"), "{err:#}");
+    assert!(format!("{err:#}").contains("[D-1.T-1]"), "{err:#}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -471,7 +472,7 @@ fn each_agent_reads_the_version_it_works_on() {
     crate::infra::harness::board::transitions::on_lock(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         "status",
         "LOCKED",
     )
@@ -499,7 +500,7 @@ fn each_agent_reads_the_version_it_works_on() {
     crate::infra::harness::board::transitions::on_lock(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "backlog.yaml",
+        "backlog.toml",
         "status",
         "APPROVED",
     )
@@ -511,7 +512,7 @@ fn each_agent_reads_the_version_it_works_on() {
     crate::infra::harness::board::transitions::on_lock(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         "status",
         "LOCKED",
     )
@@ -935,7 +936,7 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
     crate::infra::harness::board::transitions::on_lock(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         "status",
         "LOCKED",
     )
@@ -966,7 +967,7 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
     crate::infra::harness::board::transitions::on_lock(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "backlog.yaml",
+        "backlog.toml",
         "status",
         "APPROVED",
     )
@@ -975,7 +976,7 @@ fn reading_draft_increment_template_architecture_returns_template_status_without
     crate::infra::harness::board::transitions::on_lock(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         "status",
         "LOCKED",
     )

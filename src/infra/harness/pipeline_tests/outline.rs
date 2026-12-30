@@ -197,9 +197,9 @@ async fn in_its_own_process() {
     let dir = project_harness_dir().unwrap();
     crate::infra::harness::workspace::project::keep_out_of_git(Path::new(".")).unwrap();
     fs::create_dir_all(&dir).unwrap();
-    let state = "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  \
-                 gate: APPROVED\nbacklog:\n  status: APPROVED\n";
-    fs::write(dir.join("state.yaml"), state).unwrap();
+    let state = r#"{"specs": {"status": "LOCKED", "base_branch": "main"},
+        "audit": {"verdict": "GO", "gate": "APPROVED"}, "backlog": {"status": "APPROVED"}}"#;
+    fs::write(dir.join("state.json"), state).unwrap();
     let tasks = json!([
         {"id": "T-1", "title": "t", "oracle": "git grep new a.txt"},
         {"id": "T-2", "title": "t", "oracle": "git grep new b.txt"},

@@ -163,7 +163,7 @@ pub(super) async fn final_review(
     }
 }
 
-/// Each deliverable is finished. With `merge_after: deliverable`, each one was merged too,
+/// Each deliverable is finished. With `merge_after = "deliverable"`, each one was merged too,
 /// so there is no final review.
 pub(super) fn finish_deliverables(config: &AppContext) -> Result<()> {
     if config.settings.harness.read().merges_each() {

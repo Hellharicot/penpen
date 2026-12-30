@@ -11,7 +11,7 @@ use std::time::Duration;
 
 pub const WEB_SEARCH: &str = "web_search";
 /// Until a provider is known.
-const DECLARATION: &str = include_str!("../../../../assets/harness/tools/web_search.yaml");
+const DECLARATION: &str = include_str!("../../../../assets/harness/tools/web_search.toml");
 const DEFAULT_RESULTS: i64 = 5;
 const MAX_RESULTS: i64 = 20;
 const TIMEOUT: Duration = Duration::from_secs(120);

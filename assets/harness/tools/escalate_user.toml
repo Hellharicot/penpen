@@ -1,0 +1,14 @@
+name = "escalate_user"
+description = "Asks the user a blocking question and waits for the answer."
+
+[parameters]
+type = "object"
+required = ["message", "question"]
+
+[parameters.properties.message]
+type = "string"
+description = "Escalation message shown to the user."
+
+[parameters.properties.question]
+type = "string"
+description = "Precise question put to the user."

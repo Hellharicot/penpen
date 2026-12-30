@@ -105,8 +105,8 @@ mod tests {
     use serde_json::{Value, json};
 
     fn read(arguments: Value) -> Result<Value, String> {
-        let declaration = include_str!("../../../../assets/search/tavily.yaml");
-        let declaration: FunctionDeclaration = serde_yaml_ng::from_str(declaration).unwrap();
+        let declaration = include_str!("../../../../assets/search/tavily.toml");
+        let declaration = FunctionDeclaration::parse(declaration).unwrap();
         let arguments = read_arguments(&declaration, &arguments).map_err(|v| v.to_string())?;
         check_dates(&arguments).map_err(|v| v.to_string())?;
         Ok(Value::Object(arguments))

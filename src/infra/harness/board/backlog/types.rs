@@ -3,7 +3,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
 
-pub const BACKLOG_FILE: &str = "backlog.yaml";
+pub const BACKLOG_FILE: &str = "backlog.toml";
 
 /// A task covering more objectives is a catch-all, and does not count as coverage.
 pub const MAX_COVERS_PER_TASK: usize = 5;
@@ -21,7 +21,7 @@ pub struct Deliverable {
     pub increment: String,
     #[serde(default)]
     pub description: String,
-    /// `OBJ-x` objectives of `specs.yaml` that it delivers.
+    /// `OBJ-x` objectives of `specs.toml` that it delivers.
     #[serde(default)]
     pub covers: Vec<String>,
     /// Objectives that its increment removed from the specs, while an earlier deliverable
@@ -174,13 +174,6 @@ impl BacklogTask {
     pub fn status(&self) -> TaskStatus {
         self.run.status
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Backlog {
-    #[serde(default)]
-    pub(super) deliverables: Vec<Deliverable>,
 }
 
 #[derive(Debug, Default)]

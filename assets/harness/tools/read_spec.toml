@@ -1,0 +1,10 @@
+name = "read_spec"
+description = "Reads one OBJ-<n> objective from specs.toml (the harness's machine-readable source of truth). Fails if the ID is unknown."
+
+[parameters]
+type = "object"
+required = ["id"]
+
+[parameters.properties.id]
+type = "string"
+description = "Identifier of the objective to read (format OBJ-<n>)."

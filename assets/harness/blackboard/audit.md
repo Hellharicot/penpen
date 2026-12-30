@@ -1,4 +1,4 @@
-# Feasibility Audit: [Title taken from specs.yaml]
+# Feasibility Audit: [Title taken from specs.toml]
 
 ## 1. Verdict & Summary
 
@@ -17,7 +17,7 @@ Strictly factual map provided by `PenSearch` (`file:line`):
 - **Existing interfaces / contracts**:
   - [Signatures of functions, traits, structs or endpoints that will be affected]
 
-## 3. Analysis per Objective (`specs.yaml`)
+## 3. Analysis per Objective (`specs.toml`)
 
 - **OBJ-1**: `FEASIBLE` | `BLOCKED` | `RISKY`
   - *Finding*: [What already exists vs what is missing in the repository]

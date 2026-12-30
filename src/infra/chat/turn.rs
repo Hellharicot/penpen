@@ -45,7 +45,7 @@ pub const ANSWER_CUT: &str = "The answer is incomplete: the model reached its li
 pub async fn chat_completions(client: &dyn Client, input: &Input) -> Result<ChatCompletionsOutput> {
     #[cfg(test)]
     if input.context().settings.run.read().echo {
-        let content = serde_yaml_ng::to_string(&input.build_messages()?)?;
+        let content = serde_json::to_string_pretty(&input.build_messages()?)?;
         return Ok(ChatCompletionsOutput::new(&content));
     }
     let data = input.prepare_completion_data(client.model(), false)?;

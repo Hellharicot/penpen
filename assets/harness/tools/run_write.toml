@@ -1,0 +1,14 @@
+name = "run_write"
+description = "Runs any other shell command, such as one that installs a dependency or generates files. The user is asked every time. To change files, use edit_file, write_file, move_file and delete_file. For what only reads or checks, use run_read and run_oracle."
+
+[parameters]
+type = "object"
+required = ["command"]
+
+[parameters.properties.command]
+type = "string"
+description = "Command to run once the user allows it (e.g. cargo add serde)."
+
+[parameters.properties.timeout_secs]
+type = "integer"
+description = "Timeout in seconds, capped by the user's configuration."

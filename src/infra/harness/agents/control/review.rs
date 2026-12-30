@@ -266,7 +266,7 @@ pub fn finish_deliverable_review(
     validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
     let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
     let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
-        bail!("Deliverable `{id}` not found in `backlog.yaml`");
+        bail!("Deliverable `{id}` not found in `backlog.toml`");
     };
     for defect in defects {
         if defect.finding.is_empty() {

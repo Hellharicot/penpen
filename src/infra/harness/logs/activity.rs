@@ -31,7 +31,7 @@ static SUBJECT: Mutex<[String; crate::infra::harness::lane::Lane::COUNT]> =
     Mutex::new([String::new(), String::new(), String::new()]);
 
 /// The active phase of each lane, so design (`Phase 1`), plan (`Phase 2..3`), and build
-/// (`Phase 4..5`) do not stamp each other's rows with another lane's phase from `state.yaml`.
+/// (`Phase 4..5`) do not stamp each other's rows with another lane's phase from `state.json`.
 static PHASE: Mutex<
     [Option<crate::infra::harness::board::state::Phase>; crate::infra::harness::lane::Lane::COUNT],
 > = Mutex::new([None, None, None]);

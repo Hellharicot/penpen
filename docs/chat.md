@@ -2,7 +2,7 @@
 
 In CHAT mode, PenPen runs in a full-screen terminal UI: you talk with a model, or with an agent, which can use tools on your machine when you allow them. It suits questions and small tasks. For a whole feature, see [CODE Mode](code-mode.md).
 
-The input box completes commands, paths and models with Tab, persists input history in `~/.config/penpen/history.txt`, grows across multiple lines (`Alt+Enter`), opens in `$EDITOR` (`Ctrl+O`), and supports emacs or vi keybindings (`tui.keybindings` in `config.yaml`).
+The input box completes commands, paths and models with Tab, persists input history in `~/.config/penpen/history.txt`, grows across multiple lines (`Alt+Enter`), opens in `$EDITOR` (`Ctrl+O`), and supports emacs or vi keybindings (`keybindings` in `tui.toml`).
 
 ## Commands
 
@@ -54,7 +54,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 
 `:file src/` goes with your next message, and `:file src/ -- explain` is sent at once. Tab completes the paths.
 
-From a directory, PenPen takes the text files of your project: not those that are hidden, such as `.git` and `.env`, nor those ignored by `.gitignore` or `.ignore`, such as `target/`. Images are only taken by name or extension. What you name is always loaded, even if it is ignored. PDF and Word files are read with the programs in `files.loaders` of `config.yaml`.
+From a directory, PenPen takes the text files of your project: not those that are hidden, such as `.git` and `.env`, nor those ignored by `.gitignore` or `.ignore`, such as `target/`. Images are only taken by name or extension. What you name is always loaded, even if it is ignored. PDF and Word files are read with the programs in the `[loaders]` of `tools.toml`.
 
 ## Sessions
 
@@ -88,17 +88,17 @@ Start one with `penpen -a coder`, or `:agent coder` in the TUI. `:agent coder fi
 
 ### Your Own Agents
 
-An agent is a Markdown file in `~/.config/penpen/agents/`, such as `terse.md`. Its front matter holds the settings, all optional, and the rest is its system prompt:
+An agent is a Markdown file in `~/.config/penpen/agents/`, such as `terse.md`. Its settings, all optional, are in TOML between two lines of `+++`, and the rest is its system prompt:
 
 ```markdown
----
-description: Answers in one sentence
-model: mistral:mistral-small-latest
-temperature: 0.2
-reasoning: low
-tools: read, web_search
-delegates: [researcher]
----
++++
+description = "Answers in one sentence"
+model = "mistral:mistral-small-latest"
+temperature = 0.2
+reasoning = "low"
+tools = ["read", "web_search"]
+delegates = ["PenWeb"]
++++
 Answer in one sentence. Give the command or the code, then stop.
 ```
 
@@ -120,7 +120,7 @@ An agent that lists others in `delegates` gets the `delegate` tool. The agent it
 - `reasoning`: an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. The provider decides which efforts a model accepts.
 - `tools`: the tools of the conversation, `all`, or a list of toolkits and tools
 
-Everything else is in `config.yaml`: `:config` opens it, and PenPen applies what you change as soon as you save it.
+Everything else is in the [configuration files](configuration.md): `:config` opens `config.toml`, `:config tui` opens `tui.toml`, and so on. PenPen applies what you change as soon as you save it.
 
 ## What It Costs: `:stats`
 
@@ -134,29 +134,29 @@ Cached tokens are a part of the input. The cost says when it is estimated, or mi
 
 ## Look and Status
 
-PenPen renders the Markdown of replies: headings, *italics*, **bold**, ~~strikethrough~~, `code`, links, lists, quotes, tables, and code blocks highlighted in their language. Long lines wrap at the width of the terminal, under the text of their item or quote, and a table too wide narrows its columns and wraps its cells. Code keeps its lines, so that it can be copied, unless `tui.wrap_code` is set. `tui.wrap` takes a width, or `no`, and `tui.highlight: false` keeps the layout without colors.
+PenPen renders the Markdown of replies: headings, *italics*, **bold**, ~~strikethrough~~, `code`, links, lists, quotes, tables, and code blocks highlighted in their language. Long lines wrap at the width of the terminal, under the text of their item or quote, and a table too wide narrows its columns and wraps its cells. Code keeps its lines, so that it can be copied, unless `tui.wrap_code` is set. `tui.wrap` takes a width, or `no`, and `tui.highlight = false` keeps the layout without colors.
 
-It uses the 16 colors of your terminal, so it takes the look of your terminal's theme, whatever it is. To change one, set it in the `colors` section of `config.yaml`, in the group of where it shows: `reply` for the Markdown of replies, `code` for code blocks, `notes` for what PenPen says around them, and `ui` for TUI borders, user message bubbles, and code block backgrounds (`code_bg` defaults to `auto`, derived via OSC 11 from your terminal background). [config.example.yaml](../config.example.yaml) lists every entry with what it colors. A color is `default`, `auto`, a terminal color such as `bright_blue`, or a hex value such as `'#7aa2f7'`. `NO_COLOR` turns colors off.
+It uses the 16 colors of your terminal, so it takes the look of your terminal's theme, whatever it is. To change one, set it in the `colors` of `tui.toml`, in the group of where it shows: `reply` for the Markdown of replies, `code` for code blocks, `notes` for what PenPen says around them, and `ui` for TUI borders, user message bubbles, and code block backgrounds (`code_bg` defaults to `auto`, derived via OSC 11 from your terminal background). [tui.toml](../config/tui.toml) lists every entry with what it colors. A color is `default`, `auto`, a terminal color such as `bright_blue`, or a hex value such as `"#7aa2f7"`. `NO_COLOR` turns colors off.
 
-```yaml
-colors:
-  reply:
-    heading: '#7aa2f7'            # # Titles
-  code:
-    comment: bright_black         # // Comments
+```toml
+[colors.reply]
+heading = "#7aa2f7"               # # Titles
+
+[colors.code]
+comment = "bright_black"          # // Comments
 ```
 
 Above the input, a status line shows the segments of `tui.status`, in order. Each segment has its fields, and the colors of its background and text:
 
-```yaml
-tui:
-  status:
-    - fields: [mode]
-    - fields: [model, reasoning, agent, session]
-    - fields: [tokens, cost]      # No background: plain text, on the metrics bar
+```toml
+status = [
+  { fields = ["mode"] },
+  { fields = ["model", "reasoning", "agent", "session"] },
+  { fields = ["tokens", "cost"] },  # No background: plain text, on the metrics bar
+]
 ```
 
-The fields are `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached`, `cost` (and optional `penpen`). With `tui.status_style: blocks`, the default, `mode` stands on an inverted block tinted by the active auto-approval mode, the remaining context fields share an auto-tinted background with auto-colored separators, and metrics appear below the input:
+The fields are `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached`, `cost` (and optional `penpen`). With `tui.status_style = "blocks"`, the default, `mode` stands on an inverted block tinted by the active auto-approval mode, the remaining context fields share an auto-tinted background with auto-colored separators, and metrics appear below the input:
 
 ```
 ╭─ ░▒▓ CHAT ▓▒░ mistral-small-latest · coder · work ▓▒░
@@ -165,4 +165,4 @@ The fields are `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `toke
 
 `plain` puts them on one line, each in the color of its background.
 
-`penpen` is the mascot, living next to the input box. Its eye shows how the last turn went (`^` done, `@` waiting for you, `x` error), it paces with a thought bubble while a model works, hops in celebration when a reply finishes, sips steaming coffee or dozes off (`(zZz)`) when you stay idle, and occasionally pops a comic-book speech bubble above its head (`tui.mascot_speech_chance`, 0–100, default 5). `tui.mascot: false` turns it off.
+`penpen` is the mascot, living next to the input box. Its eye shows how the last turn went (`^` done, `@` waiting for you, `x` error), it paces with a thought bubble while a model works, hops in celebration when a reply finishes, sips steaming coffee or dozes off (`(zZz)`) when you stay idle, and occasionally pops a comic-book speech bubble above its head (`tui.mascot_speech_chance`, 0–100, default 5). `tui.mascot = false` turns it off.

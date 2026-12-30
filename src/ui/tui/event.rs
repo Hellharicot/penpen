@@ -2,7 +2,7 @@
 use crate::base::style::Line;
 use crate::domain::config::settings::CodePane;
 use crate::domain::harness::lane::Lane;
-use crate::domain::ui_port::{Message, Pick};
+use crate::domain::ui_port::{Kind, Message, Pick};
 
 use std::sync::mpsc::{Receiver, SyncSender};
 
@@ -275,6 +275,11 @@ pub enum TuiEvent {
     /// Switches the active CHAT mode tab.
     SelectChatTab {
         id: ChatTabId,
+    },
+    /// A message from the background, for the pane the user looks at.
+    Announce {
+        kind: Kind,
+        text: String,
     },
     /// Displays a transient notice in the status bar.
     Notice(String),

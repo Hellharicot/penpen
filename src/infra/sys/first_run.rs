@@ -2,6 +2,7 @@
 use super::model_picker::{Candidate, activate_models, choose_models};
 use crate::base::{IS_STDOUT_TERMINAL, ensure_parent_exists};
 use crate::domain::config::providers::ProviderEntry;
+use crate::domain::config::store::ConfigPart;
 use crate::domain::ui_port::{self as ui, say, show};
 use crate::infra::client::{
     API_KEY, list_client_types, list_models, providers_with_key, setup_prompts,
@@ -37,7 +38,7 @@ pub async fn ensure_clients() -> Result<()> {
 fn ask_client() -> Result<ProviderEntry> {
     say!(
         Dim,
-        "For another server with OpenAI's API, see clients.example.yaml"
+        "For another server with OpenAI's API, see config/clients.toml in PenPen's repository"
     );
     let kinds = list_client_types();
     let options: Vec<String> = kinds.iter().map(|v| v.to_string()).collect();
@@ -72,7 +73,7 @@ fn ask(label: &str, help: Option<&str>) -> Result<String> {
     answer.with_context(|| format!("`{label}` is required"))
 }
 
-/// Writes it in a new `config.yaml`. One that exists already is for the user to change.
+/// Writes it in a new `config.toml`. One that exists already is for the user to change.
 fn choose_chat_model() -> Result<()> {
     let (settings, _) = load_settings()?;
     let models = list_models(&settings.providers.read());
@@ -84,7 +85,7 @@ fn choose_chat_model() -> Result<()> {
     if active.is_empty() {
         bail!("No active model to chat with: run `penpen --sync-models`");
     }
-    let path = paths::config_file();
+    let path = paths::part_file(ConfigPart::Config);
     if path.exists() {
         return Ok(());
     }
@@ -94,9 +95,9 @@ fn choose_chat_model() -> Result<()> {
     let model = active[index].clone();
     ensure_parent_exists(&path)?;
     let config = format!(
-        "# All the settings: https://github.com/hellharicot/penpen/blob/main/config.example.yaml\n\
-         models:\n  chat: {}",
-        serde_yaml_ng::to_string(&model)?
+        "# All the settings: https://github.com/hellharicot/penpen/tree/main/config\n\n\
+         [models]\nchat = {}\n",
+        toml_edit::Value::from(model)
     );
     std::fs::write(&path, config)
         .with_context(|| format!("Failed to write '{}'", path.display()))?;

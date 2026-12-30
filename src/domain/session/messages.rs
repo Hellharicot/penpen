@@ -490,10 +490,10 @@ mod tests {
         );
         assert!(!session.dirty());
 
-        // YAML round-trip preserves prompt_date without injecting message text.
-        let yaml = serde_yaml_ng::to_string(&session).unwrap();
-        assert!(yaml.contains("prompt_date: 2026-12-21"));
-        let loaded: Session = serde_yaml_ng::from_str(&yaml).unwrap();
+        // A round-trip preserves prompt_date without injecting message text.
+        let saved = serde_json::to_string(&session).unwrap();
+        assert!(saved.contains(r#""prompt_date":"2026-12-21""#));
+        let loaded: Session = serde_json::from_str(&saved).unwrap();
         assert_eq!(loaded.prompt_date().as_deref(), Some("2026-12-21"));
         assert!(!loaded.dirty());
 

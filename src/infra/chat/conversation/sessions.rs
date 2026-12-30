@@ -41,8 +41,8 @@ impl Conversation {
 
     pub fn session_file(&self, name: &str) -> PathBuf {
         match name.split_once("/") {
-            Some((dir, name)) => self.sessions_dir().join(dir).join(format!("{name}.yaml")),
-            None => self.sessions_dir().join(format!("{name}.yaml")),
+            Some((dir, name)) => self.sessions_dir().join(dir).join(format!("{name}.json")),
+            None => self.sessions_dir().join(format!("{name}.json")),
         }
     }
 
@@ -369,9 +369,9 @@ mod tests {
             plan.session_plan.as_ref().map(|p| p.action),
             Some(QuitAction::Save(_))
         ));
-        assert!(!dir.join("alpha.yaml").exists());
+        assert!(!dir.join("alpha.json").exists());
         config.commit_conversation_quit(plan).unwrap();
-        assert!(dir.join("alpha.yaml").exists());
+        assert!(dir.join("alpha.json").exists());
         assert!(config.session.is_none());
         fs::remove_dir_all(dir).ok();
     }
@@ -453,7 +453,7 @@ mod tests {
             result = Some(config.commit_conversation_quit(plan));
         });
         result.unwrap().unwrap();
-        assert!(dir.join("alpha.yaml").is_file());
+        assert!(dir.join("alpha.json").is_file());
         assert!(config.session.is_none());
         assert!(config.tool_registry.read().active_toolkits.is_empty());
         fs::remove_dir_all(dir).ok();
@@ -627,10 +627,10 @@ mod tests {
     fn sessions_in_folders_are_listed() {
         let dir = std::env::temp_dir().join(format!("penpen-sessions-{}", std::process::id()));
         for file in [
-            "b.yaml",
-            "a.yaml",
-            "lead/plan.yaml",
-            "_/20260101.yaml",
+            "b.json",
+            "a.json",
+            "lead/plan.json",
+            "_/20260101.json",
             "lead/notes.md",
         ] {
             let path = dir.join(file);

@@ -34,7 +34,7 @@ pub struct SetupPrompt {
 
 /// Where requests go and how they are authorized, plus the formats spoken there.
 pub trait Provider: Send + Sync {
-    /// The `type` in `clients.yaml`.
+    /// The `type` in `clients.toml`.
     fn kind(&self) -> &'static str;
 
     fn setup_prompts(&self) -> &'static [SetupPrompt];

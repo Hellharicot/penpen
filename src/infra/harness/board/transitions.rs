@@ -26,15 +26,15 @@ pub fn update_state_typed(
     Ok(())
 }
 
-/// Called whenever a lock of `state.yaml` changes: the increment follows the design.
+/// Called whenever a lock of `state.json` changes: the increment follows the design.
 pub fn on_lock(actor: &Actor, dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
     match (file, key, value) {
-        ("specs.yaml", "status", "LOCKED") => lock_specs(dir).map(|_| ()),
+        ("specs.toml", "status", "LOCKED") => lock_specs(dir).map(|_| ()),
         ("audit.md", "gate", "APPROVED") => increments::keep(actor, dir, "audit.md"),
         ("architecture.md", "status", "APPROVED") => {
             increments::keep(actor, dir, "architecture.md")
         }
-        ("backlog.yaml", "status", "APPROVED") => increments::mark_planned(actor, dir),
+        ("backlog.toml", "status", "APPROVED") => increments::mark_planned(actor, dir),
         _ => Ok(()),
     }
 }

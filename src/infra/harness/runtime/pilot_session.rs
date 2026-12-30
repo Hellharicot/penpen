@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 fn pilot_session_path(project_dir: &Path, phase: &str) -> PathBuf {
     project_dir
         .join("pilot_sessions")
-        .join(format!("{phase}.yaml"))
+        .join(format!("{phase}.json"))
 }
 
 pub fn load_pilot_session(project_dir: &Path, phase: &str) -> Option<Session> {
     let path = pilot_session_path(project_dir, phase);
     let content = read_to_string(&path).ok()?;
-    serde_yaml_ng::from_str(&content).ok()
+    serde_json::from_str(&content).ok()
 }
 
 pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) -> Result<()> {
@@ -25,7 +25,7 @@ pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) ->
     if let Some(parent) = path.parent() {
         create_dir_all(parent).with_context(|| format!("Unable to create {}", parent.display()))?;
     }
-    let content = serde_yaml_ng::to_string(session)
+    let content = serde_json::to_string_pretty(session)
         .with_context(|| format!("Unable to serialize pilot session for phase {phase}"))?;
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
@@ -43,13 +43,13 @@ pub fn subagent_session_path(project_dir: &Path, phase: &str, role: &str) -> Pat
     project_dir
         .join("pilot_sessions")
         .join(phase)
-        .join(format!("{role}.yaml"))
+        .join(format!("{role}.json"))
 }
 
 pub fn load_subagent_session(project_dir: &Path, phase: &str, role: &str) -> Option<Session> {
     let path = subagent_session_path(project_dir, phase, role);
     let content = read_to_string(&path).ok()?;
-    serde_yaml_ng::from_str(&content).ok()
+    serde_json::from_str(&content).ok()
 }
 
 pub fn save_subagent_session(
@@ -62,7 +62,7 @@ pub fn save_subagent_session(
     if let Some(parent) = path.parent() {
         create_dir_all(parent).with_context(|| format!("Unable to create {}", parent.display()))?;
     }
-    let content = serde_yaml_ng::to_string(session)
+    let content = serde_json::to_string_pretty(session)
         .with_context(|| format!("Unable to serialize subagent session for role {role}"))?;
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
@@ -106,8 +106,8 @@ mod tests {
         save_pilot_session(&dir, phase, &session).unwrap();
         assert!(pilot_session_path(&dir, phase).exists());
         let loaded = load_pilot_session(&dir, phase).expect("session should load");
-        let original = serde_yaml_ng::to_string(&session).unwrap();
-        let reloaded = serde_yaml_ng::to_string(&loaded).unwrap();
+        let original = serde_json::to_string_pretty(&session).unwrap();
+        let reloaded = serde_json::to_string_pretty(&loaded).unwrap();
         assert_eq!(original, reloaded);
 
         delete_pilot_session(&dir, phase).unwrap();

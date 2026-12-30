@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **YAML is gone.** What you read or change is now TOML, and what only PenPen reads is JSON. Nothing written by an older version is read: see the migration notes.
+- The configuration is five files in `~/.config/penpen/`: `config.toml`, `clients.toml`, `tools.toml`, `tui.toml` and `code.toml`. `:config <file>` opens one.
+- Each file is reloaded alone. Changing one no longer resets what you set while PenPen runs, and a mistake in one does not hold up the others.
+- In `clients.toml`, the active models are a list, apart from their settings. Turning a model off keeps its settings.
+- `specs.toml` and `backlog.toml` have a table for each objective, deliverable and task, named by its id.
+- The settings of an agent file are in TOML, between two lines of `+++`. An agent whose settings cannot be read is an error: it used to start without its model and tools.
+
+### Fixed
+
+- A mistake in a configuration file is shown in the pane you look at, with its line. In CHAT mode, it was only in the log.
+
+### Migration notes
+
+- Finish or close the run of CODE mode before you update. Its documents, its archives and your saved sessions are not read by this version.
+- Write your settings in the new files, from those in [`config/`](config/). The trusted commands, `read_dotfiles`, `oracle_timeout_secs`, `max_command_length` and the language servers moved from `code` to `tools.toml`, as did `search` and `files.loaders`. `colors` moved to `tui.toml`.
+- `null` is no longer a value: leave the setting out, or empty. `models.code = ""` uses the model to chat with.
+- `PENPEN_CONFIG_FILE` is gone: `PENPEN_CONFIG_DIR` moves all the files.
+
 ## 0.2.0 - 2026-12-25
 
 ### Added

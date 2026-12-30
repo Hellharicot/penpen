@@ -131,7 +131,7 @@ fn locate(deliverables: &[Deliverable], task_id: &str) -> Result<(usize, usize)>
             return Ok((d, t));
         }
     }
-    bail!("Task `{task_id}` not found in `backlog.yaml`")
+    bail!("Task `{task_id}` not found in `backlog.toml`")
 }
 
 /// Updates a pending, unstarted task and returns the names of the fields that actually changed.

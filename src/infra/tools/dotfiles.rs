@@ -31,7 +31,7 @@ const GREP: [&str; 4] = [
     "--exclude-dir=.[!./]*",
 ];
 /// In an argument of Git, whether it names PenPen's private `.penpen` folder (even in an older
-/// revision such as `HEAD~1:.penpen/harness/state.yaml`).
+/// revision such as `HEAD~1:.penpen/harness/state.json`).
 pub fn is_private_git_arg(arg: &str) -> bool {
     let is_option = arg.starts_with('-') && !arg.starts_with("-L");
     let path = arg.rsplit([':', ')']).next().unwrap_or_default();
@@ -41,7 +41,7 @@ pub fn is_private_git_arg(arg: &str) -> bool {
             .any(|v| v.eq_ignore_ascii_case(crate::base::PRIVATE_FOLDER))
 }
 
-/// For the diffs of Git when only `.penpen` must stay excluded (`read_dotfiles: true`).
+/// For the diffs of Git when only `.penpen` must stay excluded (`read_dotfiles = true`).
 pub const PRIVATE_GIT: [&str; 4] = [
     ":(top,exclude,glob)**/.penpen",
     ":(top,exclude,glob)**/.penpen/**",

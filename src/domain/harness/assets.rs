@@ -10,19 +10,19 @@ macro_rules! harness_asset {
     };
 }
 
-harness_asset!(AGENT_CARD_AUDITOR, "agents/PenCheck/agent_card.yaml");
-harness_asset!(AGENT_CARD_BACKLOGGER, "agents/PenScribe/agent_card.yaml");
-harness_asset!(AGENT_CARD_DEV, "agents/PenDev/agent_card.yaml");
-harness_asset!(AGENT_CARD_EXPLORER, "agents/PenSearch/agent_card.yaml");
-harness_asset!(AGENT_CARD_FIXER, "agents/PenFix/agent_card.yaml");
-harness_asset!(AGENT_CARD_LEAD, "agents/PenBuild/agent_card.yaml");
-harness_asset!(AGENT_CARD_OUTLINER, "agents/PenTrace/agent_card.yaml");
-harness_asset!(AGENT_CARD_PLANNER, "agents/PenPlan/agent_card.yaml");
-harness_asset!(AGENT_CARD_REVIEWER, "agents/PenCare/agent_card.yaml");
-harness_asset!(AGENT_CARD_SPECIFIER, "agents/PenSpecs/agent_card.yaml");
-harness_asset!(AGENT_CARD_TAGGER, "agents/PenTag/agent_card.yaml");
-harness_asset!(AGENT_CARD_TESTER, "agents/PenTest/agent_card.yaml");
-harness_asset!(AGENT_CARD_TRIMMER, "agents/PenTrim/agent_card.yaml");
+harness_asset!(AGENT_CARD_AUDITOR, "agents/PenCheck/agent_card.md");
+harness_asset!(AGENT_CARD_BACKLOGGER, "agents/PenScribe/agent_card.md");
+harness_asset!(AGENT_CARD_DEV, "agents/PenDev/agent_card.md");
+harness_asset!(AGENT_CARD_EXPLORER, "agents/PenSearch/agent_card.md");
+harness_asset!(AGENT_CARD_FIXER, "agents/PenFix/agent_card.md");
+harness_asset!(AGENT_CARD_LEAD, "agents/PenBuild/agent_card.md");
+harness_asset!(AGENT_CARD_OUTLINER, "agents/PenTrace/agent_card.md");
+harness_asset!(AGENT_CARD_PLANNER, "agents/PenPlan/agent_card.md");
+harness_asset!(AGENT_CARD_REVIEWER, "agents/PenCare/agent_card.md");
+harness_asset!(AGENT_CARD_SPECIFIER, "agents/PenSpecs/agent_card.md");
+harness_asset!(AGENT_CARD_TAGGER, "agents/PenTag/agent_card.md");
+harness_asset!(AGENT_CARD_TESTER, "agents/PenTest/agent_card.md");
+harness_asset!(AGENT_CARD_TRIMMER, "agents/PenTrim/agent_card.md");
 
 harness_asset!(MESSAGES_AUDITOR, "agents/PenCheck/messages.md");
 harness_asset!(MESSAGES_BACKLOGGER, "agents/PenScribe/messages.md");
@@ -142,69 +142,69 @@ pub const HARNESS_TOOLS: [&str; 63] = [
     "read_execution",
 ];
 
-harness_asset!(TOOL_READ_ARCHITECTURE, "tools/read_architecture.yaml");
-harness_asset!(TOOL_READ_TASKS, "tools/read_tasks.yaml");
-harness_asset!(TOOL_READ_DELIVERABLE, "tools/read_deliverable.yaml");
-harness_asset!(TOOL_READ_SPEC, "tools/read_spec.yaml");
-harness_asset!(TOOL_READ_SPECS, "tools/read_specs.yaml");
-harness_asset!(TOOL_ADD_SPEC, "tools/add_spec.yaml");
-harness_asset!(TOOL_ADD_SPECS, "tools/add_specs.yaml");
-harness_asset!(TOOL_UPDATE_SPEC, "tools/update_spec.yaml");
-harness_asset!(TOOL_REMOVE_SPEC, "tools/remove_spec.yaml");
-harness_asset!(TOOL_READ_AUDIT, "tools/read_audit.yaml");
-harness_asset!(TOOL_READ_REVIEW, "tools/read_review.yaml");
-harness_asset!(TOOL_READ_EXPLORATION, "tools/read_exploration.yaml");
-harness_asset!(TOOL_READ_TRACE, "tools/read_trace.yaml");
-harness_asset!(TOOL_READ_FIX, "tools/read_fix.yaml");
-harness_asset!(TOOL_WRITE_ARCHITECTURE, "tools/write_architecture.yaml");
-harness_asset!(TOOL_WRITE_AUDIT, "tools/write_audit.yaml");
-harness_asset!(TOOL_WRITE_REVIEW, "tools/write_review.yaml");
-harness_asset!(TOOL_WRITE_EXPLORATION, "tools/write_exploration.yaml");
-harness_asset!(TOOL_WRITE_FIX, "tools/write_fix.yaml");
-harness_asset!(TOOL_ASK_EXPLORER, "tools/ask_pensearch.yaml");
-harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_penscribe.yaml");
-harness_asset!(TOOL_ASK_TESTER, "tools/ask_pentest.yaml");
-harness_asset!(TOOL_DISPATCH_FIXER, "tools/dispatch_penfix.yaml");
-harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_pendev.yaml");
-harness_asset!(TOOL_FINISH_SPECS, "tools/finish_specs.yaml");
-harness_asset!(TOOL_FINISH_AUDIT, "tools/finish_audit.yaml");
-harness_asset!(TOOL_FINISH_EXECUTION, "tools/finish_execution.yaml");
-harness_asset!(TOOL_FINISH_REVIEW, "tools/finish_review.yaml");
-harness_asset!(TOOL_REPORT_TASK, "tools/report_task.yaml");
-harness_asset!(TOOL_ESCALATE_USER, "tools/escalate_user.yaml");
-harness_asset!(TOOL_REQUEST_INFO, "tools/request_info.yaml");
-harness_asset!(TOOL_FINISH_ARCHITECTURE, "tools/finish_architecture.yaml");
-harness_asset!(TOOL_READ_TASK, "tools/read_task.yaml");
-harness_asset!(TOOL_ADD_TASK, "tools/add_task.yaml");
-harness_asset!(TOOL_UPDATE_TASK, "tools/update_task.yaml");
-harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.yaml");
-harness_asset!(TOOL_NOTE_TASK, "tools/note_task.yaml");
-harness_asset!(TOOL_ADD_DELIVERABLE, "tools/add_deliverable.yaml");
-harness_asset!(TOOL_UPDATE_DELIVERABLE, "tools/update_deliverable.yaml");
-harness_asset!(TOOL_REMOVE_DELIVERABLE, "tools/remove_deliverable.yaml");
-harness_asset!(TOOL_READ_INBOX, "tools/read_inbox.yaml");
-harness_asset!(TOOL_RESOLVE_GAP, "tools/resolve_gap.yaml");
-harness_asset!(TOOL_READ_INCREMENT, "tools/read_increment.yaml");
-harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
-harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
-harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
-harness_asset!(TOOL_EDIT_FILE, "tools/edit_file.yaml");
-harness_asset!(TOOL_WRITE_FILE, "tools/write_file.yaml");
-harness_asset!(TOOL_MOVE_FILE, "tools/move_file.yaml");
-harness_asset!(TOOL_DELETE_FILE, "tools/delete_file.yaml");
-harness_asset!(TOOL_OUTLINE_FILE, "tools/outline_file.yaml");
-harness_asset!(TOOL_FIND_SYMBOL, "tools/find_symbol.yaml");
-harness_asset!(TOOL_FIND_REFERENCES, "tools/find_references.yaml");
-harness_asset!(TOOL_TRACE_CALLS, "tools/trace_calls.yaml");
-harness_asset!(TOOL_RENAME_SYMBOL, "tools/rename_symbol.yaml");
-harness_asset!(TOOL_WRITE_OUTLINE, "tools/write_outline.yaml");
-harness_asset!(TOOL_GET_GIT_DIFF, "tools/get_git_diff.yaml");
-harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
-harness_asset!(TOOL_WEB_FETCH, "tools/web_fetch.yaml");
-harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.yaml");
-harness_asset!(TOOL_RELEASE_DELIVERABLE, "tools/release_deliverable.yaml");
-harness_asset!(TOOL_ROUTE_TASK, "tools/route_task.yaml");
-harness_asset!(TOOL_READ_EXECUTION, "tools/read_execution.yaml");
+harness_asset!(TOOL_READ_ARCHITECTURE, "tools/read_architecture.toml");
+harness_asset!(TOOL_READ_TASKS, "tools/read_tasks.toml");
+harness_asset!(TOOL_READ_DELIVERABLE, "tools/read_deliverable.toml");
+harness_asset!(TOOL_READ_SPEC, "tools/read_spec.toml");
+harness_asset!(TOOL_READ_SPECS, "tools/read_specs.toml");
+harness_asset!(TOOL_ADD_SPEC, "tools/add_spec.toml");
+harness_asset!(TOOL_ADD_SPECS, "tools/add_specs.toml");
+harness_asset!(TOOL_UPDATE_SPEC, "tools/update_spec.toml");
+harness_asset!(TOOL_REMOVE_SPEC, "tools/remove_spec.toml");
+harness_asset!(TOOL_READ_AUDIT, "tools/read_audit.toml");
+harness_asset!(TOOL_READ_REVIEW, "tools/read_review.toml");
+harness_asset!(TOOL_READ_EXPLORATION, "tools/read_exploration.toml");
+harness_asset!(TOOL_READ_TRACE, "tools/read_trace.toml");
+harness_asset!(TOOL_READ_FIX, "tools/read_fix.toml");
+harness_asset!(TOOL_WRITE_ARCHITECTURE, "tools/write_architecture.toml");
+harness_asset!(TOOL_WRITE_AUDIT, "tools/write_audit.toml");
+harness_asset!(TOOL_WRITE_REVIEW, "tools/write_review.toml");
+harness_asset!(TOOL_WRITE_EXPLORATION, "tools/write_exploration.toml");
+harness_asset!(TOOL_WRITE_FIX, "tools/write_fix.toml");
+harness_asset!(TOOL_ASK_EXPLORER, "tools/ask_pensearch.toml");
+harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_penscribe.toml");
+harness_asset!(TOOL_ASK_TESTER, "tools/ask_pentest.toml");
+harness_asset!(TOOL_DISPATCH_FIXER, "tools/dispatch_penfix.toml");
+harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_pendev.toml");
+harness_asset!(TOOL_FINISH_SPECS, "tools/finish_specs.toml");
+harness_asset!(TOOL_FINISH_AUDIT, "tools/finish_audit.toml");
+harness_asset!(TOOL_FINISH_EXECUTION, "tools/finish_execution.toml");
+harness_asset!(TOOL_FINISH_REVIEW, "tools/finish_review.toml");
+harness_asset!(TOOL_REPORT_TASK, "tools/report_task.toml");
+harness_asset!(TOOL_ESCALATE_USER, "tools/escalate_user.toml");
+harness_asset!(TOOL_REQUEST_INFO, "tools/request_info.toml");
+harness_asset!(TOOL_FINISH_ARCHITECTURE, "tools/finish_architecture.toml");
+harness_asset!(TOOL_READ_TASK, "tools/read_task.toml");
+harness_asset!(TOOL_ADD_TASK, "tools/add_task.toml");
+harness_asset!(TOOL_UPDATE_TASK, "tools/update_task.toml");
+harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.toml");
+harness_asset!(TOOL_NOTE_TASK, "tools/note_task.toml");
+harness_asset!(TOOL_ADD_DELIVERABLE, "tools/add_deliverable.toml");
+harness_asset!(TOOL_UPDATE_DELIVERABLE, "tools/update_deliverable.toml");
+harness_asset!(TOOL_REMOVE_DELIVERABLE, "tools/remove_deliverable.toml");
+harness_asset!(TOOL_READ_INBOX, "tools/read_inbox.toml");
+harness_asset!(TOOL_RESOLVE_GAP, "tools/resolve_gap.toml");
+harness_asset!(TOOL_READ_INCREMENT, "tools/read_increment.toml");
+harness_asset!(TOOL_RUN_READ, "tools/run_read.toml");
+harness_asset!(TOOL_RUN_WRITE, "tools/run_write.toml");
+harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.toml");
+harness_asset!(TOOL_EDIT_FILE, "tools/edit_file.toml");
+harness_asset!(TOOL_WRITE_FILE, "tools/write_file.toml");
+harness_asset!(TOOL_MOVE_FILE, "tools/move_file.toml");
+harness_asset!(TOOL_DELETE_FILE, "tools/delete_file.toml");
+harness_asset!(TOOL_OUTLINE_FILE, "tools/outline_file.toml");
+harness_asset!(TOOL_FIND_SYMBOL, "tools/find_symbol.toml");
+harness_asset!(TOOL_FIND_REFERENCES, "tools/find_references.toml");
+harness_asset!(TOOL_TRACE_CALLS, "tools/trace_calls.toml");
+harness_asset!(TOOL_RENAME_SYMBOL, "tools/rename_symbol.toml");
+harness_asset!(TOOL_WRITE_OUTLINE, "tools/write_outline.toml");
+harness_asset!(TOOL_GET_GIT_DIFF, "tools/get_git_diff.toml");
+harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.toml");
+harness_asset!(TOOL_WEB_FETCH, "tools/web_fetch.toml");
+harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.toml");
+harness_asset!(TOOL_RELEASE_DELIVERABLE, "tools/release_deliverable.toml");
+harness_asset!(TOOL_ROUTE_TASK, "tools/route_task.toml");
+harness_asset!(TOOL_READ_EXECUTION, "tools/read_execution.toml");
 
 pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
     match name {
@@ -499,17 +499,17 @@ mod tests {
     }
 
     #[test]
-    fn all_harness_tool_schemas_are_valid_yaml() {
+    fn all_harness_tool_schemas_are_valid() {
         for name in HARNESS_TOOLS {
             let schema = harness_tool_schema(name).unwrap_or_else(|| panic!("tool {name} missing"));
             assert!(!schema.is_empty());
-            let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(schema)
-                .unwrap_or_else(|e| panic!("invalid YAML for {name}: {e}"));
+            let value: serde_json::Value = toml_edit::de::from_str(schema)
+                .unwrap_or_else(|e| panic!("invalid TOML for {name}: {e}"));
             assert_eq!(value["name"].as_str(), Some(name));
             assert!(value["description"].as_str().is_some_and(|d| !d.is_empty()));
             assert_eq!(value["parameters"]["type"].as_str(), Some("object"));
-            assert!(value["parameters"]["properties"].is_mapping());
-            assert!(value["parameters"]["required"].is_sequence());
+            assert!(value["parameters"]["properties"].is_object());
+            assert!(value["parameters"]["required"].is_array());
         }
     }
 

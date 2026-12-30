@@ -12,11 +12,10 @@ cd <project-dir>
 PENPEN_LOG_LEVEL=debug penpen -c
 ```
 
-Activity logs are off by default. To collect the logs described below, enable them in `config.yaml` before the run:
+Activity logs are off by default. To collect the logs described below, enable them in `code.toml` before the run:
 
-```yaml
-code:
-  activity_log: true
+```toml
+activity_log = true
 ```
 
 Give the harness the `objective` below verbatim, as the first message. Do not add

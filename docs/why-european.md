@@ -23,7 +23,7 @@ What PenPen chooses is only where it starts:
 - **Mistral**, on its EU endpoint, is the first provider offered;
 - **Staan**, by Qwant and Ecosia and hosted in France, is the first search API used.
 
-Each one is a default, one line in `clients.yaml` away from another.
+Each one is a default, one line in `clients.toml` away from another.
 
 ## Humanism: your data is yours
 

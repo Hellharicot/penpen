@@ -626,8 +626,12 @@ mod tests {
         let context = AppContext::default();
         let dir = std::env::temp_dir().join(format!("penpen-toolkit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("toolkits.yaml");
-        std::fs::write(&path, "web:\n  description: Web tools\n  tools: [fetch]\n").unwrap();
+        let path = dir.join("toolkits.toml");
+        std::fs::write(
+            &path,
+            "[web]\ndescription = \"Web tools\"\ntools = [\"fetch\"]\n",
+        )
+        .unwrap();
         context.tool_registry.write().toolkits = load_toolkits(&path).unwrap();
 
         let calls = vec![call("load_toolkit", json!({"name": "web"}))];

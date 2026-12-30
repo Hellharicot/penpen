@@ -5,8 +5,7 @@
 //!
 //! An increment is a version of the whole design, not only of what changed: the diff says
 //! what changed. Only the harness writes here.
-use crate::domain::harness::yaml_text::to_spaced_yaml;
-use crate::infra::harness::board::specs::{SPECS_FILE, SpecObjective, SpecsYaml, load_specs_yaml};
+use crate::infra::harness::board::specs::{SPECS_FILE, SpecObjective, Specs, load_specs};
 use crate::infra::harness::lane::Actor;
 
 use anyhow::{Context, Result, bail};
@@ -15,7 +14,7 @@ use std::fs::{copy, create_dir_all, read_dir, read_to_string};
 use std::path::{Path, PathBuf};
 
 pub const INCREMENTS_DIR: &str = "increments";
-const INCREMENT_FILE: &str = "increment.yaml";
+const INCREMENT_FILE: &str = "increment.json";
 
 /// What an increment is, and what changed since the one before.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,7 +122,7 @@ pub fn load_increments(dir: &Path) -> Result<Vec<Increment>> {
         }
         let text = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        let increment: Increment = serde_yaml_ng::from_str(&text)
+        let increment: Increment = serde_json::from_str(&text)
             .with_context(|| format!("Malformed `{}`", path.display()))?;
         increments.push(increment);
     }
@@ -164,12 +163,12 @@ pub fn is_active_increment(actor: &Actor, dir: &Path, id: &str) -> Result<bool> 
 }
 
 /// The specs as `id` locked them.
-pub fn specs_of(dir: &Path, id: &str) -> Result<SpecsYaml> {
-    load_specs_yaml(&increment_folder(dir, id))
+pub fn specs_of(dir: &Path, id: &str) -> Result<Specs> {
+    load_specs(&increment_folder(dir, id))
 }
 
 /// The specs of `id` when it has a snapshot, or else the live ones.
-pub fn specs_for(actor: &Actor, dir: &Path, id: &str) -> Result<SpecsYaml> {
+pub fn specs_for(actor: &Actor, dir: &Path, id: &str) -> Result<Specs> {
     if !id.is_empty() {
         let path = increment_folder(dir, id).join(SPECS_FILE);
         if path.is_file() {
@@ -182,11 +181,11 @@ pub fn specs_for(actor: &Actor, dir: &Path, id: &str) -> Result<SpecsYaml> {
             );
         }
     }
-    load_specs_yaml(dir)
+    load_specs(dir)
 }
 
 /// The specs of the increment being designed, or the live ones before the first lock.
-pub fn current_specs(actor: &Actor, dir: &Path) -> Result<SpecsYaml> {
+pub fn current_specs(actor: &Actor, dir: &Path) -> Result<Specs> {
     let id = planning_id(actor, dir)?.unwrap_or_default();
     specs_for(actor, dir, &id)
 }
@@ -197,7 +196,7 @@ pub fn last_planned(dir: &Path) -> Result<Option<Increment>> {
 }
 
 /// The specs of the last increment planned.
-pub fn planned_specs(actor: &Actor, dir: &Path) -> Result<SpecsYaml> {
+pub fn planned_specs(actor: &Actor, dir: &Path) -> Result<Specs> {
     let id = last_planned(dir)?.map(|v| v.id).unwrap_or_default();
     specs_for(actor, dir, &id)
 }
@@ -206,7 +205,8 @@ fn save(dir: &Path, increment: &Increment) -> Result<()> {
     let folder = increment_folder(dir, &increment.id);
     create_dir_all(&folder).with_context(|| format!("Unable to create `{}`", folder.display()))?;
     let path = folder.join(INCREMENT_FILE);
-    let text = to_spaced_yaml(increment, INCREMENT_FILE)?;
+    let text = serde_json::to_string_pretty(increment)
+        .with_context(|| format!("Unable to serialize `{INCREMENT_FILE}`"))?;
     crate::infra::harness::board::lock::write_whole(&path, &text)
 }
 
@@ -241,7 +241,7 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
     if !dir.join(SPECS_FILE).exists() {
         return Ok(None);
     }
-    let specs = load_specs_yaml(dir)?;
+    let specs = load_specs(dir)?;
     let last = current(dir)?;
     let before = match &last {
         Some(last) => specs_of(dir, &last.id)?.objectives,
@@ -299,7 +299,7 @@ pub fn create_followup(actor: &Actor, dir: &Path) -> Result<String> {
     };
     save(dir, &increment)?;
     let specs = specs_for(actor, dir, &last.id)?;
-    crate::infra::harness::board::specs::persist_specs_yaml(&increment_folder(dir, &id), &specs)?;
+    crate::infra::harness::board::specs::persist_specs(&increment_folder(dir, &id), &specs)?;
     ensure_increment_architecture(dir, &id)?;
     Ok(id)
 }
@@ -405,7 +405,7 @@ mod tests {
         crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Plan);
         let _reset = Reset;
 
-        // Design keeps drafting I-2 on the live specs.yaml while Plan runs on I-1.
+        // Design keeps drafting I-2 on the live specs.toml while Plan runs on I-1.
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         assert_eq!(
             current_specs(&crate::infra::harness::runtime::actor::capture(), &dir)
@@ -446,7 +446,7 @@ mod tests {
         on_lock(
             &crate::infra::harness::runtime::actor::capture(),
             &dir,
-            "specs.yaml",
+            "specs.toml",
             "status",
             "LOCKED",
         )
@@ -480,7 +480,7 @@ mod tests {
         on_lock(
             &crate::infra::harness::runtime::actor::capture(),
             &dir,
-            "backlog.yaml",
+            "backlog.toml",
             "status",
             "APPROVED",
         )
@@ -558,7 +558,7 @@ mod tests {
         on_lock(
             &crate::infra::harness::runtime::actor::capture(),
             &dir,
-            "backlog.yaml",
+            "backlog.toml",
             "status",
             "APPROVED",
         )

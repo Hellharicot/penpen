@@ -133,7 +133,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("run.yaml");
+        let path = dir.join("run.json");
         write_whole(&path, "one").unwrap();
         write_whole(&path, "two").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");

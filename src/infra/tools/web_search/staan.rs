@@ -13,7 +13,7 @@ pub const API: Api = Api {
     key_variable: "STAAN_API_KEY",
     endpoints: &[("global", "https://api.staan.ai")],
     path: "/v2/search/web",
-    declaration: include_str!("../../../../assets/search/staan.yaml"),
+    declaration: include_str!("../../../../assets/search/staan.toml"),
     describe: |_, _| {},
     fields: &[
         ("query", "q"),

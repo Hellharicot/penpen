@@ -1,0 +1,42 @@
+name = "add_specs"
+description = "Add multiple numbered objectives (OBJ-1, OBJ-2, ...) to specs.toml in one atomic write, assigning IDs in order. Prefer this over repeated add_spec calls when creating several objectives at once."
+
+[parameters]
+type = "object"
+required = ["specs"]
+additionalProperties = false
+
+[parameters.properties.specs]
+type = "array"
+description = "Objectives to append, in order."
+
+[parameters.properties.specs.items]
+type = "object"
+required = ["title", "given", "when", "then"]
+additionalProperties = false
+
+[parameters.properties.specs.items.properties.title]
+type = "string"
+description = "Short label (a few words)."
+
+[parameters.properties.specs.items.properties.given]
+type = "string"
+description = "Precondition / initial state."
+
+[parameters.properties.specs.items.properties.when]
+type = "string"
+description = "Action or trigger."
+
+[parameters.properties.specs.items.properties.then]
+type = "string"
+description = "Observable outcome / acceptance criterion."
+
+[parameters.properties.specs.items.properties.examples]
+type = "array"
+description = "Concrete examples when the criterion is subtle (optional)."
+items = { type = "string" }
+
+[parameters.properties.specs.items.properties.covers]
+type = "array"
+description = "Keys, modes, or states covered (optional)."
+items = { type = "string" }

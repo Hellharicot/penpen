@@ -19,6 +19,6 @@
 - **Choice 1**: [decision] — [justification]
 - **Choice 2**: [decision] — [justification]
 
-## 5. `specs.yaml` Traceability
+## 5. `specs.toml` Traceability
 
 - `OBJ-1` -> [components / decisions covering this objective]

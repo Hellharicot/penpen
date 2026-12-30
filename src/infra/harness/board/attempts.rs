@@ -24,7 +24,7 @@ struct ScopeGaps {
 struct Attempts {
     failures: HashMap<String, Vec<Attempt>>,
     gaps: HashMap<String, ScopeGaps>,
-    /// The limits in force, as `config.yaml` said when they were last read.
+    /// The limits in force, as `code.toml` said when they were last read.
     limits: HarnessLimits,
     /// When true, `report_task(done)` keeps failure history until deferred verification passes.
     defer_forget: bool,
@@ -95,7 +95,7 @@ fn attempts() -> MutexGuard<'static, Attempts> {
     ATTEMPTS.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// Read again before each task, so a changed `config.yaml` applies to the next one.
+/// Read again before each task, so a changed `code.toml` applies to the next one.
 pub fn use_limits(limits: &HarnessLimits) {
     attempts().limits = *limits;
 }

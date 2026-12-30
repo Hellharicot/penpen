@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 pub(super) static RECEIVED: Received = Received::new();
 
-/// What users can set under `params:` in `clients.yaml`.
+/// What users can set in `params`, in `clients.toml`.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Params {

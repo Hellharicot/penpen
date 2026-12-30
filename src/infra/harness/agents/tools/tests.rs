@@ -86,7 +86,7 @@ fn an_agent_is_refused_over_what_the_user_changed() {
         let spec = |title: &str| json!({"title": title, "given": "g", "when": "w", "then": "t"});
         let added = run("PenSpecs", "add_spec", spec("mine"));
         assert!(added["error"].is_null(), "{added}");
-        let path = dir.join("specs.yaml");
+        let path = dir.join("specs.toml");
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("mine", "yours")).unwrap();
         let refused = run("PenSpecs", "add_spec", spec("more"));
@@ -209,7 +209,7 @@ fn a_skipped_audit_opens_the_plan_and_stays_skipped() {
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &dir,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "LOCKED")],
         )
         .unwrap();
@@ -392,7 +392,7 @@ fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
         assert!(read[0].output["error"].is_null(), "{}", read[0].output);
 
         let seen = crate::infra::harness::board::seen::Seen::by(&dir, "PenPlan").unwrap();
-        let path = dir.join("backlog.yaml");
+        let path = dir.join("backlog.toml");
         let write = |line: &str| {
             let text = std::fs::read_to_string(&path).unwrap();
             std::fs::write(&path, text + line).unwrap();
@@ -545,13 +545,13 @@ fn agents_do_not_reach_the_folder_of_penpen() {
     in_repository("private", |dir| {
         let folder = dir.join(".penpen/harness");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("specs.yaml"), "SECRET plan\n").unwrap();
+        std::fs::write(folder.join("specs.toml"), "SECRET plan\n").unwrap();
         std::fs::write(dir.join("seen.txt"), "SECRET seen\n").unwrap();
         let config = test_config();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         for line in [
-            "cat .penpen/harness/specs.yaml",
-            "cat .p*/harness/specs.yaml",
+            "cat .penpen/harness/specs.toml",
+            "cat .p*/harness/specs.toml",
             "cd .penpen && ls",
             "grep -rn SECRET .",
             "rg --hidden --no-ignore SECRET",

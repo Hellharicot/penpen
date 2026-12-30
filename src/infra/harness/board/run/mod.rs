@@ -1,5 +1,5 @@
-//! `run.yaml`: what happened to each deliverable and task of the backlog. Only the harness
-//! writes it, from the events it handles: an agent never sets a status. `backlog.yaml`
+//! `run.json`: what happened to each deliverable and task of the backlog. Only the harness
+//! writes it, from the events it handles: an agent never sets a status. `backlog.toml`
 //! holds the plan.
 
 mod deliverables;

@@ -29,7 +29,7 @@ impl SessionStore for InfraSessionStore {
     }
 
     fn list_saved_temp_sessions(&self) -> Vec<String> {
-        list_file_names(self.sessions_dir().join("_"), ".yaml")
+        list_file_names(self.sessions_dir().join("_"), ".json")
     }
 
     fn load_session(
@@ -112,11 +112,11 @@ pub fn default_sessions_dir() -> PathBuf {
 
 /// Lists saved session names in `dir`; those in subfolders are named `folder/session`.
 pub fn list_sessions_in(dir: &Path) -> Vec<String> {
-    let mut names = list_file_names(dir, ".yaml");
+    let mut names = list_file_names(dir, ".json");
     for folder in list_file_names(dir, "") {
         // Unnamed sessions are only completed after `_/`.
         if folder != "_" && dir.join(&folder).is_dir() {
-            let sessions = list_file_names(dir.join(&folder), ".yaml");
+            let sessions = list_file_names(dir.join(&folder), ".json");
             names.extend(sessions.iter().map(|v| format!("{folder}/{v}")));
         }
     }
@@ -130,7 +130,7 @@ pub(crate) fn dated_name(dir: &Path) -> String {
         .to_string();
     let mut name = date.clone();
     let mut count = 1;
-    while dir.join(format!("{name}.yaml")).exists() {
+    while dir.join(format!("{name}.json")).exists() {
         count += 1;
         name = format!("{date}-{count}");
     }
@@ -146,7 +146,7 @@ pub fn load_session(
     let content = read_to_string(path)
         .with_context(|| format!("Failed to load session {} at {}", name, path.display()))?;
     let mut session: Session =
-        serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
+        serde_json::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
     session.model = resolve_model(&session.model_id)?;
 
@@ -212,13 +212,13 @@ pub fn plan_quit(
     let (session_name, session_path) = match action {
         QuitAction::Save(_) => match session.name.clone() {
             Some(name) => {
-                let path = session_dir.join(format!("{name}.yaml"));
+                let path = session_dir.join(format!("{name}.json"));
                 (Some(name), Some(path))
             }
             None => {
                 let archive_dir = session_dir.join("_");
                 let dated = dated_name(&archive_dir);
-                let path = archive_dir.join(format!("{dated}.yaml"));
+                let path = archive_dir.join(format!("{dated}.json"));
                 (Some(format!("_/{dated}")), Some(path))
             }
         },
@@ -285,7 +285,7 @@ pub fn exit_session(session: &mut Session, session_dir: &Path, is_repl: bool) ->
             },
             Some(false) => unreachable!(),
         };
-        let session_path = session_dir.join(format!("{session_name}.yaml"));
+        let session_path = session_dir.join(format!("{session_name}.json"));
         save_session(session, &session_name, &session_path, is_repl)?;
     }
     Ok(())
@@ -301,7 +301,7 @@ pub fn save_session(
 
     session.path = Some(session_path.display().to_string());
 
-    let content = serde_yaml_ng::to_string(&session)
+    let content = serde_json::to_string_pretty(&session)
         .with_context(|| format!("Failed to serde session '{}'", session.display_name()))?;
     write(session_path, content).with_context(|| {
         format!(
@@ -420,7 +420,7 @@ mod tests {
         });
         let plan = plan.unwrap();
         let path = plan.session_path.clone().unwrap();
-        assert_eq!(path, dir.join("planned.yaml"));
+        assert_eq!(path, dir.join("planned.json"));
         assert!(!path.exists());
 
         commit_quit(&mut session, plan).unwrap();
@@ -490,7 +490,7 @@ mod tests {
             let plan = plan.unwrap();
             assert_eq!(plan.action, QuitAction::Save(Some(true)));
             let path = plan.session_path.clone().unwrap();
-            assert_eq!(path, dir.join("planned.yaml"));
+            assert_eq!(path, dir.join("planned.json"));
             assert!(session.dirty);
             assert_eq!(session.name(), Some("planned"));
             assert_eq!(session.messages().len(), 1);

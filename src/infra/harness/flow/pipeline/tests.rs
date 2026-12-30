@@ -1,9 +1,9 @@
 use crate::infra::chat::AppContext;
 use crate::infra::harness::board::state::Phase;
 
-/// Writes `state.yaml` as given.
-fn seed_state(dir: &std::path::Path, yaml: &str) {
-    std::fs::write(dir.join("state.yaml"), yaml).unwrap();
+/// Writes `state.json` as given.
+fn seed_state(dir: &std::path::Path, json: &str) {
+    std::fs::write(dir.join("state.json"), json).unwrap();
 }
 
 fn tmp_bb(tag: &str) -> std::path::PathBuf {
@@ -22,7 +22,7 @@ fn an_approved_gate_moves_to_phase3() {
     let dir = tmp_bb("p2");
     seed_state(
         &dir,
-        "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: PENDING\n  gate: PENDING\n",
+        r#"{"specs": {"status": "LOCKED", "base_branch": "main"}, "audit": {"verdict": "PENDING", "gate": "PENDING"}}"#,
     );
     assert_eq!(
         crate::infra::harness::board::state::current_phase(&dir).unwrap(),
@@ -56,7 +56,7 @@ fn phase3_stays_phase3_after_finish_backlog_until_exec_launched() {
     let dir = tmp_bb("p3manual");
     seed_state(
         &dir,
-        "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nbacklog:\n  status: APPROVED\n",
+        r#"{"specs": {"status": "LOCKED", "base_branch": "main"}, "audit": {"verdict": "GO", "gate": "APPROVED"}, "backlog": {"status": "APPROVED"}}"#,
     );
     assert_eq!(
         crate::infra::harness::board::state::current_phase(&dir).unwrap(),

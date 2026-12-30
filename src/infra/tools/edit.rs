@@ -421,7 +421,7 @@ mod tests {
         assert!(edit("fn z()", "", false).unwrap_err().contains("not in"));
         assert!(edit("fn ", "", false).unwrap_err().contains("2 times"));
         assert!(edit("", "x", false).unwrap_err().contains("empty"));
-        let arguments = json!({"path": ".penpen/harness/state.yaml", "content": "x"});
+        let arguments = json!({"path": ".penpen/harness/state.json", "content": "x"});
         let error = apply(&dir, "write_file", arguments).unwrap_err();
         assert!(error.contains("belongs to PenPen"), "{error}");
         edit("fn ", "pub fn ", true).unwrap();

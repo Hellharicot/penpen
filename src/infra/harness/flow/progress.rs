@@ -9,7 +9,7 @@ pub use crate::domain::harness::progress::{
 use crate::infra::harness::board::backlog::load_deliverables;
 use crate::infra::harness::board::increments::load_increments;
 use crate::infra::harness::board::run::{DeliverableStatus, load_deliverable_runs, load_runs};
-use crate::infra::harness::board::specs::load_specs_yaml;
+use crate::infra::harness::board::specs::load_specs;
 use crate::infra::harness::board::state::{Gate, Status, Verdict, load_state};
 
 use std::path::Path;
@@ -192,7 +192,7 @@ pub fn snapshot_from(
     active_increment: Option<&str>,
     build_running: bool,
 ) -> HarnessProgress {
-    let specs = load_specs_yaml(dir).unwrap_or_default();
+    let specs = load_specs(dir).unwrap_or_default();
     let specs_objectives = specs.objectives.len();
     let state = load_state(dir).unwrap_or_default();
     let specs_locked = state.specs.as_ref().and_then(|s| s.status) == Some(Status::Locked);
@@ -238,10 +238,6 @@ mod tests {
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "test scenario kept intact for readability"
-    )]
     fn reads_macro_progress_across_increments_deliverables_and_final_review() {
         let dir = std::env::temp_dir().join(format!(
             "penpen-progress-test-{}-{}",
@@ -253,82 +249,57 @@ mod tests {
         fs::create_dir_all(dir.join("increments/I-2")).unwrap();
 
         fs::write(
-            dir.join("specs.yaml"),
-            "objectives:
-  - id: OBJ-1
-    title: Hello greeting
-  - id: OBJ-2
-    title: Name flag
-  - id: OBJ-3
-    title: Unplanned goal
-next_id: 4
-",
+            dir.join("specs.toml"),
+            "next_id = 4\n[OBJ-1]\ntitle = \"Hello greeting\"\n[OBJ-2]\ntitle = \"Name flag\"\n\
+             [OBJ-3]\ntitle = \"Unplanned goal\"\n",
         )
         .unwrap();
         fs::write(
-            dir.join("state.yaml"),
-            "specs:
-  status: LOCKED
-audit:
-  verdict: GO
-  gate: APPROVED
-review:
-  verdict: PENDING
-",
+            dir.join("state.json"),
+            r#"{"specs": {"status": "LOCKED"}, "audit": {"verdict": "GO", "gate": "APPROVED"},
+                "review": {"verdict": "PENDING"}}"#,
         )
         .unwrap();
         fs::write(
-            dir.join("increments/I-1/increment.yaml"),
-            "id: I-1
-planned: true
-",
+            dir.join("increments/I-1/increment.json"),
+            r#"{"id": "I-1", "planned": true}"#,
         )
         .unwrap();
         fs::write(
-            dir.join("increments/I-2/increment.yaml"),
-            "id: I-2
-previous: I-1
-planned: false
-",
+            dir.join("increments/I-2/increment.json"),
+            r#"{"id": "I-2", "previous": "I-1", "planned": false}"#,
         )
         .unwrap();
         fs::write(
-            dir.join("backlog.yaml"),
-            concat!(
-                "deliverables:\n",
-                "- id: D-1\n",
-                "  title: First\n",
-                "  covers: [OBJ-1]\n",
-                "  tasks:\n",
-                "  - id: T-1\n",
-                "    title: A\n",
-                "- id: D-2\n",
-                "  title: Second\n",
-                "  covers: [OBJ-2]\n",
-                "  tasks:\n",
-                "  - id: T-2\n",
-                "    title: B\n",
-                "  - id: T-3\n",
-                "    title: C\n",
-            ),
+            dir.join("backlog.toml"),
+            r#"
+[D-1]
+title = "First"
+covers = ["OBJ-1"]
+
+[D-1.T-1]
+title = "A"
+
+[D-2]
+title = "Second"
+covers = ["OBJ-2"]
+
+[D-2.T-2]
+title = "B"
+
+[D-2.T-3]
+title = "C"
+"#,
         )
         .unwrap();
         fs::write(
-            dir.join("run.yaml"),
-            concat!(
-                "deliverables:\n",
-                "  D-1:\n",
-                "    status: reviewed\n",
-                "  D-2:\n",
-                "    status: building\n",
-                "tasks:\n",
-                "  T-1:\n",
-                "    status: done\n",
-                "  T-2:\n",
-                "    status: done\n",
-                "  T-3:\n",
-                "    status: pending\n",
-            ),
+            dir.join("run.json"),
+            r#"{
+                "deliverables": {"D-1": {"status": "reviewed"}, "D-2": {"status": "building"}},
+                "tasks": {
+                    "T-1": {"status": "done"}, "T-2": {"status": "done"}, "T-3": {"status": "pending"}
+                }
+            }"#,
         )
         .unwrap();
 

@@ -14,9 +14,9 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
 
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     match phase {
-        "specs" => &["specs.yaml"],
+        "specs" => &["specs.toml"],
         "audit" => &["audit.md"],
-        "plan" => &["backlog.yaml", "architecture.md", "specs.yaml"],
+        "plan" => &["backlog.toml", "architecture.md", "specs.toml"],
         "review" => &["review.md"],
         _ => &[],
     }
@@ -46,37 +46,37 @@ pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, Strin
 
 pub fn state_key(file: &str) -> Option<&'static str> {
     match file {
-        "specs.yaml" => Some("specs"),
+        "specs.toml" => Some("specs"),
         "audit.md" => Some("audit"),
         "review.md" => Some("review"),
         "architecture.md" => Some("architecture"),
-        "backlog.yaml" => Some("backlog"),
+        "backlog.toml" => Some("backlog"),
         _ => None,
     }
 }
 
-/// `None` for `specs.yaml`, whose state depends on the base branch.
+/// `None` for `specs.toml`, whose state depends on the base branch.
 pub fn default_state(file: &str) -> Option<&'static str> {
     match file {
         "audit.md" => Some("verdict: PENDING\ngate: PENDING"),
         "review.md" => Some("verdict: PENDING"),
-        "architecture.md" | "backlog.yaml" => Some("status: DRAFT"),
+        "architecture.md" | "backlog.toml" => Some("status: DRAFT"),
         _ => None,
     }
 }
 
 pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
     match file {
-        "specs.yaml" => Some("Phase 1 (Spec)"),
+        "specs.toml" => Some("Phase 1 (Spec)"),
         "audit.md" => Some("Phase 2 (Audit)"),
-        "backlog.yaml" | "architecture.md" => Some("Phase 3 (Plan)"),
+        "backlog.toml" | "architecture.md" => Some("Phase 3 (Plan)"),
         "review.md" => Some("Phase 5 (Review)"),
         _ => None,
     }
 }
 
 pub fn state_path(dir: &Path) -> std::path::PathBuf {
-    dir.join("state.yaml")
+    dir.join("state.json")
 }
 
 pub fn load_state(dir: &Path) -> Result<BlackboardState> {
@@ -86,12 +86,12 @@ pub fn load_state(dir: &Path) -> Result<BlackboardState> {
     }
     let text =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
+    serde_json::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
 }
 
 pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = serde_yaml_ng::to_string(state).context("Unable to serialize `state.yaml`")?;
+    let text = serde_json::to_string_pretty(state).context("Unable to serialize `state.json`")?;
     crate::infra::harness::board::lock::write_whole(&state_path(dir), &text)
 }
 
@@ -251,7 +251,7 @@ pub(in crate::infra::harness) fn set_state(
     Ok(())
 }
 
-/// Reads `state.yaml` directly: `load_state` would run the migration, and strip a
+/// Reads `state.json` directly: `load_state` would run the migration, and strip a
 /// leading `---` block that belongs to the body.
 pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
     let _lock =
@@ -264,7 +264,7 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
     let mut state: BlackboardState = if state_path.exists() {
         let text = read_to_string(&state_path)
             .with_context(|| format!("Unable to read `{}`", state_path.display()))?;
-        serde_yaml_ng::from_str(&text)
+        serde_json::from_str(&text)
             .with_context(|| format!("Malformed `{}`", state_path.display()))?
     } else {
         BlackboardState::default()

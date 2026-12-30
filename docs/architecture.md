@@ -29,11 +29,11 @@ In CODE mode, the TUI sends messages to the pilot of the current phase (`infra/h
 
 | What | Where |
 | --- | --- |
-| Settings | `~/.config/penpen/config.yaml`, `clients.yaml`, and an optional `.env` for keys |
+| Settings | `config.toml`, `clients.toml`, `tools.toml`, `tui.toml` and `code.toml` in `~/.config/penpen/`, and an optional `.env` for keys |
 | Agents, sessions, your tools | `~/.config/penpen/agents/`, `sessions/`, `tools/` |
 | The list of models, the copies of `_tester` | `~/.cache/penpen/` |
 | CODE mode: documents, approvals, conversations, archives | `.penpen/harness/` in the project, ignored by Git |
-| The models PenPen knows | `models.yaml` in this repository, built into the binary |
+| The models PenPen knows | `models.toml` in this repository, built into the binary |
 | Prompts of the agents, tool schemas, built-in agents | `assets/`, built into the binary |
 
 ## The UI Layer
@@ -49,7 +49,7 @@ In tests, `domain::ui_port::recorder::record` captures what code shows and gives
 
 ## Colors
 
-Everything is drawn as lines of styled spans (`base/style.rs`), colored by role: a heading, a keyword, a warning. By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of its theme; `colors` in `config.yaml` changes any of them. Code blocks are highlighted by syntect, with a theme whose colors are roles. The same lines map to the `Line` and `Span` of Ratatui later.
+Everything is drawn as lines of styled spans (`base/style.rs`), colored by role: a heading, a keyword, a warning. By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of its theme; `colors` in `tui.toml` changes any of them. Code blocks are highlighted by syntect, with a theme whose colors are roles. The same lines map to the `Line` and `Span` of Ratatui later.
 
 ## Rules, and What Guards Them
 

@@ -120,22 +120,22 @@ mod tests {
         let bb = temp_dir("full-bb");
 
         init_blackboard(&bb, "main").unwrap();
-        assert!(bb.join("specs.yaml").exists());
-        assert!(state_path(&bb).exists(), "state.yaml created at init");
+        assert!(bb.join("specs.toml").exists());
+        assert!(state_path(&bb).exists(), "state.json created at init");
         assert!(!bb.join("audit.md").exists(), "audit.md not created yet");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
-        assert_eq!(fm_val(&bb, "specs.yaml", "status"), "DRAFT");
-        assert_eq!(fm_val(&bb, "specs.yaml", "base_branch"), "main");
+        assert_eq!(fm_val(&bb, "specs.toml", "status"), "DRAFT");
+        assert_eq!(fm_val(&bb, "specs.toml", "base_branch"), "main");
 
-        write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
+        write_body(&bb, "specs.toml", "next_id = 1\n").unwrap();
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "LOCKED")],
         )
         .unwrap();
-        assert_eq!(fm_val(&bb, "specs.yaml", "status"), "LOCKED");
+        assert_eq!(fm_val(&bb, "specs.toml", "status"), "LOCKED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
         crate::infra::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
@@ -187,16 +187,16 @@ mod tests {
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "backlog.yaml",
+            "backlog.toml",
             &[("status", "APPROVED")],
         )
         .unwrap();
-        assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
+        assert_eq!(fm_val(&bb, "backlog.toml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "backlog.yaml",
+            "backlog.toml",
             &[("status", "APPROVED")],
         )
         .unwrap();
@@ -261,14 +261,14 @@ mod tests {
         match out {
             CloseOutcome::NewFeature { archive } => {
                 assert!(archive.starts_with(bb.join("archive")));
-                assert!(archive.join("specs.yaml").exists(), "blackboard archived");
+                assert!(archive.join("specs.toml").exists(), "blackboard archived");
                 assert!(
-                    archive.join("state.yaml").exists(),
-                    "state.yaml archived with the blackboard"
+                    archive.join("state.json").exists(),
+                    "state.json archived with the blackboard"
                 );
                 assert!(
-                    archive.join("backlog.yaml").exists(),
-                    "backlog.yaml archived with the blackboard"
+                    archive.join("backlog.toml").exists(),
+                    "backlog.toml archived with the blackboard"
                 );
             }
             other => panic!("expected NewFeature, got {other:?}"),
@@ -403,22 +403,22 @@ mod tests {
             &[task("T-1", "t", TaskStatus::Pending, vec![])],
         )
         .unwrap();
-        assert!(bb.join("backlog.yaml").exists());
+        assert!(bb.join("backlog.toml").exists());
         assert!(bb.join("architecture.md").exists());
 
         let archive = archive_session(&bb, "2024-06-01T12-00-00").unwrap();
         assert!(
-            archive.join("backlog.yaml").exists(),
-            "backlog.yaml archived"
+            archive.join("backlog.toml").exists(),
+            "backlog.toml archived"
         );
         assert!(
             archive.join("architecture.md").exists(),
             "architecture.md archived"
         );
-        assert!(archive.join("state.yaml").exists(), "state.yaml archived");
+        assert!(archive.join("state.json").exists(), "state.json archived");
         assert!(
-            !bb.join("backlog.yaml").exists(),
-            "backlog.yaml moved out of the root"
+            !bb.join("backlog.toml").exists(),
+            "backlog.toml moved out of the root"
         );
         assert!(
             !bb.join("architecture.md").exists(),
@@ -506,11 +506,11 @@ mod tests {
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
-        write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
+        write_body(&bb, "specs.toml", "next_id = 1\n").unwrap();
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "LOCKED")],
         )
         .unwrap();
@@ -538,7 +538,7 @@ mod tests {
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "backlog.yaml",
+            "backlog.toml",
             &[("status", "APPROVED")],
         )
         .unwrap();
@@ -578,7 +578,7 @@ mod tests {
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "LOCKED")],
         )
         .unwrap();
@@ -625,7 +625,7 @@ mod tests {
 
         let transitions = crate::infra::harness::agents::control::finish_backlog(&bb).unwrap();
         assert!(transitions.is_empty(), "no automatic transition returned");
-        assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
+        assert_eq!(fm_val(&bb, "backlog.toml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::infra::harness::board::state::set_active_phase(&bb, "build").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Build);
@@ -643,7 +643,7 @@ mod tests {
         update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &bb,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "LOCKED")],
         )
         .unwrap();
@@ -691,7 +691,7 @@ mod tests {
             !err.to_string().contains("OBJ-1,"),
             "OBJ-1 is covered and must not be listed: {err}"
         );
-        assert_ne!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
+        assert_ne!(fm_val(&bb, "backlog.toml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         let _ = fs::remove_dir_all(&repo);
     }

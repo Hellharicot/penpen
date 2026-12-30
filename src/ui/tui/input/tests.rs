@@ -380,16 +380,16 @@ fn at_mention_tab_funnels_step_by_step_like_zsh() {
             .unwrap()
             .items
             .iter()
-            .any(|c| c.display == "tavily.yaml")
+            .any(|c| c.display == "tavily.toml")
     );
 
-    // Type `t` -> `tavily.yaml`, Tab finishes with trailing space and closes popup
+    // Type `t` -> `tavily.toml`, Tab finishes with trailing space and closes popup
     let action = input.handle_key(key(KeyCode::Char('t')), StateFlags::empty());
     assert_eq!(action, InputAction::LiveComplete);
     refresh(&mut input);
     let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
     assert_eq!(action, InputAction::None);
-    assert_eq!(input.text(), "@assets/search/tavily.yaml ");
+    assert_eq!(input.text(), "@assets/search/tavily.toml ");
     assert!(input.completion.is_none());
 }
 

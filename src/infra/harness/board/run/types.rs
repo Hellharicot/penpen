@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{create_dir_all, read_to_string};
 use std::path::{Path, PathBuf};
 
-pub const RUN_FILE: &str = "run.yaml";
+pub const RUN_FILE: &str = "run.json";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -138,7 +138,7 @@ impl DefectKind {
 }
 
 /// A defect saved between a rejected final review and the user's decision.
-/// Accepts legacy 2-element `(objective, finding)` entries when reading older `run.yaml`.
+/// Accepts legacy 2-element `(objective, finding)` entries when reading older `run.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "FinalDefectWire")]
 pub struct FinalDefect {
@@ -349,7 +349,7 @@ pub struct DeliverableRun {
     /// Reviews that asked for changes.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rejections: usize,
-    /// Merged into the branch of the user, with `merge_after: deliverable`.
+    /// Merged into the branch of the user, with `merge_after = "deliverable"`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merged: bool,
     /// The files that the build changed after it was planned, as it started: its plan may
@@ -415,11 +415,11 @@ pub(super) fn load(dir: &Path) -> Result<Run> {
     }
     let text =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
+    serde_json::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
 }
 
 pub(super) fn save(dir: &Path, run: &Run) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = crate::domain::harness::yaml_text::to_spaced_yaml(run, RUN_FILE)?;
+    let text = serde_json::to_string_pretty(run).context("Unable to serialize `run.json`")?;
     crate::infra::harness::board::lock::write_whole(&run_path(dir), &text)
 }

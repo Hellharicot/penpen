@@ -116,7 +116,7 @@ fn plan_gate_choices(
 ) -> Vec<(PlanGateChoice, String)> {
     let mut out = vec![(
         PlanGateChoice::OpenSpecs,
-        format!("{READ} {}", read_label("specs.yaml")),
+        format!("{READ} {}", read_label("specs.toml")),
     )];
     let push_audit =
         |out: &mut Vec<(PlanGateChoice, String)>, verb: &str, wait: Option<WaitFor>| match audit {
@@ -229,8 +229,8 @@ pub(super) async fn ask_plan_gate(
         };
         match choices[index].0 {
             PlanGateChoice::OpenSpecs => {
-                open_document(settings, dir, "specs.yaml").await;
-                if let Err(err) = check_document(dir, "specs.yaml") {
+                open_document(settings, dir, "specs.toml").await;
+                if let Err(err) = check_document(dir, "specs.toml") {
                     say!(Warning, "{err:#}");
                 }
             }

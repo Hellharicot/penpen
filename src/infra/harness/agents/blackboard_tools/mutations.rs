@@ -201,7 +201,7 @@ fn eval_deliverable_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
     if tool == "add_deliverable" {
         if !architecture_approved(dir)? {
             bail!(
-                "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+                "`{tool}` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
             );
         }
         let deliverable = hb::Deliverable {
@@ -227,7 +227,7 @@ fn eval_deliverable_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
     let id = req_str_arg(arguments, tool, "deliverable")?;
     if !architecture_approved_for_deliverable(dir, &id)? {
         bail!(
-            "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+            "`{tool}` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
         );
     }
     if tool == "remove_deliverable" {
@@ -273,7 +273,7 @@ pub(super) fn eval_tasks_tool_in(
             let (id, change) = parse_update_task_args(arguments)?;
             if !architecture_approved_for_task(dir, &id)? {
                 bail!(
-                    "`update_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+                    "`update_task` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
                 );
             }
             let changed = hb::update_task(
@@ -299,7 +299,7 @@ pub(super) fn eval_tasks_tool_in(
             let id = req_str_arg(arguments, tool, "task_id")?;
             if !architecture_approved_for_task(dir, &id)? {
                 bail!(
-                    "`remove_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+                    "`remove_task` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
                 );
             }
             hb::remove_task(&crate::infra::harness::runtime::actor::capture(), dir, &id)?;

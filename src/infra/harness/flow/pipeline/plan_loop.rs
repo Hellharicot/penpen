@@ -14,7 +14,7 @@ use crate::infra::chat::AppContext;
 use crate::infra::harness::board::backlog::{
     all_deliverables_finished, has_pending_plan_deliverables, next_deliverable,
 };
-use crate::infra::harness::board::specs::{load_specs_yaml, read_specs};
+use crate::infra::harness::board::specs::{load_specs, read_specs};
 use crate::infra::harness::board::state::Verdict;
 use crate::infra::harness::flow::gate::Answer;
 use crate::infra::harness::workspace::project::project_harness_dir;
@@ -31,7 +31,7 @@ pub(super) fn defer_plan(
 ) -> Result<()> {
     let _handoff = handoff_lock();
     let dir = project_harness_dir()?;
-    let specs = load_specs_yaml(&dir)?;
+    let specs = load_specs(&dir)?;
     let already_idle = match wait {
         WaitFor::Plan => !crate::infra::harness::runtime::plan::is_running(),
         WaitFor::Build => !crate::infra::harness::runtime::build::is_running(),
@@ -103,14 +103,14 @@ fn start_deferred_plan() {
         let _specs =
             crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
         let current_dir = project_harness_dir()?;
-        let current_specs = load_specs_yaml(&plan.dir)?;
+        let current_specs = load_specs(&plan.dir)?;
         validate_deferred_plan(&plan, &current_dir, &current_specs)?;
         if crate::infra::harness::runtime::plan::is_running() {
             bail!("the Plan lane is already running");
         }
         crate::infra::harness::flow::gate::check_blackboard(&plan.dir)?;
         if read_specs(&plan.dir)?.is_empty() {
-            bail!("`specs.yaml` has no objective yet");
+            bail!("`specs.toml` has no objective yet");
         }
         launch_plan_from_specs(&plan.config, &plan.dir, plan.answer)?;
         Ok(())
@@ -138,7 +138,7 @@ pub(super) fn on_plan_lane_exit() {
 /// Starts the Plan lane (`_auditor` -> `_planner`) in the background on a locked
 /// increment, leaving the Design lane on `_specifier` so the user can keep refining specs.
 ///
-/// When `fresh` is true, locks `specs.yaml` (snapshotting a new increment if changed) and
+/// When `fresh` is true, locks `specs.toml` (snapshotting a new increment if changed) and
 /// resets the target phase (`"audit"` or `"plan"`). When `fresh` is false, resumes an
 /// existing unplanned increment from `start_phase` without wiping its pilot session.
 pub(super) fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result<bool> {
@@ -160,7 +160,7 @@ pub(super) fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) ->
     if read_specs(&dir)?.is_empty() {
         say!(
             Failed,
-            "Cannot start plan lane — `specs.yaml` has no objective yet."
+            "Cannot start plan lane — `specs.toml` has no objective yet."
         );
         return Ok(false);
     }
@@ -168,7 +168,7 @@ pub(super) fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) ->
         crate::infra::harness::board::transitions::update_state_typed(
             &crate::infra::harness::runtime::actor::capture(),
             &dir,
-            "specs.yaml",
+            "specs.toml",
             &[("status", "LOCKED")],
         )?;
         if let Some(increment) = crate::infra::harness::board::increments::current(&dir)?
@@ -177,7 +177,7 @@ pub(super) fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) ->
             crate::infra::harness::board::transitions::update_state_typed(
                 &crate::infra::harness::runtime::actor::capture(),
                 &dir,
-                "specs.yaml",
+                "specs.toml",
                 &[("status", "DRAFT")],
             )?;
             say!(
@@ -267,7 +267,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
     }
 
     if phase == "plan" {
-        let already_approved = simple_state(&dir, "backlog.yaml")
+        let already_approved = simple_state(&dir, "backlog.toml")
             .ok()
             .and_then(|s| s.status)
             == Some(Status::Approved);
@@ -288,7 +288,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
 
 /// The plan is approved: ensures the build is running in the background (if not already
 /// started by `release_deliverable`), and opens the locks for the next increment while
-/// Design keeps its live `specs.yaml` untouched.
+/// Design keeps its live `specs.toml` untouched.
 fn begin_build(config: &AppContext) -> Result<()> {
     let dir = project_harness_dir()?;
     let increment = crate::infra::harness::board::increments::current(&dir)?
@@ -330,7 +330,7 @@ pub(super) fn launch_plan_from_specs(
 
     // Check if an unplanned increment is paused in the Plan lane with unchanged live specs:
     // `:next` / `:plan` advances or resumes it cleanly instead of discarding its progress.
-    let live = crate::infra::harness::board::specs::load_specs_yaml(dir)?;
+    let live = crate::infra::harness::board::specs::load_specs(dir)?;
     let same_unplanned = if spec_state(dir)?.status == Some(Status::Locked)
         && let Some(inc) = crate::infra::harness::board::increments::current(dir)?
         && !inc.planned

@@ -90,9 +90,9 @@ fn the_plan_and_the_run_are_written_apart() {
         ],
     )
     .unwrap();
-    let plan = fs::read_to_string(dir.join("backlog.yaml")).unwrap();
+    let plan = fs::read_to_string(dir.join("backlog.toml")).unwrap();
     assert!(!plan.contains("status"), "{plan}");
-    let run = fs::read_to_string(dir.join("run.yaml")).unwrap();
+    let run = fs::read_to_string(dir.join("run.json")).unwrap();
     assert!(run.contains("T-1") && !run.contains("T-2"), "{run}");
     assert!(
         remove_task(
@@ -112,7 +112,7 @@ fn the_plan_and_the_run_are_written_apart() {
     assert_eq!(tasks.len(), 2, "supersession retains the plan entry");
     assert_eq!(tasks[0].status(), TaskStatus::Done);
     assert_eq!(tasks[1].status(), TaskStatus::Superseded);
-    let run = fs::read_to_string(dir.join("run.yaml")).unwrap();
+    let run = fs::read_to_string(dir.join("run.json")).unwrap();
     assert!(run.contains("superseded"), "{run}");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -814,10 +814,9 @@ fn the_backlog_reads_well_in_an_editor() {
         covering("b", &["OBJ-1"], &[]),
     )
     .unwrap();
-    let text = fs::read_to_string(dir.join("backlog.yaml")).unwrap();
-    assert!(text.contains("\n\n- id: D-2"), "{text}");
-    assert!(text.contains("\n\n  - id: T-2"), "{text}");
-    assert!(text.contains("tasks:\n  - id: T-1"), "{text}");
+    let text = fs::read_to_string(dir.join("backlog.toml")).unwrap();
+    let tables: Vec<_> = text.lines().filter(|v| v.starts_with('[')).collect();
+    assert_eq!(tables, ["[D-1]", "[D-1.T-1]", "[D-1.T-2]", "[D-2]"]);
     let _ = fs::remove_dir_all(&dir);
 }
 

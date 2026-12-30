@@ -1,0 +1,73 @@
+# The providers you use, and the models that are active. This one is an example, not the defaults.
+#
+# `penpen --sync-models` writes the `models` lists, and leaves the rest as it is.
+# Keys are never here: `mistral` reads MISTRAL_API_KEY, from the environment or from .env.
+
+# ── Mistral ──────────────────────────────────────────────
+[mistral]
+endpoint = "eu"                           # Or "global"
+models = [
+  "codestral-latest",
+  "mistral-large-latest",
+]
+
+[mistral.mistral-large-latest]            # Optional: the settings of one model
+reasoning = "low"
+temperature = 1.0
+top_p = 0.95
+price = { input = 0.5, cached = 0.05, output = 1.5 } # Dollars per million tokens
+params = { random_seed = 7 }              # Sent as is to the provider
+# tokens_per_minute = 2_600_000           # Your account's limit, shared by all agents
+
+# ── Gemini ───────────────────────────────────────────────
+[gemini]
+models = ["gemini-3.6-flash"]
+extensions = { labels = { app = "penpen" } } # Extra fields in each request
+
+[gemini."gemini-3.6-flash"]               # A name with a dot needs quotes
+reasoning = "medium"
+
+# ── Claude ───────────────────────────────────────────────
+[claude]
+models = ["claude-opus-5-5"]
+
+[claude.claude-opus-5-5]
+reasoning = "high"
+params = { cache_control = { type = "ephemeral", ttl = "1h" } }
+
+# ── OpenAI ───────────────────────────────────────────────
+[openai]
+models = ["gpt-6.2-sol"]
+# endpoint = "eu"
+# organization_id = "org-xxx"
+# proxy = "socks5://127.0.0.1:1080"
+# connect_timeout = 10                    # Seconds
+# read_timeout = 300                      # Seconds of silence between two chunks
+
+[openai."gpt-6.2-sol"]
+reasoning = { effort = "high", summary = "auto" }
+
+# ── Ollama, or any server with OpenAI's chat API ─────────
+[ollama]
+type = "openai"
+api_base = "http://localhost:11434/v1"
+models = ["llama3.2-vision"]
+
+[ollama."llama3.2-vision"]       # What the server does not tell
+max_context_tokens = 131_072
+supports_vision = true
+supports_reasoning = false
+supports_function_calling = true
+
+# ── A second Mistral account, with WORK_API_KEY ──────────
+[work]
+type = "mistral"
+models = ["mistral-small-latest"]
+
+# ── Azure ────────────────────────────────────────────────
+[azure-openai]
+api_base = "https://RESOURCE.openai.azure.com"
+models = ["my-deployment"]
+
+[azure-openai.my-deployment]
+max_input_tokens = 128_000

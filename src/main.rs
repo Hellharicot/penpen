@@ -17,6 +17,7 @@ use crate::base::{
 use crate::domain::client::SseEvent;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{DisplaySettings, Shared};
+use crate::domain::config::store::ConfigPart;
 use crate::domain::conversation::agents::is_internal_agent_name;
 use crate::domain::ui_port::{self, Kind, render_error};
 use crate::infra::chat::{AppContext, Conversation, ConversationPorts, Input, ReplyRenderer};
@@ -30,7 +31,7 @@ use crate::infra::storage::agents::{InfraAgentStore, list_agents};
 use crate::infra::storage::session::InfraSessionStore;
 use crate::infra::storage::tools::InfraToolStore;
 use crate::infra::storage::ui_state::UiState;
-use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
+use crate::infra::storage::watcher::ConfigWatcher;
 use crate::infra::storage::{InfraConfigStore, load_env_file, paths, setup_logger};
 use crate::infra::sys::attachments::InfraAttachmentLoader;
 use crate::infra::sys::{completion, first_run, model_picker};
@@ -139,11 +140,8 @@ fn tui_services() -> TuiServices {
     TuiServices {
         history_file: paths::history_file(),
         start_watcher: Arc::new(|settings| {
-            let files = ConfigFiles {
-                config: paths::config_file(),
-                clients: paths::clients_file(),
-            };
-            Box::new(ConfigWatcher::start(files, settings.clone()))
+            let files = ConfigPart::ALL.map(|part| (part, paths::part_file(part)));
+            Box::new(ConfigWatcher::start(files.to_vec(), settings.clone()))
         }),
         load_ui_prefs: Arc::new(|| {
             let s = UiState::load(&paths::ui_state_file());

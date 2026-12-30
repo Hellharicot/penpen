@@ -11,7 +11,7 @@ pub const API: Api = Api {
     key_variable: "LINKUP_API_KEY",
     endpoints: &[("global", "https://api.linkup.so")],
     path: "/v1/search",
-    declaration: include_str!("../../../../assets/search/linkup.yaml"),
+    declaration: include_str!("../../../../assets/search/linkup.toml"),
     describe: |settings, declaration| {
         let linkup = &settings.linkup;
         if linkup.allow_deep || linkup.depth == LinkupDepth::Deep {

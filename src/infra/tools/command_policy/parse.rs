@@ -46,7 +46,7 @@ pub fn parse_entries(setting: &str, entries: &[String]) -> Result<Vec<Vec<String
         .map(|entry| {
             parse(entry).ok_or_else(|| {
                 format!(
-                    "`{entry}` in `{setting}` (config.yaml) must be the start of a single \
+                    "`{entry}` in `{setting}` (tools.toml) must be the start of a single \
                      command, such as `cargo test`"
                 )
             })

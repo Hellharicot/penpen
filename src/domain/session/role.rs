@@ -96,9 +96,9 @@ mod tests {
     use crate::domain::conversation::role::RoleLike;
 
     #[test]
-    fn role_prompt_is_skipped_on_yaml_load_and_not_reinterpolated_by_to_role() {
-        let yaml = "model: openai:gpt-4o\nagent: legacy\nrole_prompt: \"cwd={{__cwd__}} now={{__now__}}\"\nmessages: []\n";
-        let mut session: Session = serde_yaml_ng::from_str(yaml).unwrap();
+    fn role_prompt_is_skipped_on_load_and_not_reinterpolated_by_to_role() {
+        let saved = r#"{"model": "openai:gpt-4o", "agent": "legacy", "role_prompt": "cwd={{__cwd__}} now={{__now__}}", "messages": []}"#;
+        let mut session: Session = serde_json::from_str(saved).unwrap();
         assert_eq!(session.role_prompt, "");
 
         session.role_prompt = "  literal {{__cwd__}} {{__now__}}  ".into();

@@ -1,0 +1,14 @@
+name = "read_trace"
+description = "Gives the code that outlines of earlier tasks cited and that is unchanged: its lines as they are now, how it starts, and names it holds. Without `file`, lists the traced files by status: `fresh` (the file is unchanged), `partly_stale` (the file changed around places that are unchanged) or `deleted`. With `file`, returns its `places`. `stale` means that all of them changed: read the current code."
+
+[parameters]
+type = "object"
+required = []
+
+[parameters.properties.file]
+type = "string"
+description = "Repo-relative file path to get the traced places of."
+
+[parameters.properties.list_only]
+type = "boolean"
+description = "Optional. The list is what you get without `file`."

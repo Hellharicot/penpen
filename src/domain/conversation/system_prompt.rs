@@ -48,7 +48,7 @@ fn has_date_line(text: &str) -> bool {
 }
 
 /// Keeps an existing `Current date:` line in the leading system message as-is
-/// (frozen at the first patch of the session, e.g. when loaded from YAML);
+/// (frozen at the first patch of the session, e.g. when loaded from its file);
 /// inserts the supplied date line only if the leading system message has none.
 fn patch_current_date_line(messages: &mut Vec<Message>, date: &str) {
     if messages[0].role.is_system() {

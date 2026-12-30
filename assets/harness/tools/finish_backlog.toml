@@ -1,0 +1,10 @@
+name = "finish_backlog"
+description = "Locks the backlog: sets `backlog: APPROVED` in state.json (requires specs LOCKED, gate APPROVED or SKIPPED, architecture APPROVED, and a non-empty backlog covering all the OBJ-x of specs.toml). Once you end your turn, the build starts on the plan in the background, and the design goes back to the specs."
+
+[parameters]
+type = "object"
+required = []
+
+[parameters.properties.notes]
+type = "string"
+description = "Optional notes recorded in the activity log."

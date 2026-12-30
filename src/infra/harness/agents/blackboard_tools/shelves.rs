@@ -114,8 +114,8 @@ pub(super) fn write_note(path: &Path, project: &Path, body: &str) -> Result<()> 
         commit: head_of(project),
         anchors: Code::new(project).anchors(body),
     };
-    let written = serde_yaml_ng::to_string(&written)?;
-    let sidecar = citations.join(format!("{}.yaml", name.to_string_lossy()));
+    let written = serde_json::to_string_pretty(&written)?;
+    let sidecar = citations.join(format!("{}.json", name.to_string_lossy()));
     crate::infra::harness::board::lock::write_whole(&sidecar, &written)?;
     crate::infra::harness::board::lock::write_whole(path, body)
 }
@@ -127,10 +127,10 @@ pub(super) fn read_note(path: &Path, project: &Path) -> Result<String> {
     let sidecar = path.parent().zip(path.file_name()).map(|(folder, name)| {
         folder
             .join(CITATIONS_DIR)
-            .join(format!("{}.yaml", name.to_string_lossy()))
+            .join(format!("{}.json", name.to_string_lossy()))
     });
     let saved = sidecar.and_then(|v| std::fs::read_to_string(v).ok());
-    let Some(written) = saved.and_then(|v| serde_yaml_ng::from_str::<Written>(&v).ok()) else {
+    let Some(written) = saved.and_then(|v| serde_json::from_str::<Written>(&v).ok()) else {
         return Ok(body);
     };
     let anchors = &written.anchors;

@@ -1,6 +1,7 @@
 use super::set_command::SETTABLE;
 use crate::base::fuzzy_filter;
 use crate::domain::config::settings::AutoMode;
+use crate::domain::config::store::ConfigPart;
 use crate::infra::chat::Conversation;
 
 use std::collections::HashSet;
@@ -60,6 +61,10 @@ impl Conversation {
                 opts
             }
             ":set" => settable_key_options(),
+            ":config" => ConfigPart::ALL
+                .iter()
+                .map(|v| (v.name().to_string(), Some(v.description().to_string())))
+                .collect(),
             _ => vec![],
         }
     }
@@ -154,7 +159,7 @@ fn auto_default_targets() -> Vec<(String, Option<String>)> {
         ),
         (
             "reset".to_string(),
-            Some("reset interactive default to config.yaml".to_string()),
+            Some("reset interactive default to tui.toml".to_string()),
         ),
     ];
     values.extend(auto_mode_options());
@@ -165,7 +170,7 @@ fn auto_default_modes() -> Vec<(String, Option<String>)> {
     let mut values = auto_mode_options();
     values.push((
         "reset".to_string(),
-        Some("reset interactive default to config.yaml".to_string()),
+        Some("reset interactive default to tui.toml".to_string()),
     ));
     values
 }

@@ -1,4 +1,5 @@
 use crate::base::get_env_name;
+use crate::domain::config::store::ConfigPart;
 
 use anyhow::{Context, Result, anyhow};
 
@@ -6,21 +7,17 @@ use std::env;
 use std::fs::create_dir_all;
 use std::path::{Path, PathBuf};
 
-pub(crate) const CONFIG_FILE_NAME: &str = "config.yaml";
-
-pub(crate) const CLIENTS_FILE_NAME: &str = "clients.yaml";
-
 pub(crate) const ENV_FILE_NAME: &str = ".env";
 
 pub(crate) const HISTORY_FILE_NAME: &str = "history.txt";
 
-pub(crate) const UI_STATE_FILE_NAME: &str = "ui_state.yaml";
+pub(crate) const UI_STATE_FILE_NAME: &str = "ui_state.toml";
 
 pub(crate) const SESSIONS_DIR_NAME: &str = "sessions";
 
 pub(crate) const TOOLS_DIR_NAME: &str = "tools";
 
-pub(crate) const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
+pub(crate) const TOOLKITS_FILE_NAME: &str = "toolkits.toml";
 
 pub(crate) const AGENTS_DIR_NAME: &str = "agents";
 
@@ -95,15 +92,9 @@ pub fn local_path(name: &str) -> PathBuf {
     config_dir().join(name)
 }
 
-pub fn config_file() -> PathBuf {
-    match env::var(get_env_name("config_file")) {
-        Ok(value) => PathBuf::from(value),
-        Err(_) => local_path(CONFIG_FILE_NAME),
-    }
-}
-
-pub fn clients_file() -> PathBuf {
-    local_path(CLIENTS_FILE_NAME)
+/// One of the files of the configuration. They are all in its folder.
+pub fn part_file(part: ConfigPart) -> PathBuf {
+    local_path(&format!("{}.toml", part.name()))
 }
 
 /// Persistent input history for the interactive TUI.
@@ -153,7 +144,7 @@ pub fn agent_file(name: &str) -> PathBuf {
 
 /// The models that can be used, as the APIs last listed them. Can be deleted.
 pub fn available_models_file() -> PathBuf {
-    cache_dir().join("models.yaml")
+    cache_dir().join("models.json")
 }
 
 /// The copies in which `_tester` works, and what it builds. Can be deleted.

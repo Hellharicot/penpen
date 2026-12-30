@@ -2,27 +2,27 @@
 
 PenPen runs on your machine and has no server: it collects nothing about you. Under the GDPR, you, or the organisation you work for, decide what goes to which provider. PenPen helps by design:
 
-- **No telemetry**: PenPen only contacts the providers, search APIs and pages you configure. `--sync-models` and `:sync` ask before they query a provider. `models.sync_on_startup: true` is the standing consent for launch: at each start of the interactive TUI, PenPen then queries only the clients of your `clients.yaml` for their model list — a request that carries your API key but no conversation and no identifier of you — keeps the answer in `~/.cache/penpen/models.yaml`, and only shows you what changed. It never runs in ACP mode, nor in piped non-interactive runs.
+- **No telemetry**: PenPen only contacts the providers, search APIs and pages you configure. `--sync-models` and `:sync` ask before they query a provider. `models.sync_on_startup = true` is the standing consent for launch: at each start of the interactive TUI, PenPen then queries only the clients of your `clients.toml` for their model list — a request that carries your API key but no conversation and no identifier of you — keeps the answer in `~/.cache/penpen/models.yaml`, and only shows you what changed. It never runs in ACP mode, nor in piped non-interactive runs.
 - **Stateless calls**: each request carries the whole conversation, so PenPen needs nothing stored on the side of the provider. PenPen always sends `store: false` to the OpenAI Responses API, which otherwise keeps requests 30 days. It sends no identifier of you.
 - **Local and private**: your tools run here, and your sessions, keys, logs and caches stay in `~/.config/penpen/`, `~/.cache/penpen/` and the `.penpen/` folder of each project. PenPen makes these folders readable by you only.
 - **Minimal by default**: a conversation is only saved when you ask, only the last 500 input lines are kept locally in `~/.config/penpen/history.txt` (readable by you only), and the debug log is off. Activity logs are also off unless explicitly enabled. CODE mode keeps its documents, conversations and aggregate usage, as said [below](#code-mode).
-- **Nothing about you in requests**: besides the conversation and the description of the tools, a request carries the date, which `requests.date: false` turns off, and no user agent unless you set `requests.user_agent`.
+- **Nothing about you in requests**: besides the conversation and the description of the tools, a request carries the date, which `requests.date = false` turns off, and no user agent unless you set `requests.user_agent`.
 
 ## CODE Mode
 
 What CODE mode keeps stays in the `.penpen/` folder of the project, readable by you only, and never goes to a provider unless an agent reads it:
 
-- **The cumulative usage**, `usage.yaml`: only aggregate input, cached and output tokens, cost and request count, kept so the total survives a restart. It contains no prompts, tool events or debug details, and is not controlled by the activity-log setting.
-- **The activity log**, `logs.csv`: each call to a model, each tool an agent used, each step of PenPen, and the start of what you type to the agents. It is off by default; `code.activity_log: true` enables it for debugging.
+- **The cumulative usage**, `usage.json`: only aggregate input, cached and output tokens, cost and request count, kept so the total survives a restart. It contains no prompts, tool events or debug details, and is not controlled by the activity-log setting.
+- **The activity log**, `logs.csv`: each call to a model, each tool an agent used, each step of PenPen, and the start of what you type to the agents. It is off by default; `code.activity_log = true` enables it for debugging.
 - **The archives**: when a feature is closed, its documents, the conversations of its agents, its cumulative usage, its activity log when enabled, and the commits of its tasks in `workbench.bundle`. They stay until `:archive delete` deletes them.
 
 What CODE mode writes in your repository is another matter, as you may push it. The commits that reach your branch are signed with how they were made (see [CODE Mode](code-mode.md#what-your-branch-gets)), so that whoever reads them knows that AI wrote them and how they were checked. By default, the signature says only that, of the code: the version of PenPen and what the AI review concluded. It holds no name, email, date or model.
 
-What you did is another matter: that you decided the specs, approved each commit, viewed the diff, edited a task. With the author of the commit, which is your Git identity as with any commit, that is information about you, and Git history is hard to erase once shared. So PenPen writes it only when you choose to, with `code.commit_signature: full`.
+What you did is another matter: that you decided the specs, approved each commit, viewed the diff, edited a task. With the author of the commit, which is your Git identity as with any commit, that is information about you, and Git history is hard to erase once shared. So PenPen writes it only when you choose to, with `code.commit_signature = "full"`.
 
 - On your own projects, it tells whoever reads them how far a person checked the code.
 - In an organisation, it can also say how each person reviews. Whether to share it is for you and your organisation to decide, with its data protection officer if it has one.
-- `code.commit_signature: none` writes no signature at all.
+- `code.commit_signature = "none"` writes no signature at all.
 
 What you send is another matter: a provider gets everything in the conversation, including the files and command output its agents read. Keep secrets out of what agents can read, and choose a provider you can trust with your code. On its side, check where it processes your data, how long it keeps it, and whether it trains on it. In December 2026, their terms said:
 

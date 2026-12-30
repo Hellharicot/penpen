@@ -1,8 +1,8 @@
-//! `state.yaml`: the locks of the blackboard, and the phase deduced from them.
+//! `state.json`: the locks of the blackboard, and the phase deduced from them.
 //!
 //! Only the harness writes it. The blackboard's Markdown files hold no state, so
 //! writing one never changes a lock. Old projects kept the state at the top of those files:
-//! it is moved to `state.yaml` on load.
+//! it is moved to `state.json` on load.
 
 mod phase;
 mod store;

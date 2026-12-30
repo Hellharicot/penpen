@@ -866,8 +866,8 @@ fn normalized_efficiency_excludes_idle_gaps_and_normalizes_by_units() {
     let log = dir.join("logs.csv");
     fs::write(&log, format!("{}\n", lines.join("\n"))).unwrap();
     fs::write(
-        dir.join("specs.yaml"),
-        "objectives:\n  - id: OBJ-1\n    statement: a\n  - id: OBJ-2\n    statement: b\n",
+        dir.join("specs.toml"),
+        "[OBJ-1]\ntitle = \"a\"\n\n[OBJ-2]\ntitle = \"b\"\n",
     )
     .unwrap();
     let text = super::format::summarize_dir(&dir).unwrap().unwrap();

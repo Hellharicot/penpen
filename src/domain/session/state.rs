@@ -288,7 +288,7 @@ impl Session {
         }
         data["messages"] = json!(self.messages);
 
-        let output = serde_yaml_ng::to_string(&data).with_context(|| {
+        let output = serde_json::to_string_pretty(&data).with_context(|| {
             format!(
                 "Unable to show info about session '{}'",
                 self.display_name()

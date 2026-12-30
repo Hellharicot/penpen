@@ -34,7 +34,7 @@ fn read_cache() -> Result<AvailableModels> {
     }
     let error = || format!("Failed to load '{}'", path.display());
     let content = read_to_string(&path).with_context(error)?;
-    serde_yaml_ng::from_str(&content).with_context(error)
+    serde_json::from_str(&content).with_context(error)
 }
 
 /// Asks these clients for their models, and keeps them in the cache. The others, and those
@@ -56,7 +56,7 @@ pub async fn sync_models(
     }
     let path = paths::available_models_file();
     ensure_parent_exists(&path)?;
-    let content = serde_yaml_ng::to_string(&cache)?;
+    let content = serde_json::to_string_pretty(&cache)?;
     write(&path, content).with_context(|| format!("Failed to write to '{}'", path.display()))?;
     Ok(results)
 }

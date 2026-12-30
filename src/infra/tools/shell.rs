@@ -77,7 +77,10 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
                     settings.max_command_length
                 )];
                 if settings.read_dotfiles {
-                    notes.push("`read_dotfiles: true` is enabled (PenPen's own `.env` and `.penpen/` stay blocked).".to_string());
+                    notes.push(
+                        "`read_dotfiles` is on (PenPen's own `.env` and `.penpen/` stay blocked)."
+                            .to_string(),
+                    );
                 }
                 if !settings.read_commands.is_empty() {
                     notes.push(format!(

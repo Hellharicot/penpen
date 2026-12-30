@@ -1,0 +1,37 @@
+name = "finish_review"
+description = "Gives the review verdict. APPROVED is refused until PenTest has run a test in this review (ask_pentest) — any test, listed in `test_commands` or not. For the review of a deliverable, list each defect against one of its objectives in `defects`: CHANGES_REQUESTED reopens it with corrective tasks. What no objective states goes to `spec_gaps`, for PenSpecs: it does not block the deliverable. For the final review of the branch, APPROVED is accepted once PenTest has run a test; `test_commands` is only an allowlist, and a command whose success is required is stated in the specs' success criteria."
+
+[parameters]
+type = "object"
+required = ["verdict"]
+
+[parameters.properties.verdict]
+type = "string"
+description = "Verdict of the review."
+enum = ["APPROVED", "CHANGES_REQUESTED"]
+
+[parameters.properties.defects]
+type = "array"
+description = 'For a deliverable or final review. Each broken objective (`kind: "objective"`, default) or failing repository invariant / existing test (`kind: "invariant"`).'
+
+[parameters.properties.defects.items]
+type = "object"
+required = ["objective", "finding"]
+
+[parameters.properties.defects.items.properties.kind]
+type = "string"
+description = "Defaults to `objective`. Use `invariant` when an existing repository guard or test fails (for example `tests/architecture.rs` or an unrelated existing suite) without mapping cleanly to one `OBJ-x`."
+enum = ["objective", "invariant"]
+
+[parameters.properties.defects.items.properties.objective]
+type = "string"
+description = 'The `OBJ-x` that the defect breaks (for `kind: "objective"`), or a short identifier of the failing invariant/check (for `kind: "invariant"`, e.g. `mod_rs_only_declares_modules_and_imports`).'
+
+[parameters.properties.defects.items.properties.finding]
+type = "string"
+description = "The rule that the code breaks, in general terms; every path found breaking it and the paths checked that hold; then, for one failing path, the input, the expected result, the one found, and the test that shows it."
+
+[parameters.properties.spec_gaps]
+type = "array"
+description = "For the review of a deliverable. What you found that no objective states, such as a case nobody decided, each self-contained."
+items = { type = "string" }

@@ -17,7 +17,7 @@ use std::sync::Mutex;
 /// What to say, and whether the penguin says it.
 static SIGNATURE: Mutex<(CommitSignature, bool)> = Mutex::new((CommitSignature::Ai, true));
 
-/// Read again whenever settings are at hand, so a changed `config.yaml` applies.
+/// Read again whenever settings are at hand, so a changed `code.toml` applies.
 pub fn use_settings(harness: &HarnessSettings) {
     let settings = (harness.commit_signature, harness.commit_mascot);
     *SIGNATURE.lock().unwrap_or_else(|v| v.into_inner()) = settings;

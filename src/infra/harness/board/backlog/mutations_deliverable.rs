@@ -117,7 +117,7 @@ pub(super) fn deliverable_mut<'a>(
     id: &str,
 ) -> Result<&'a mut Deliverable> {
     let found = deliverables.iter_mut().find(|d| d.id == id);
-    found.ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))
+    found.ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.toml`"))
 }
 
 fn check_deliverable_dependencies(
@@ -131,7 +131,7 @@ fn check_deliverable_dependencies(
             bail!("Deliverable `{id}` cannot depend on itself");
         }
         if !deliverables.iter().any(|d| d.id == *dep) {
-            bail!("Deliverable `{dep}` not found in `backlog.yaml`");
+            bail!("Deliverable `{dep}` not found in `backlog.toml`");
         }
         if run::deliverable_run(dir, dep)?.status.is_superseded() {
             bail!("Deliverable `{dep}` is superseded and cannot satisfy a dependency");
@@ -299,7 +299,7 @@ pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> boo
     let deliverable = deliverables
         .iter()
         .find(|d| d.id == id)
-        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.toml`"))?;
     let status = deliverable_runs
         .get(id)
         .map(|v| v.status)
@@ -346,7 +346,7 @@ pub fn remove_deliverable(actor: &Actor, dir: &Path, id: &str) -> Result<()> {
         .iter()
         .find(|d| d.id == id)
         .cloned()
-        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.toml`"))?;
     let status = run::deliverable_run(dir, id)?.status;
     ensure_supersensible(actor, dir, id, status)?;
     let tasks = load_backlog(dir)?;

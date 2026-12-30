@@ -2,6 +2,7 @@
 //!
 //! A copy of each document is kept with its conversation, and goes away with it: an agent that
 //! starts afresh reads the documents, so there is nothing to tell it.
+use crate::infra::harness::board::backlog::{deliverables_text, parse_deliverables};
 use crate::infra::harness::board::copies::DELIVERABLE_COPY;
 use crate::infra::harness::board::state::{phase_session_name, pilot_phase};
 use crate::infra::tools::edit::diff;
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// A longer diff costs more than it tells.
 const MAX_DIFF_CHARS: usize = 4000;
 
-fn current_deliverable_yaml(dir: &Path) -> Result<Option<(String, String)>> {
+fn current_deliverable_text(dir: &Path) -> Result<Option<(String, String)>> {
     let Some(id) = crate::infra::harness::board::run::building_deliverable(dir)? else {
         return Ok(None);
     };
@@ -23,20 +24,19 @@ fn current_deliverable_yaml(dir: &Path) -> Result<Option<(String, String)>> {
     let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
         return Ok(None);
     };
-    let yaml = serde_yaml_ng::to_string(&deliverable)
-        .context("Unable to serialize current deliverable")?;
-    Ok(Some((id, yaml)))
+    let text = deliverables_text(&[deliverable])?;
+    Ok(Some((id, text)))
 }
 
 /// The document that a tool replaces or changes.
 fn written_by(tool: &str) -> Option<&'static str> {
     match tool {
-        "add_spec" | "add_specs" | "update_spec" | "remove_spec" => Some("specs.yaml"),
+        "add_spec" | "add_specs" | "update_spec" | "remove_spec" => Some("specs.toml"),
         "write_audit" => Some("audit.md"),
         "write_architecture" => Some("architecture.md"),
         // Otherwise what the backlogger writes would pass for a change of the user.
         "add_task" | "update_task" | "remove_task" | "dispatch_penscribe" | "add_deliverable"
-        | "update_deliverable" | "remove_deliverable" => Some("backlog.yaml"),
+        | "update_deliverable" | "remove_deliverable" => Some("backlog.toml"),
         "write_review" => Some("review.md"),
         _ => None,
     }
@@ -45,10 +45,10 @@ fn written_by(tool: &str) -> Option<&'static str> {
 /// The document that a tool gives as a whole.
 fn read_by(tool: &str) -> Option<&'static str> {
     match tool {
-        "read_specs" => Some("specs.yaml"),
+        "read_specs" => Some("specs.toml"),
         "read_audit" => Some("audit.md"),
         "read_architecture" => Some("architecture.md"),
-        "read_tasks" => Some("backlog.yaml"),
+        "read_tasks" => Some("backlog.toml"),
         "read_review" => Some("review.md"),
         _ => None,
     }
@@ -79,7 +79,7 @@ impl<'a> Seen<'a> {
         let Some(file) = written_by(tool) else {
             return Ok(None);
         };
-        let change = if file == "backlog.yaml" && self.phase == "build" {
+        let change = if file == "backlog.toml" && self.phase == "build" {
             self.take_deliverable_change()?
         } else {
             self.take_change(file)?
@@ -101,10 +101,10 @@ impl<'a> Seen<'a> {
             return self.save_deliverable();
         }
         match written_by(tool).or(read_by(tool)) {
-            // Non-spec phases read the frozen increment snapshot of `specs.yaml`, not the live file.
-            Some("specs.yaml") if self.phase != "specs" => Ok(()),
-            // In the build phase, `_lead` sees only the current deliverable, never the full `backlog.yaml`.
-            Some("backlog.yaml") if self.phase == "build" => self.save_deliverable(),
+            // Non-spec phases read the frozen increment snapshot of `specs.toml`, not the live file.
+            Some("specs.toml") if self.phase != "specs" => Ok(()),
+            // In the build phase, `_lead` sees only the current deliverable, never the full `backlog.toml`.
+            Some("backlog.toml") if self.phase == "build" => self.save_deliverable(),
             Some(file) => self.save(file),
             None => Ok(()),
         }
@@ -121,12 +121,12 @@ impl<'a> Seen<'a> {
             if file == DELIVERABLE_COPY {
                 notes.extend(
                     self.take_deliverable_change()?
-                        .map(|change| format!("`backlog.yaml`: {change}")),
+                        .map(|change| format!("`backlog.toml`: {change}")),
                 );
                 continue;
             }
-            if file == "backlog.yaml" && self.phase == "build" {
-                let _ = fs::remove_file(self.copies.join("backlog.yaml"));
+            if file == "backlog.toml" && self.phase == "build" {
+                let _ = fs::remove_file(self.copies.join("backlog.toml"));
                 continue;
             }
             if let Some(change) = self.take_change(&file)? {
@@ -142,11 +142,11 @@ impl<'a> Seen<'a> {
     }
 
     fn save_deliverable(&self) -> Result<()> {
-        let Some((_, yaml)) = current_deliverable_yaml(self.dir)? else {
+        let Some((_, text)) = current_deliverable_text(self.dir)? else {
             return Ok(());
         };
         fs::create_dir_all(&self.copies)
-            .and_then(|_| fs::write(self.copies.join(DELIVERABLE_COPY), yaml))
+            .and_then(|_| fs::write(self.copies.join(DELIVERABLE_COPY), text))
             .with_context(|| "Unable to keep a copy of the current deliverable")?;
         Ok(())
     }
@@ -156,13 +156,13 @@ impl<'a> Seen<'a> {
         let Ok(before) = fs::read_to_string(&copy) else {
             return Ok(None);
         };
-        let Some((after_id, after)) = current_deliverable_yaml(self.dir)? else {
+        let Some((after_id, after)) = current_deliverable_text(self.dir)? else {
             return Ok(None);
         };
-        let before_id =
-            serde_yaml_ng::from_str::<crate::infra::harness::board::backlog::Deliverable>(&before)
-                .ok()
-                .map(|d| d.id);
+        let before_id = parse_deliverables(&before)
+            .ok()
+            .and_then(|mut v| v.pop())
+            .map(|d| d.id);
         if before_id.as_deref() != Some(after_id.as_str()) {
             let _ = fs::remove_file(&copy);
             return Ok(None);
@@ -237,28 +237,28 @@ mod tests {
     fn an_agent_is_told_once_and_only_of_what_it_saw() {
         let dir = blackboard("told");
         let specifier = Seen::by(&dir, "PenSpecs").unwrap();
-        edit(&dir, "specs.yaml", "first", "never seen");
+        edit(&dir, "specs.toml", "first", "never seen");
         assert_eq!(specifier.take_changes().unwrap(), None);
 
         specifier.record("read_specs").unwrap();
         assert_eq!(specifier.take_changes().unwrap(), None);
-        edit(&dir, "specs.yaml", "never seen", "by the user");
+        edit(&dir, "specs.toml", "never seen", "by the user");
         // The next phase starts afresh: it costs nothing.
         let auditor = Seen::by(&dir, "PenCheck").unwrap();
         assert_eq!(auditor.take_changes().unwrap(), None);
         let note = specifier.take_changes().unwrap().unwrap();
         assert!(
-            note.contains("specs.yaml") && note.contains("by the user"),
+            note.contains("specs.toml") && note.contains("by the user"),
             "{note}"
         );
         assert!(note.contains("-") && note.contains("never seen"), "{note}");
         assert_eq!(specifier.take_changes().unwrap(), None);
 
-        edit(&dir, "specs.yaml", "by the user", "x".repeat(9000).as_str());
+        edit(&dir, "specs.toml", "by the user", "x".repeat(9000).as_str());
         let note = specifier.take_changes().unwrap().unwrap();
         assert!(note.contains("read it again") && note.len() < 300, "{note}");
 
-        edit(&dir, "specs.yaml", "xxx", "y");
+        edit(&dir, "specs.toml", "xxx", "y");
         specifier.forget();
         assert_eq!(specifier.take_changes().unwrap(), None);
         assert!(Seen::by(&dir, "PenScribe").is_none());
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(specifier.take_changes().unwrap(), None);
 
         // But it does not hide what the user changed just before.
-        edit(&dir, "specs.yaml", "first", "by the user");
+        edit(&dir, "specs.toml", "first", "by the user");
         add_spec(&dir, "again", "g", "w", "t", &[], &[]).unwrap();
         let titles: Vec<_> = read_specs(&dir)
             .unwrap()
@@ -316,8 +316,8 @@ mod tests {
         write_body(&dir, "audit.md", "initial audit\n").unwrap();
         auditor.record("read_audit").unwrap();
 
-        // User edits live specs.yaml for the next increment while Plan lane runs.
-        edit(&dir, "specs.yaml", "first", "next increment");
+        // User edits live specs.toml for the next increment while Plan lane runs.
+        edit(&dir, "specs.toml", "first", "next increment");
         assert!(auditor.take_changes().unwrap().is_none());
         assert!(planner.take_changes().unwrap().is_none());
 
@@ -366,12 +366,12 @@ mod tests {
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Editing D-2 must NOT trigger changes or refuse `dispatch_backlogger` for `_lead`.
-        edit(&dir, "backlog.yaml", "Second", "Second updated");
+        edit(&dir, "backlog.toml", "Second", "Second updated");
         assert!(lead.refuse("dispatch_penscribe").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Editing D-1 DOES refuse `dispatch_backlogger` with D-1's diff.
-        edit(&dir, "backlog.yaml", "First", "First edited by user");
+        edit(&dir, "backlog.toml", "First", "First edited by user");
         let refusal = lead
             .refuse("dispatch_penscribe")
             .unwrap()
@@ -416,13 +416,13 @@ mod tests {
         run::start_deliverable(&dir, &d1, "base").unwrap();
 
         let lead = Seen::by(&dir, "PenBuild").unwrap();
-        // Calling `read_task` or `dispatch_backlogger` in the build phase initializes `current_deliverable.yaml`,
-        // not a full `backlog.yaml` snapshot.
+        // Calling `read_task` or `dispatch_backlogger` in the build phase initializes `current_deliverable.toml`,
+        // not a full `backlog.toml` snapshot.
         lead.record("read_task").unwrap();
-        assert!(!lead.copies.join("backlog.yaml").exists());
+        assert!(!lead.copies.join("backlog.toml").exists());
         assert!(lead.copies.join(super::DELIVERABLE_COPY).exists());
 
-        // Agent-originated `save_deliverables` updates `current_deliverable.yaml` rather than
+        // Agent-originated `save_deliverables` updates `current_deliverable.toml` rather than
         // looking like a user edit.
         update_deliverable(
             &crate::infra::harness::runtime::actor::capture(),
@@ -437,14 +437,14 @@ mod tests {
         assert!(lead.refuse("dispatch_penscribe").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
-        // Recording `dispatch_backlogger` also refreshes only `current_deliverable.yaml`.
+        // Recording `dispatch_backlogger` also refreshes only `current_deliverable.toml`.
         lead.record("dispatch_penscribe").unwrap();
-        assert!(!lead.copies.join("backlog.yaml").exists());
+        assert!(!lead.copies.join("backlog.toml").exists());
 
-        // Legacy full `backlog.yaml` copies are ignored/removed in the build phase.
-        fs::write(lead.copies.join("backlog.yaml"), "deliverables: []\n").unwrap();
+        // Legacy full `backlog.toml` copies are ignored/removed in the build phase.
+        fs::write(lead.copies.join("backlog.toml"), "").unwrap();
         assert_eq!(lead.take_changes().unwrap(), None);
-        assert!(!lead.copies.join("backlog.yaml").exists());
+        assert!(!lead.copies.join("backlog.toml").exists());
 
         // Advancing from D-1 to D-2 clears the stale D-1 snapshot instead of diffing D-1 vs D-2.
         run::finish_deliverable(&dir, &d1, false, "head1").unwrap();

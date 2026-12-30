@@ -176,6 +176,10 @@ impl TuiApp {
             TuiEvent::SelectChatTab { id } => {
                 self.select_chat_tab(id);
             }
+            TuiEvent::Announce { kind, text } => self.apply_event(TuiEvent::Show {
+                circuit: self.submit_target(),
+                message: crate::domain::ui_port::Message::Note(kind, text),
+            }),
             TuiEvent::Notice(text) => self.apply_notice_event(text),
             TuiEvent::Shutdown => self.should_quit = true,
             TuiEvent::ResetQuitRequest => self.quit_requested = false,

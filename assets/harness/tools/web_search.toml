@@ -1,0 +1,15 @@
+name = "web_search"
+description = "Searches the web. Returns for each result its title, URL and an excerpt of the page, and its date when it is known."
+
+[parameters]
+type = "object"
+required = ["query"]
+
+[parameters.properties.query]
+type = "string"
+description = "What to search for, in a few precise words."
+
+[parameters.properties.max_results]
+type = "integer"
+description = "Maximum number of results (default 5, at most 20)."
+default = 5

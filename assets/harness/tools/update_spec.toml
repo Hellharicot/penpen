@@ -1,0 +1,36 @@
+name = "update_spec"
+description = "Updates an existing objective in specs.toml. Only the provided fields are replaced. Fails if the ID is unknown."
+
+[parameters]
+type = "object"
+required = ["id"]
+
+[parameters.properties.id]
+type = "string"
+description = "Identifier of the objective to modify (format OBJ-<n>)."
+
+[parameters.properties.title]
+type = "string"
+description = "New title (optional)."
+
+[parameters.properties.given]
+type = "string"
+description = "New context / precondition (optional)."
+
+[parameters.properties.when]
+type = "string"
+description = "New trigger / action (optional)."
+
+[parameters.properties.then]
+type = "string"
+description = "New expected result (optional)."
+
+[parameters.properties.examples]
+type = "array"
+description = "New list of examples, which replaces the current one (optional)."
+items = { type = "string" }
+
+[parameters.properties.covers]
+type = "array"
+description = "New list of covered OBJ-x IDs (optional)."
+items = { type = "string" }

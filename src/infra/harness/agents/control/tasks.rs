@@ -28,7 +28,7 @@ pub fn report_task(
             let task = tasks
                 .into_iter()
                 .find(|t| t.id == task_id)
-                .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.yaml`"))?;
+                .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.toml`"))?;
             let title = match title.trim() {
                 "" => &task.title,
                 title => title,

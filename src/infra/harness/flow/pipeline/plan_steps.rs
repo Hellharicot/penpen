@@ -207,7 +207,7 @@ pub(super) async fn run_plan_planner(
                 return false;
             }
         };
-        if simple_state(dir, "backlog.yaml")
+        if simple_state(dir, "backlog.toml")
             .ok()
             .and_then(|s| s.status)
             == Some(Status::Approved)

@@ -1,0 +1,22 @@
+name = "read_exploration"
+description = "Reads the explorations of the harness blackboard: yours, and those of the other phases, whose file starts with `pinned/` (durable), `spec/` (Specification) or `plan/` (Audit and Planning). Line numbers next to paths follow the code as it is now, `(changed since)` marks the code to read again, and a first line says when the code moved on. With `list_only: true`, returns the index (`name`, `file`, `heading`, `durable`): start there. With `name`, reads one. With neither, returns all of them, or the index when that is too much."
+
+[parameters]
+type = "object"
+required = []
+
+[parameters.properties.name]
+type = "string"
+description = "Optional name without extension. `pinned/<name>`, `spec/<name>` or `plan/<name>` picks that of one folder. A plain name is looked for in yours first."
+
+[parameters.properties.durable]
+type = "boolean"
+description = "Optional with a plain `name`: true reads only explorations/pinned/<name>.md, false only those that are not durable."
+
+[parameters.properties.list_only]
+type = "boolean"
+description = "When true and `name` is omitted, returns only the list of `.md` files, their `name`, first non-empty line, and whether each is durable instead of full contents."
+
+[parameters.properties.include_durable]
+type = "boolean"
+description = "When false and `name` is omitted, excludes durable files from explorations/pinned/ (default: true)."

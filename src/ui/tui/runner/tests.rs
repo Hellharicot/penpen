@@ -451,7 +451,7 @@ fn quit_plain_command_yes_saves_for_every_save_policy() {
                 QuitPreparation::Commit(transaction) => transaction.commit().unwrap(),
                 QuitPreparation::Cancel => panic!("Yes must save and commit"),
             }
-            assert!(dir.join("policy.yaml").exists());
+            assert!(dir.join("policy.json").exists());
             assert!(tab.conversation.read().session.is_none());
         });
         let _ = std::fs::remove_dir_all(dir);
@@ -570,11 +570,11 @@ fn wq_runner_saves_all_dirty_tabs_and_keeps_clean_or_empty_tabs() {
         let mut result = None;
         recorder::record(&[], || result = Some(transaction.commit()));
         result.unwrap().unwrap();
-        assert!(dir.join("first.yaml").is_file());
-        assert!(dir.join("second.yaml").is_file());
-        assert!(dir.join("code-context.yaml").is_file());
-        assert!(!dir.join("clean.yaml").exists());
-        assert!(!dir.join("empty.yaml").exists());
+        assert!(dir.join("first.json").is_file());
+        assert!(dir.join("second.json").is_file());
+        assert!(dir.join("code-context.json").is_file());
+        assert!(!dir.join("clean.json").exists());
+        assert!(!dir.join("empty.json").exists());
         let archives = std::fs::read_dir(dir.join("_"))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
@@ -671,7 +671,7 @@ fn wq_runner_worker_waits_for_commit_and_escape_cannot_cancel_it() {
         let mut result = None;
         recorder::record(&[], || result = Some(transaction.commit()));
         result.unwrap().unwrap();
-        assert!(dir.join("worker.yaml").is_file());
+        assert!(dir.join("worker.json").is_file());
         assert!(tab.conversation.read().session.is_none());
         assert!(!app.should_quit);
     });
@@ -727,7 +727,7 @@ fn wq_ordinary_q_escape_cancels_and_allows_retry() {
         assert!(!worker.join.as_ref().unwrap().is_finished());
         stop_test_worker(worker, &handle);
         transaction.commit().unwrap();
-        assert!(dir.join("retry.yaml").is_file());
+        assert!(dir.join("retry.json").is_file());
         assert!(tab.conversation.read().session.is_none());
     });
     let _ = std::fs::remove_dir_all(dir);

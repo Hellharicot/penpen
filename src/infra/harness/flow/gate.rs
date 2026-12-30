@@ -45,11 +45,11 @@ fn answers(phase: Phase, audit: AuditMode) -> Vec<(Answer, String)> {
 /// What a phase writes on the blackboard.
 pub fn documents(phase: Phase) -> &'static [&'static str] {
     match phase {
-        Phase::Phase1Spec => &["specs.yaml"],
+        Phase::Phase1Spec => &["specs.toml"],
         Phase::Phase2Audit => &["audit.md"],
-        Phase::Phase3Plan => &["architecture.md", "backlog.yaml"],
+        Phase::Phase3Plan => &["architecture.md", "backlog.toml"],
         // With the summary of each deliverable, from its folder.
-        Phase::Phase4Build => &["backlog.yaml"],
+        Phase::Phase4Build => &["backlog.toml"],
         Phase::Phase5Review | Phase::EndOfPipeline => &["review.md"],
     }
 }
@@ -128,8 +128,8 @@ pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
 /// Whether PenPen can still read it.
 pub(crate) fn check_document(dir: &Path, file: &str) -> Result<()> {
     match file {
-        "specs.yaml" => read_specs(dir).map(|_| ()),
-        "backlog.yaml" => load_backlog(dir).map(|_| ()),
+        "specs.toml" => read_specs(dir).map(|_| ()),
+        "backlog.toml" => load_backlog(dir).map(|_| ()),
         _ => Ok(()),
     }
     .with_context(|| format!("`{file}` has a mistake: open it again to fix it"))
@@ -150,7 +150,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-gate-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         init_blackboard(&dir, "main").unwrap();
-        assert_eq!(existing_documents(&dir, Phase::Phase1Spec), ["specs.yaml"]);
+        assert_eq!(existing_documents(&dir, Phase::Phase1Spec), ["specs.toml"]);
         assert!(existing_documents(&dir, Phase::Phase2Audit).is_empty());
 
         // The editor is only looked for once.
@@ -163,15 +163,15 @@ mod tests {
         fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
         let settings = Settings::default();
         settings.tui.write().editor = Some(editor.display().to_string());
-        fs::write(dir.join("next"), "objectives: []\n# mine\n").unwrap();
-        open_document(&settings, &dir, "specs.yaml").await;
-        let text = fs::read_to_string(dir.join("specs.yaml")).unwrap();
+        fs::write(dir.join("next"), "next_id = 1\n# mine\n").unwrap();
+        open_document(&settings, &dir, "specs.toml").await;
+        let text = fs::read_to_string(dir.join("specs.toml")).unwrap();
         assert!(text.contains("# mine"), "{text}");
         assert!(changed_files(&dir).unwrap().is_empty());
 
-        fs::write(dir.join("next"), "objectives: [\n").unwrap();
-        open_document(&settings, &dir, "specs.yaml").await;
-        let error = check_document(&dir, "specs.yaml").unwrap_err().to_string();
+        fs::write(dir.join("next"), "[OBJ-1\n").unwrap();
+        open_document(&settings, &dir, "specs.toml").await;
+        let error = check_document(&dir, "specs.toml").unwrap_err().to_string();
         assert!(error.contains("mistake"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -259,12 +259,12 @@ mod blackboard_tests {
             update_state_typed(
                 &crate::infra::harness::runtime::actor::capture(),
                 &dir,
-                "specs.yaml",
+                "specs.toml",
                 &[("status", "LOCKED")],
             )
             .unwrap();
-            record_checksum(&dir, "specs.yaml").unwrap();
-            write(dir.join("specs.yaml"), "objectives: []\n# changed\n").unwrap();
+            record_checksum(&dir, "specs.toml").unwrap();
+            write(dir.join("specs.toml"), "next_id = 1\n# changed\n").unwrap();
 
             let checked =
                 crate::infra::harness::flow::gate::check_blackboard_with(&dir, |_| answer);

@@ -246,11 +246,11 @@ mod tests {
             agents: BTreeMap::from([
                 (
                     "boss".to_string(),
-                    "---\ndelegates: [worker, gone]\n---\nLead.".to_string(),
+                    "+++\ndelegates = [\"worker\", \"gone\"]\n+++\nLead.".to_string(),
                 ),
                 (
                     "worker".to_string(),
-                    "---\ndescription: Works\ndelegates: [boss]\n---\nWork.".to_string(),
+                    "+++\ndescription = \"Works\"\ndelegates = [\"boss\"]\n+++\nWork.".to_string(),
                 ),
             ]),
         })

@@ -1,0 +1,47 @@
+name = "add_deliverable"
+description = "Adds a deliverable to the backlog (backlog.toml) with an automatic D-N id. A deliverable is a slice of the feature that can be tested and reviewed on its own. PenScribe then adds its tasks. Locked until architecture.md is APPROVED (finish_architecture). Reserved for PenPlan."
+
+[parameters]
+type = "object"
+required = ["title", "acceptance"]
+
+[parameters.properties.title]
+type = "string"
+description = "Short title of what the user gets with it."
+
+[parameters.properties.description]
+type = "string"
+description = "What it delivers, the components it changes, and its boundaries with the other deliverables."
+
+[parameters.properties.covers]
+type = "array"
+description = "OBJ-x objectives of specs.toml that it delivers in full (e.g. [OBJ-1, OBJ-3]). A deliverable covers objectives, removes some, or both."
+items = { type = "string" }
+
+[parameters.properties.depends_on]
+type = "array"
+description = "Ids of the deliverables that must be finished before it starts (e.g. [D-1])."
+items = { type = "string" }
+
+[parameters.properties.explorations]
+type = "array"
+description = "Optional durable exploration names from `explorations/pinned/` (e.g. [crossterm-api]) whose verified facts or API docs should be attached to this deliverable's execution tasks."
+items = { type = "string" }
+
+[parameters.properties.acceptance]
+type = "string"
+description = "Command that succeeds (exit code 0) only when the whole deliverable works, preferring an existing module or package test filter, e.g. cargo test cart::. Only the command, without any other text, as the harness runs it. Only write a command whose syntax you are sure of, as it cannot be tried before the code exists."
+
+[parameters.properties.type]
+type = "string"
+description = "The Conventional Commits type of its commit. feat when the user gets something new, fix when it corrects what they had. Tests accompany a deliverable rather than being one on their own."
+enum = ["feat", "fix", "refactor", "perf", "docs", "chore"]
+
+[parameters.properties.scope]
+type = "string"
+description = "The part of the code it changes, in one word, for its commit, as in feat(cart). From the components of the architecture. Leave it out when it changes several parts."
+
+[parameters.properties.removes]
+type = "array"
+description = "OBJ-x that this increment removed from the specs while an earlier deliverable had built them. This deliverable takes their behavior out; the earlier one is never changed."
+items = { type = "string" }

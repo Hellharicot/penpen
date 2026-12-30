@@ -420,7 +420,7 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
     let runs = run::load_deliverable_runs(dir)?;
     let tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter().find(|t| t.id == task_id) else {
-        bail!("Task `{task_id}` not found in `backlog.yaml`");
+        bail!("Task `{task_id}` not found in `backlog.toml`");
     };
     if task.status().is_closed() {
         bail!(

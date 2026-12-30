@@ -1,13 +1,11 @@
-//! Changes to `clients.yaml` that keep its comments and layout: adding and removing
-//! clients and models. The result is read again and compared with what was meant, so a
-//! layout this does not understand is refused instead of damaged.
+//! Changes to `clients.toml` that keep its comments and layout: adding clients, and adding and
+//! removing active models. The settings of a model stay when it is removed from the active
+//! ones, for when it is back.
 use anyhow::{Context, Result, bail};
-use serde_yaml_ng::{Mapping, Value};
+use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
 
-use std::fmt::Write;
-
-const LLM: &str = "llm";
 const MODELS: &str = "models";
+const ITEM_INDENT: &str = "\n  ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
@@ -24,287 +22,149 @@ pub enum Change {
 }
 
 pub fn edit_clients(content: &str, changes: &[Change]) -> Result<String> {
-    let mut document = Document::new(content);
-    let mut expected = parse(content)?;
+    let mut document: DocumentMut = content.parse().context("Invalid TOML")?;
     for change in changes {
-        document.apply(change)?;
-        apply(&mut expected, change);
-    }
-    let edited = document.text();
-    if parse(&edited).ok() != Some(expected) {
-        bail!("Its layout is not one that PenPen can change");
-    }
-    Ok(edited)
-}
-
-/// The lines about a model, when there is more than its name.
-pub fn model_options(content: &str, client: &str, model: &str) -> Option<String> {
-    let document = Document::new(content);
-    let line = document.find(&[LLM, client, MODELS, model])?;
-    let value = document.value(line);
-    let end = document.end(line);
-    if value.is_empty() && end == line + 1 {
-        return None;
-    }
-    let indent = indent(&document.lines[line]);
-    let lines = document.lines[line..end].iter();
-    let lines = lines.map(|v| v.get(indent..).unwrap_or_default().to_string());
-    Some(lines.collect::<Vec<_>>().join("\n"))
-}
-
-// ---- What is meant ----------------------------------------------------------------
-
-/// With empty values alike, as `models:` and `models: {}` mean the same.
-fn parse(content: &str) -> Result<Value> {
-    let value: Value = serde_yaml_ng::from_str(content).context("Invalid YAML")?;
-    Ok(normalize(value))
-}
-
-fn normalize(value: Value) -> Value {
-    match value {
-        Value::Mapping(fields) if fields.is_empty() => Value::Null,
-        Value::Mapping(fields) => {
-            let fields = fields.into_iter().map(|(k, v)| (k, normalize(v)));
-            Value::Mapping(fields.collect())
-        }
-        value => value,
-    }
-}
-
-fn apply(config: &mut Value, change: &Change) {
-    match change {
-        Change::AddClient(client, settings) => {
-            let clients = child(child_map(config), LLM);
-            let clients = child_map(clients);
-            if !clients.contains_key(client.as_str()) {
-                let settings = settings
-                    .iter()
-                    .map(|(k, v)| (k.clone().into(), v.clone().into()));
-                let settings = Value::Mapping(settings.collect());
-                clients.insert(client.clone().into(), normalize(settings));
-            }
-        }
-        Change::AddModel { client, model } => {
-            child_map(models_of(config, client))
-                .entry(model.clone().into())
-                .or_insert(Value::Null);
-        }
-        Change::RemoveModel { client, model } => {
-            let models = models_of(config, client);
-            child_map(models).shift_remove(model.as_str());
-            *models = normalize(std::mem::take(models));
-        }
-    }
-}
-
-fn models_of<'a>(config: &'a mut Value, client: &str) -> &'a mut Value {
-    let clients = child(child_map(config), LLM);
-    let client = child(child_map(clients), client);
-    child(child_map(client), MODELS)
-}
-
-fn child<'a>(fields: &'a mut Mapping, key: &str) -> &'a mut Value {
-    fields.entry(key.into()).or_insert(Value::Null)
-}
-
-fn child_map(value: &mut Value) -> &mut Mapping {
-    if !value.is_mapping() {
-        *value = Mapping::new().into();
-    }
-    value.as_mapping_mut().expect("just set")
-}
-
-// ---- The lines --------------------------------------------------------------------
-
-struct Document {
-    lines: Vec<String>,
-}
-
-impl Document {
-    fn new(content: &str) -> Self {
-        let lines = content.lines().map(|v| v.to_string()).collect();
-        Self { lines }
-    }
-
-    fn text(&self) -> String {
-        self.lines.iter().fold(String::new(), |mut text, line| {
-            let _ = writeln!(text, "{line}");
-            text
-        })
-    }
-
-    fn apply(&mut self, change: &Change) -> Result<()> {
         match change {
-            Change::AddClient(client, settings) => {
-                if self.find(&[LLM, client]).is_some() {
-                    return Ok(());
-                }
-                let llm = self.find_or_add(None, LLM);
-                let client = self.find_or_add(Some(llm), client);
-                for (key, value) in settings {
-                    let line = self.find_or_add(Some(client), key);
-                    let value = serde_yaml_ng::to_string(value)?;
-                    self.lines[line] = format!("{} {}", self.lines[line], value.trim_end());
-                }
-            }
+            Change::AddClient(client, settings) => add_client(&mut document, client, settings),
             Change::AddModel { client, model } => {
-                let mut parent = None;
-                for key in [LLM, client, MODELS, model] {
-                    parent = Some(self.find_or_add(parent, key));
+                if !document.contains_key(client) {
+                    add_client(&mut document, client, &[]);
                 }
+                add_model(models_of(&mut document, client)?, model);
             }
             Change::RemoveModel { client, model } => {
-                if let Some(line) = self.find(&[LLM, client, MODELS, model]) {
-                    self.lines.drain(line..self.end(line));
+                if document.contains_key(client) {
+                    remove_model(models_of(&mut document, client)?, model);
                 }
             }
         }
-        Ok(())
     }
-
-    fn find(&self, path: &[&str]) -> Option<usize> {
-        let mut parent = None;
-        for key in path {
-            parent = Some(self.find_child(parent, key)?);
-        }
-        parent
-    }
-
-    fn find_child(&self, parent: Option<usize>, key: &str) -> Option<usize> {
-        let mut children = self.children(parent).into_iter();
-        children.find(|v| split_key(&self.lines[*v]).is_some_and(|(k, _)| k == key))
-    }
-
-    /// The lines of the keys right under `parent`.
-    fn children(&self, parent: Option<usize>) -> Vec<usize> {
-        let (start, end) = match parent {
-            Some(parent) => (parent + 1, self.end(parent)),
-            None => (0, self.lines.len()),
-        };
-        let lines = (start..end).filter(|v| is_content(&self.lines[*v]));
-        let mut lines = lines.peekable();
-        let Some(level) = lines.peek().map(|v| indent(&self.lines[*v])) else {
-            return vec![];
-        };
-        lines.filter(|v| indent(&self.lines[*v]) == level).collect()
-    }
-
-    /// The line after the last one of a key: of its value, or a comment inside it.
-    fn end(&self, key: usize) -> usize {
-        let level = indent(&self.lines[key]);
-        let mut end = key + 1;
-        for (i, line) in self.lines.iter().enumerate().skip(key + 1) {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if indent(line) <= level && is_content(line) {
-                break;
-            }
-            if indent(line) <= level {
-                continue;
-            }
-            end = i + 1;
-        }
-        end
-    }
-
-    fn value(&self, line: usize) -> &str {
-        let value = split_key(&self.lines[line]).map_or("", |(_, value)| value);
-        match value.starts_with('#') {
-            true => "",
-            false => value,
-        }
-    }
-
-    fn find_or_add(&mut self, parent: Option<usize>, key: &str) -> usize {
-        if let Some(line) = self.find_child(parent, key) {
-            return line;
-        }
-        let siblings = self.children(parent);
-        let level = match (siblings.first(), parent) {
-            (Some(sibling), _) => indent(&self.lines[*sibling]),
-            (None, Some(parent)) => indent(&self.lines[parent]) + 2,
-            (None, None) => 0,
-        };
-        if let Some(parent) = parent
-            && ["{}", "null", "~"].contains(&self.value(parent))
-        {
-            let end = self.lines[parent].rfind(':').map_or(0, |v| v + 1);
-            self.lines[parent].truncate(end);
-        }
-        let line = match siblings.last() {
-            Some(sibling) => self.end(*sibling),
-            None => parent.map_or(self.lines.len(), |v| v + 1),
-        };
-        let key = quote_key(key);
-        self.lines.insert(line, format!("{:level$}{key}:", ""));
-        line
-    }
+    Ok(document.to_string())
 }
 
-fn indent(line: &str) -> usize {
-    line.len() - line.trim_start_matches(' ').len()
+fn add_client(document: &mut DocumentMut, name: &str, settings: &[(String, String)]) {
+    if document.contains_key(name) {
+        return;
+    }
+    let mut client = Table::new();
+    if !document.is_empty() {
+        client.decor_mut().set_prefix("\n");
+    }
+    for (key, setting) in settings {
+        client.insert(key, value(setting));
+    }
+    document.insert(name, Item::Table(client));
 }
 
-fn is_content(line: &str) -> bool {
-    let line = line.trim();
-    !line.is_empty() && !line.starts_with('#')
-}
-
-/// A key and what follows its colon.
-fn split_key(line: &str) -> Option<(String, &str)> {
-    let line = line.trim();
-    let quote = line.chars().next().filter(|v| matches!(v, '"' | '\''));
-    let end = match quote {
-        Some(quote) => line[1..].find(quote)? + 2,
-        None => line
-            .find(": ")
-            .or_else(|| line.strip_suffix(':').map(|v| v.len()))?,
+fn models_of<'a>(document: &'a mut DocumentMut, client: &str) -> Result<&'a mut Array> {
+    let item = document.get_mut(client).and_then(Item::as_table_like_mut);
+    let Some(item) = item else {
+        bail!("`{client}` is not a client");
     };
-    let key = serde_yaml_ng::from_str(&line[..end]).ok()?;
-    let value = line[end..].trim_start().strip_prefix(':')?;
-    Some((key, value.trim()))
+    let models: &mut dyn TableLike = item;
+    let models = models.entry(MODELS).or_insert_with(|| value(Array::new()));
+    let models = models.as_array_mut();
+    models.with_context(|| format!("`{MODELS}` of `{client}` is not a list"))
 }
 
-/// Names such as `@cf/model` or `123` mean something else in YAML without quotes.
-fn quote_key(key: &str) -> String {
-    let is_plain = key.starts_with(|v: char| v.is_ascii_alphabetic())
-        && key
-            .chars()
-            .all(|v| v.is_ascii_alphanumeric() || "-_./:".contains(v))
-        && !key.ends_with(':')
-        && serde_yaml_ng::from_str::<Value>(key).is_ok_and(|v| v.is_string());
-    match is_plain {
-        true => key.to_string(),
-        false => format!("'{}'", key.replace('\'', "''")),
+fn position(models: &Array, name: &str) -> Option<usize> {
+    models.iter().position(|v| v.as_str() == Some(name))
+}
+
+/// One model per line, unless the list is on one line and has only one.
+fn add_model(models: &mut Array, name: &str) {
+    if position(models, name).is_some() {
+        return;
+    }
+    if models.is_empty()
+        && models
+            .trailing()
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+    {
+        models.push(name);
+        return;
+    }
+    let is_one_line = !models.to_string().contains('\n');
+    if is_one_line {
+        for model in models.iter_mut() {
+            model.decor_mut().set_prefix(ITEM_INDENT);
+            model.decor_mut().set_suffix("");
+        }
+        models.set_trailing("");
+    }
+    // What follows the last one, such as its comment, stays before the new one.
+    let mut before = String::new();
+    if let Some(last) = models.len().checked_sub(1).and_then(|v| models.get_mut(v)) {
+        let suffix = last.decor().suffix().and_then(|v| v.as_str());
+        before.push_str(suffix.unwrap_or_default().trim_end());
+        last.decor_mut().set_suffix("");
+    }
+    before.push_str(models.trailing().as_str().unwrap_or_default().trim_end());
+    models.push(name);
+    if let Some(added) = models.len().checked_sub(1).and_then(|v| models.get_mut(v)) {
+        added.decor_mut().set_prefix(before + ITEM_INDENT);
+    }
+    models.set_trailing("\n");
+    models.set_trailing_comma(true);
+}
+
+/// With the comments about it: those above, and the one on its line.
+fn remove_model(models: &mut Array, name: &str) {
+    let Some(index) = position(models, name) else {
+        return;
+    };
+    let removed = models.remove(index);
+    // What follows a comma belongs to the model before it, up to the end of the line.
+    let prefix = removed.decor().prefix().and_then(|v| v.as_str());
+    let kept = prefix.and_then(|v| v.split_once('\n')).map_or("", |v| v.0);
+    let after = match models.get(index) {
+        Some(next) => next.decor().prefix().and_then(|v| v.as_str()),
+        None => models.trailing().as_str(),
+    };
+    let after = after.unwrap_or_default();
+    let after = match after.find('\n') {
+        Some(end) => format!("{kept}{}", &after[end..]),
+        None if index == 0 => after.trim_start().to_string(),
+        None => after.to_string(),
+    };
+    let is_empty = models.is_empty();
+    match models.get_mut(index) {
+        Some(next) => next.decor_mut().set_prefix(after),
+        None if is_empty && !after.contains('#') => {
+            models.set_trailing("");
+            models.set_trailing_comma(false);
+        }
+        None => models.set_trailing(after),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, edit_clients, model_options};
+    use super::{Change, edit_clients};
 
-    const CLIENTS: &str = "\
-# My clients
-llm:
-  mistral:
-    endpoint: eu # Paris
-    models:
-      # The one for everything
-      small:
-        price: { input: 0.1 } # checked
-        reasoning: none
+    const CLIENTS: &str = r#"# My clients
+[mistral]
+endpoint = "eu" # Paris
+models = [
+  # The one for everything
+  "small", # cheap
+  "large", # dear
+  # About the next one
+  "large:x",
+]
 
-      large:
-      # About the next one
-      'large:x': { no_stream: true }
+[mistral.small] # Mine
+reasoning = "none"
 
-  # Only for tests
-  gemini:
-    models: {}
-search:
-  use: tavily
-";
+# Only for tests
+[gemini]
+models = ["pro"]
+
+[other]
+"#;
 
     fn add(client: &str, model: &str) -> Change {
         Change::AddModel {
@@ -325,32 +185,66 @@ search:
         let changes = [
             add("mistral", "new"),
             add("mistral", "@odd/name:free"),
-            add("gemini", "flash"),
+            add("mistral", "large"),
+            add("gemini", "flash-3.6"),
+            add("other", "one"),
             remove("mistral", "small"),
             remove("mistral", "unknown"),
+            remove("unknown", "unknown"),
         ];
-        let expected = "\
-# My clients
-llm:
-  mistral:
-    endpoint: eu # Paris
-    models:
-      # The one for everything
+        let expected = r#"# My clients
+[mistral]
+endpoint = "eu" # Paris
+models = [
+  "large", # dear
+  # About the next one
+  "large:x",
+  "new",
+  "@odd/name:free",
+]
 
-      large:
-      # About the next one
-      'large:x': { no_stream: true }
-      new:
-      '@odd/name:free':
+[mistral.small] # Mine
+reasoning = "none"
 
-  # Only for tests
-  gemini:
-    models:
-      flash:
-search:
-  use: tavily
-";
+# Only for tests
+[gemini]
+models = [
+  "pro",
+  "flash-3.6",
+]
+
+[other]
+models = ["one"]
+"#;
         assert_eq!(edit_clients(CLIENTS, &changes).unwrap(), expected);
+        assert_eq!(edit_clients(CLIENTS, &[]).unwrap(), CLIENTS);
+    }
+
+    #[test]
+    fn comments_follow_their_model() {
+        let edit = |models: &str, change: Change| {
+            let edited = edit_clients(&format!("[a]\nmodels = {models}\n"), &[change]).unwrap();
+            edited["[a]\nmodels = ".len()..].trim_end().to_string()
+        };
+        let list = "[\n  \"b\", # B\n  \"c\", # C\n  \"d\" # D\n]";
+        assert_eq!(
+            edit(list, remove("a", "b")),
+            "[\n  \"c\", # C\n  \"d\" # D\n]"
+        );
+        assert_eq!(
+            edit(list, remove("a", "c")),
+            "[\n  \"b\", # B\n  \"d\" # D\n]"
+        );
+        let added = "[\n  \"b\", # B\n  \"c\", # C\n  \"d\", # D\n  \"e\",\n]";
+        assert_eq!(edit(list, add("a", "e")), added);
+        assert_eq!(
+            edit(added, remove("a", "e")),
+            added.replace("\n  \"e\",", "")
+        );
+        assert_eq!(edit("[\"b\", \"c\"]", remove("a", "b")), "[\"c\"]");
+        assert_eq!(edit("[\"b\", \"c\"]", remove("a", "c")), "[\"b\"]");
+        assert_eq!(edit("[\n  \"b\",\n]", remove("a", "b")), "[]");
+        assert_eq!(edit("[]", add("a", "b")), "[\"b\"]");
     }
 
     #[test]
@@ -360,45 +254,27 @@ search:
             add("mistral", "a"),
             Change::AddClient("gemini".into(), vec![]),
             add("gemini", "b:c"),
+            add("gemini", "d"),
         ];
-        let created = "\
-llm:
-  mistral:
-    endpoint: eu
-    models:
-      a:
-  gemini:
-    models:
-      b:c:
-";
+        let created = "[mistral]\nendpoint = \"eu\"\nmodels = [\"a\"]\n\n[gemini]\nmodels = [\n  \
+                       \"b:c\",\n  \"d\",\n]\n";
         assert_eq!(edit_clients("", &changes).unwrap(), created);
         // Those that are there stay as they are.
         assert_eq!(edit_clients(created, &changes).unwrap(), created);
-        let emptied = edit_clients(created, &[remove("gemini", "b:c")]).unwrap();
-        assert!(emptied.ends_with("  gemini:\n    models:\n"), "{emptied}");
     }
 
     #[test]
-    fn only_models_with_options_are_told_apart() {
-        let options = |model: &str| model_options(CLIENTS, "mistral", model);
-        let small = "small:\n  price: { input: 0.1 } # checked\n  reasoning: none";
-        assert_eq!(options("small").as_deref(), Some(small));
+    fn a_client_with_only_the_settings_of_a_model_gets_its_list() {
+        let edited = edit_clients("[a.m]\nno_stream = true\n", &[add("a", "m")]).unwrap();
+        let clients: toml_edit::DocumentMut = edited.parse().unwrap();
+        assert_eq!(clients["a"]["models"][0].as_str(), Some("m"), "{edited}");
         assert_eq!(
-            options("large:x").as_deref(),
-            Some("'large:x': { no_stream: true }")
+            clients["a"]["m"]["no_stream"].as_bool(),
+            Some(true),
+            "{edited}"
         );
-        assert_eq!(options("large"), None);
-        assert_eq!(options("unknown"), None);
-    }
-
-    #[test]
-    fn a_layout_that_is_not_understood_is_refused() {
-        for clients in [
-            "llm: { mistral: { models: { a: } } }\n",
-            "llm:\n  mistral:\n    models: { a: , b: }\n",
-        ] {
-            let error = edit_clients(clients, &[add("mistral", "c")]).unwrap_err();
-            assert!(error.to_string().contains("layout"), "{error}");
+        for clients in ["a = 1\n", "[a]\nmodels = 1\n"] {
+            assert!(edit_clients(clients, &[add("a", "m")]).is_err());
         }
     }
 }

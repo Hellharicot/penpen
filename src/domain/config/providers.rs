@@ -1,4 +1,4 @@
-//! A client of an LLM provider, from `clients.yaml`. Plain data: `client` knows what each
+//! A client of an LLM provider, from `clients.toml`. Plain data: `client` knows what each
 //! provider type means.
 use crate::base::normalize_env_name;
 
@@ -53,7 +53,7 @@ impl ProviderEntry {
         normalize_env_name(&format!("{}_{key}", self.name()))
     }
 
-    /// A setting of this entry from `clients.yaml` (without reading environment variables).
+    /// A setting of this entry from `clients.toml` (without reading environment variables).
     pub fn setting_value(&self, key: &str) -> Option<String> {
         match self.settings.get(key)? {
             Value::String(value) => Some(value.clone()),
@@ -72,7 +72,7 @@ pub struct NetworkOptions {
 
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent YAML/serde model capability flags"
+    reason = "independent serde model capability flags"
 )]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelData {

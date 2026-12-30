@@ -137,18 +137,18 @@ fn write_body_records_checksum_and_verify_detects_tampering() {
     write_blackboard_file(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
-        "specs.yaml",
+        "specs.toml",
         "status: LOCKED\nbase_branch: main",
-        "objectives: []\n",
+        "next_id = 1\n",
     )
     .unwrap();
     let state = load_state(&dir).unwrap();
-    assert!(state.checksums.as_ref().unwrap().contains_key("specs.yaml"));
+    assert!(state.checksums.as_ref().unwrap().contains_key("specs.toml"));
     assert!(changed_files(&dir).unwrap().is_empty());
-    std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
+    std::fs::write(dir.join("specs.toml"), "next_id = 1\n# modified\n").unwrap();
     let tampered = changed_files(&dir).unwrap();
-    unlock_file(&dir, "specs.yaml").unwrap();
-    assert_eq!(tampered, vec!["specs.yaml".to_string()]);
+    unlock_file(&dir, "specs.toml").unwrap();
+    assert_eq!(tampered, vec!["specs.toml".to_string()]);
     let s = spec_state(&dir).unwrap();
     assert_eq!(s.status, Some(Status::Draft));
     assert!(changed_files(&dir).unwrap().is_empty());

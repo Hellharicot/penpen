@@ -66,7 +66,7 @@ pub(super) fn collect_review_text(dir: &Path, global_review_ran: bool) -> Option
     }
 }
 
-/// With `merge_after: deliverable`, each deliverable is already merged: the feature is
+/// With `merge_after = "deliverable"`, each deliverable is already merged: the feature is
 /// closed, or the work goes on without merging what is left. `left` says whether commits
 /// are not merged yet.
 pub(super) fn closing_choices_merged(
