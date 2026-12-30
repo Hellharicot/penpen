@@ -35,7 +35,7 @@ fn written_by(tool: &str) -> Option<&'static str> {
         "write_audit" => Some("audit.md"),
         "write_architecture" => Some("architecture.md"),
         // Otherwise what the backlogger writes would pass for a change of the user.
-        "add_task" | "update_task" | "remove_task" | "dispatch_penship" | "add_deliverable"
+        "add_task" | "update_task" | "remove_task" | "dispatch_penscribe" | "add_deliverable"
         | "update_deliverable" | "remove_deliverable" => Some("backlog.yaml"),
         "write_review" => Some("review.md"),
         _ => None,
@@ -79,7 +79,7 @@ impl<'a> Seen<'a> {
         let Some(file) = written_by(tool) else {
             return Ok(None);
         };
-        let change = if file == "backlog.yaml" && self.phase == "exec" {
+        let change = if file == "backlog.yaml" && self.phase == "build" {
             self.take_deliverable_change()?
         } else {
             self.take_change(file)?
@@ -97,14 +97,14 @@ impl<'a> Seen<'a> {
 
     /// To call after each tool that worked.
     pub fn record(&self, tool: &str) -> Result<()> {
-        if tool == "read_deliverable" || (tool == "read_task" && self.phase == "exec") {
+        if tool == "read_deliverable" || (tool == "read_task" && self.phase == "build") {
             return self.save_deliverable();
         }
         match written_by(tool).or(read_by(tool)) {
             // Non-spec phases read the frozen increment snapshot of `specs.yaml`, not the live file.
             Some("specs.yaml") if self.phase != "specs" => Ok(()),
-            // In exec phase, `_lead` sees only the current deliverable, never the full `backlog.yaml`.
-            Some("backlog.yaml") if self.phase == "exec" => self.save_deliverable(),
+            // In the build phase, `_lead` sees only the current deliverable, never the full `backlog.yaml`.
+            Some("backlog.yaml") if self.phase == "build" => self.save_deliverable(),
             Some(file) => self.save(file),
             None => Ok(()),
         }
@@ -125,7 +125,7 @@ impl<'a> Seen<'a> {
                 );
                 continue;
             }
-            if file == "backlog.yaml" && self.phase == "exec" {
+            if file == "backlog.yaml" && self.phase == "build" {
                 let _ = fs::remove_file(self.copies.join("backlog.yaml"));
                 continue;
             }
@@ -261,7 +261,7 @@ mod tests {
         edit(&dir, "specs.yaml", "xxx", "y");
         specifier.forget();
         assert_eq!(specifier.take_changes().unwrap(), None);
-        assert!(Seen::by(&dir, "PenShip").is_none());
+        assert!(Seen::by(&dir, "PenScribe").is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -367,13 +367,13 @@ mod tests {
 
         // Editing D-2 must NOT trigger changes or refuse `dispatch_backlogger` for `_lead`.
         edit(&dir, "backlog.yaml", "Second", "Second updated");
-        assert!(lead.refuse("dispatch_penship").unwrap().is_none());
+        assert!(lead.refuse("dispatch_penscribe").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Editing D-1 DOES refuse `dispatch_backlogger` with D-1's diff.
         edit(&dir, "backlog.yaml", "First", "First edited by user");
         let refusal = lead
-            .refuse("dispatch_penship")
+            .refuse("dispatch_penscribe")
             .unwrap()
             .unwrap()
             .to_string();
@@ -416,7 +416,7 @@ mod tests {
         run::start_deliverable(&dir, &d1, "base").unwrap();
 
         let lead = Seen::by(&dir, "PenBuild").unwrap();
-        // Calling `read_task` or `dispatch_backlogger` in exec initializes `current_deliverable.yaml`,
+        // Calling `read_task` or `dispatch_backlogger` in the build phase initializes `current_deliverable.yaml`,
         // not a full `backlog.yaml` snapshot.
         lead.record("read_task").unwrap();
         assert!(!lead.copies.join("backlog.yaml").exists());
@@ -434,14 +434,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(lead.refuse("dispatch_penship").unwrap().is_none());
+        assert!(lead.refuse("dispatch_penscribe").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         // Recording `dispatch_backlogger` also refreshes only `current_deliverable.yaml`.
-        lead.record("dispatch_penship").unwrap();
+        lead.record("dispatch_penscribe").unwrap();
         assert!(!lead.copies.join("backlog.yaml").exists());
 
-        // Legacy full `backlog.yaml` copies are ignored/removed in exec phase.
+        // Legacy full `backlog.yaml` copies are ignored/removed in the build phase.
         fs::write(lead.copies.join("backlog.yaml"), "deliverables: []\n").unwrap();
         assert_eq!(lead.take_changes().unwrap(), None);
         assert!(!lead.copies.join("backlog.yaml").exists());
@@ -449,7 +449,7 @@ mod tests {
         // Advancing from D-1 to D-2 clears the stale D-1 snapshot instead of diffing D-1 vs D-2.
         run::finish_deliverable(&dir, &d1, false, "head1").unwrap();
         run::start_deliverable(&dir, &d2, "head1").unwrap();
-        assert!(lead.refuse("dispatch_penship").unwrap().is_none());
+        assert!(lead.refuse("dispatch_penscribe").unwrap().is_none());
         assert_eq!(lead.take_changes().unwrap(), None);
 
         let _ = fs::remove_dir_all(&dir);

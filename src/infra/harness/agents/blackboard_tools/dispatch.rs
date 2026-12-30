@@ -204,13 +204,13 @@ pub(super) fn version_read_by(
             &crate::infra::harness::runtime::actor::capture(),
             dir,
         ),
-        "PenShip" if lane == crate::infra::harness::lane::Lane::Plan => {
+        "PenScribe" if lane == crate::infra::harness::lane::Lane::Plan => {
             crate::infra::harness::board::increments::planning_id(
                 &crate::infra::harness::runtime::actor::capture(),
                 dir,
             )
         }
-        "PenShip" | "PenTrace" | "PenDev" | "PenBuild" | "PenSearch" | "PenFix" | "PenCare"
+        "PenScribe" | "PenTrace" | "PenDev" | "PenBuild" | "PenSearch" | "PenFix" | "PenCare"
         | "PenTag" | "PenTest" | "PenTrim" => {
             let active = crate::infra::harness::board::run::building_deliverable(dir)?;
             let active = active.or(crate::infra::harness::board::run::reviewing_deliverable(

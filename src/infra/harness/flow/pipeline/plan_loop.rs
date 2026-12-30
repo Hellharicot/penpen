@@ -27,14 +27,14 @@ pub(super) fn defer_plan(
     answer: Answer,
     wait: WaitFor,
     plan_generation: u64,
-    exec_generation: u64,
+    build_generation: u64,
 ) -> Result<()> {
     let _handoff = handoff_lock();
     let dir = project_harness_dir()?;
     let specs = load_specs_yaml(&dir)?;
     let already_idle = match wait {
         WaitFor::Plan => !crate::infra::harness::runtime::plan::is_running(),
-        WaitFor::Exec => !crate::infra::harness::runtime::build::is_running(),
+        WaitFor::Build => !crate::infra::harness::runtime::build::is_running(),
         WaitFor::Both => {
             !crate::infra::harness::runtime::plan::is_running()
                 && !crate::infra::harness::runtime::build::is_running()
@@ -56,18 +56,18 @@ pub(super) fn defer_plan(
         specs,
         wait,
         plan_generation,
-        exec_generation,
+        build_generation,
     });
     crate::infra::harness::runtime::routing::set_next_prompted(false);
     match wait {
         WaitFor::Plan => say!(Next, "The current specs are queued for the next Plan slot."),
-        WaitFor::Exec => say!(
+        WaitFor::Build => say!(
             Next,
-            "Exec is still working. The current specs will be sent to the Plan lane when Exec finishes."
+            "Build is still working. The current specs will be sent to the Plan lane when Build finishes."
         ),
         WaitFor::Both => say!(
             Next,
-            "The current specs will be sent to the Plan lane when Plan and Exec finish."
+            "The current specs will be sent to the Plan lane when Plan and Build finish."
         ),
     }
     start_deferred_plan();

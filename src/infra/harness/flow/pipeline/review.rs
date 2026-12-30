@@ -250,12 +250,14 @@ pub(super) async fn correct_defects(
             }
         }
     }
-    say!(Next, "PenShip writes corrective tasks for {id}");
+    say!(Next, "PenScribe writes corrective tasks for {id}");
     let question = format!(
         "The review of {id} found these defects, each against one of its objectives:\n\n\
          {defects}\n\nAdd to {id} the corrective tasks that fix them, each with a success \
-         command that fails until it is fixed. The review that found them is in its folder, \
-         and the code of {id} is already there: change only what the defects need."
+         command that fails until it is fixed. Each defect breaks a rule: a corrective task \
+         makes its rule hold on every path, not only on the reported example. The review \
+         that found them is in its folder, and the code of {id} is already there: change \
+         only what the defects need."
     );
     let args = json!({"deliverable": id, "question": question});
     let count = |dir: &Path| -> Result<usize> {
@@ -265,7 +267,7 @@ pub(super) async fn correct_defects(
             .count())
     };
     let before = count(dir)?;
-    ask_agent(config, "dispatch_penship", &args, abort_signal).await?;
+    ask_agent(config, "dispatch_penscribe", &args, abort_signal).await?;
     let added = count(dir)?.saturating_sub(before);
     note(config, "corrective_tasks", &format!("{added} added"));
     run::clear_defects(dir, id)?;

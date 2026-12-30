@@ -88,7 +88,7 @@ pub(super) async fn request_plan_raw(
                 config,
                 abort_signal,
                 answer,
-                WaitFor::Exec,
+                WaitFor::Build,
                 plan_gen,
                 exec_gen,
             )?;

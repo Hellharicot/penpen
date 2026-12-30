@@ -365,7 +365,7 @@ fn drafting_deliverables_wait_for_release_then_start_while_plan_continues() {
     .unwrap();
     assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
 
-    // D-2 is still drafting while Exec starts D-1.
+    // D-2 is still drafting while Build starts D-1.
     add_deliverable(
         &crate::infra::harness::runtime::actor::capture(),
         &dir,
@@ -388,7 +388,7 @@ fn drafting_deliverables_wait_for_release_then_start_while_plan_continues() {
     );
 
     run::build_and_approve(&dir, "D-1").unwrap();
-    // D-1 finished while D-2 is still drafting: Exec must wait, not run D-2.
+    // D-1 finished while D-2 is still drafting: Build must wait, not run D-2.
     assert!(next_deliverable(&dir).unwrap().is_none());
     assert!(!all_deliverables_finished(&dir).unwrap());
     assert!(has_pending_plan_deliverables(&dir).unwrap());

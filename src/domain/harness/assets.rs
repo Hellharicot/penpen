@@ -11,7 +11,7 @@ macro_rules! harness_asset {
 }
 
 harness_asset!(AGENT_CARD_AUDITOR, "agents/PenCheck/agent_card.yaml");
-harness_asset!(AGENT_CARD_BACKLOGGER, "agents/PenShip/agent_card.yaml");
+harness_asset!(AGENT_CARD_BACKLOGGER, "agents/PenScribe/agent_card.yaml");
 harness_asset!(AGENT_CARD_DEV, "agents/PenDev/agent_card.yaml");
 harness_asset!(AGENT_CARD_EXPLORER, "agents/PenSearch/agent_card.yaml");
 harness_asset!(AGENT_CARD_FIXER, "agents/PenFix/agent_card.yaml");
@@ -25,7 +25,7 @@ harness_asset!(AGENT_CARD_TESTER, "agents/PenTest/agent_card.yaml");
 harness_asset!(AGENT_CARD_TRIMMER, "agents/PenTrim/agent_card.yaml");
 
 harness_asset!(MESSAGES_AUDITOR, "agents/PenCheck/messages.md");
-harness_asset!(MESSAGES_BACKLOGGER, "agents/PenShip/messages.md");
+harness_asset!(MESSAGES_BACKLOGGER, "agents/PenScribe/messages.md");
 harness_asset!(MESSAGES_DEV, "agents/PenDev/messages.md");
 harness_asset!(MESSAGES_EXPLORER, "agents/PenSearch/messages.md");
 harness_asset!(MESSAGES_FIXER, "agents/PenFix/messages.md");
@@ -41,7 +41,7 @@ harness_asset!(MESSAGES_TRIMMER, "agents/PenTrim/messages.md");
 pub fn agent_card(role: &str) -> Option<&'static str> {
     match role {
         "PenCheck" => Some(AGENT_CARD_AUDITOR),
-        "PenShip" => Some(AGENT_CARD_BACKLOGGER),
+        "PenScribe" => Some(AGENT_CARD_BACKLOGGER),
         "PenDev" => Some(AGENT_CARD_DEV),
         "PenSearch" => Some(AGENT_CARD_EXPLORER),
         "PenFix" => Some(AGENT_CARD_FIXER),
@@ -60,7 +60,7 @@ pub fn agent_card(role: &str) -> Option<&'static str> {
 pub fn agent_messages(role: &str) -> Option<&'static str> {
     match role {
         "PenCheck" => Some(MESSAGES_AUDITOR),
-        "PenShip" => Some(MESSAGES_BACKLOGGER),
+        "PenScribe" => Some(MESSAGES_BACKLOGGER),
         "PenDev" => Some(MESSAGES_DEV),
         "PenSearch" => Some(MESSAGES_EXPLORER),
         "PenFix" => Some(MESSAGES_FIXER),
@@ -108,7 +108,7 @@ pub const HARNESS_TOOLS: [&str; 63] = [
     "write_fix",
     "write_architecture",
     "ask_pensearch",
-    "dispatch_penship",
+    "dispatch_penscribe",
     "ask_pentest",
     "dispatch_penfix",
     "dispatch_pendev",
@@ -162,7 +162,7 @@ harness_asset!(TOOL_WRITE_REVIEW, "tools/write_review.yaml");
 harness_asset!(TOOL_WRITE_EXPLORATION, "tools/write_exploration.yaml");
 harness_asset!(TOOL_WRITE_FIX, "tools/write_fix.yaml");
 harness_asset!(TOOL_ASK_EXPLORER, "tools/ask_pensearch.yaml");
-harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_penship.yaml");
+harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_penscribe.yaml");
 harness_asset!(TOOL_ASK_TESTER, "tools/ask_pentest.yaml");
 harness_asset!(TOOL_DISPATCH_FIXER, "tools/dispatch_penfix.yaml");
 harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_pendev.yaml");
@@ -239,7 +239,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "write_fix" => Some(TOOL_WRITE_FIX),
         "write_architecture" => Some(TOOL_WRITE_ARCHITECTURE),
         "ask_pensearch" => Some(TOOL_ASK_EXPLORER),
-        "dispatch_penship" => Some(TOOL_DISPATCH_BACKLOGGER),
+        "dispatch_penscribe" => Some(TOOL_DISPATCH_BACKLOGGER),
         "ask_pentest" => Some(TOOL_ASK_TESTER),
         "dispatch_penfix" => Some(TOOL_DISPATCH_FIXER),
         "dispatch_pendev" => Some(TOOL_DISPATCH_DEV),
@@ -360,7 +360,7 @@ const PLANNER_TOOLS: &[&str] = &[
     "update_deliverable",
     "remove_deliverable",
     "ask_pensearch",
-    "dispatch_penship",
+    "dispatch_penscribe",
     "finish_architecture",
     "finish_backlog",
     "release_deliverable",
@@ -388,7 +388,7 @@ const LEAD_TOOLS: &[&str] = &[
     "read_deliverable",
     "read_task",
     "route_task",
-    "dispatch_penship",
+    "dispatch_penscribe",
     "ask_pensearch",
     "escalate_user",
     "finish_execution",
@@ -456,7 +456,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
         "PenSearch" => EXPLORER_TOOLS,
         "PenTrace" => OUTLINER_TOOLS,
         "PenPlan" => PLANNER_TOOLS,
-        "PenShip" => BACKLOGGER_TOOLS,
+        "PenScribe" => BACKLOGGER_TOOLS,
         "PenBuild" => LEAD_TOOLS,
         "PenDev" => DEV_TOOLS,
         "PenFix" => FIXER_TOOLS,
@@ -527,7 +527,7 @@ mod tests {
                     "PenCheck",
                     "PenSearch",
                     "PenPlan",
-                    "PenShip",
+                    "PenScribe",
                     "PenBuild",
                     "PenCare",
                 ],
@@ -535,7 +535,12 @@ mod tests {
             (
                 "read_specs",
                 &[
-                    "PenSpecs", "PenCheck", "PenPlan", "PenShip", "PenBuild", "PenCare",
+                    "PenSpecs",
+                    "PenCheck",
+                    "PenPlan",
+                    "PenScribe",
+                    "PenBuild",
+                    "PenCare",
                 ],
             ),
             ("add_spec", &["PenSpecs"]),
@@ -566,7 +571,7 @@ mod tests {
                     "PenSearch",
                     "PenTrace",
                     "PenPlan",
-                    "PenShip",
+                    "PenScribe",
                     "PenBuild",
                     "PenDev",
                     "PenFix",
@@ -574,13 +579,13 @@ mod tests {
                     "PenTest",
                 ],
             ),
-            ("read_tasks", &["PenSpecs", "PenPlan", "PenShip"]),
+            ("read_tasks", &["PenSpecs", "PenPlan", "PenScribe"]),
             ("read_deliverable", &["PenBuild"]),
-            ("read_task", &["PenPlan", "PenShip", "PenBuild"]),
-            ("add_task", &["PenShip"]),
-            // PenBuild changes the plan through PenShip.
-            ("update_task", &["PenShip"]),
-            ("remove_task", &["PenShip"]),
+            ("read_task", &["PenPlan", "PenScribe", "PenBuild"]),
+            ("add_task", &["PenScribe"]),
+            // PenBuild changes the plan through PenScribe.
+            ("update_task", &["PenScribe"]),
+            ("remove_task", &["PenScribe"]),
             ("note_task", &["PenBuild"]),
             ("add_deliverable", &["PenPlan"]),
             ("update_deliverable", &["PenPlan"]),
@@ -597,7 +602,7 @@ mod tests {
                 "ask_pensearch",
                 &["PenSpecs", "PenCheck", "PenPlan", "PenBuild"],
             ),
-            ("dispatch_penship", &["PenPlan", "PenBuild"]),
+            ("dispatch_penscribe", &["PenPlan", "PenBuild"]),
             ("ask_pentest", &["PenCare"]),
             // Only the harness runs a task, from the choice of PenBuild.
             ("dispatch_penfix", &[]),
@@ -622,7 +627,7 @@ mod tests {
                     "PenSearch",
                     "PenTrace",
                     "PenPlan",
-                    "PenShip",
+                    "PenScribe",
                     "PenFix",
                     "PenCare",
                     "PenTag",
@@ -685,7 +690,7 @@ mod tests {
             let has = harness_role_tool_cap(role).contains(&"write_architecture");
             assert_eq!(has, role == "PenPlan", "write_architecture for {role}");
         }
-        assert!(!harness_role_tool_cap("PenShip").contains(&"read_exploration"));
+        assert!(!harness_role_tool_cap("PenScribe").contains(&"read_exploration"));
         // It only learns about the code from PenSearch.
         for tool in [
             "run_read",
@@ -695,7 +700,7 @@ mod tests {
             "get_git_diff",
             "read_fix",
             "write_fix",
-            "dispatch_penship",
+            "dispatch_penscribe",
             "ask_pentest",
             "dispatch_penfix",
             "dispatch_pendev",
@@ -711,10 +716,10 @@ mod tests {
                 "read_audit for {role}"
             );
         }
-        for role in ["PenSearch", "PenTrace", "PenDev", "PenTest", "PenShip"] {
+        for role in ["PenSearch", "PenTrace", "PenDev", "PenTest", "PenScribe"] {
             for t in [
                 "ask_pensearch",
-                "dispatch_penship",
+                "dispatch_penscribe",
                 "ask_pentest",
                 "dispatch_penfix",
                 "dispatch_pendev",
@@ -726,7 +731,7 @@ mod tests {
             }
         }
         for t in [
-            "dispatch_penship",
+            "dispatch_penscribe",
             "ask_pentest",
             "dispatch_penfix",
             "dispatch_pendev",
@@ -740,7 +745,7 @@ mod tests {
             let has = harness_role_tool_cap(role).contains(&"read_tasks");
             assert_eq!(
                 has,
-                ["PenSpecs", "PenPlan", "PenShip"].contains(&role),
+                ["PenSpecs", "PenPlan", "PenScribe"].contains(&role),
                 "read_tasks for {role}"
             );
             let has_deliverable = harness_role_tool_cap(role).contains(&"read_deliverable");
@@ -760,7 +765,7 @@ mod tests {
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"add_task");
-            assert_eq!(has, role == "PenShip", "add_task for {role}");
+            assert_eq!(has, role == "PenScribe", "add_task for {role}");
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"finish_backlog");
@@ -773,7 +778,7 @@ mod tests {
         for tool in ["update_task", "remove_task"] {
             for role in HARNESS_ROLES {
                 let has = harness_role_tool_cap(role).contains(&tool);
-                assert_eq!(has, role == "PenShip", "{tool} for {role}");
+                assert_eq!(has, role == "PenScribe", "{tool} for {role}");
             }
         }
         for role in HARNESS_ROLES {

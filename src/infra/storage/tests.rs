@@ -523,13 +523,13 @@ fn code_split_parses_deduplicates_and_rejects_empty_or_unknown() {
     let (defaults, _) = load("");
     assert_eq!(
         defaults.harness.read().split,
-        vec![CodePane::Spec, CodePane::Plan, CodePane::Exec]
+        vec![CodePane::Spec, CodePane::Plan, CodePane::Build]
     );
 
-    let (custom, _) = load("code:\n  split: [plan, exec, plan, review]\n");
+    let (custom, _) = load("code:\n  split: [plan, build, plan, review]\n");
     assert_eq!(
         custom.harness.read().split,
-        vec![CodePane::Plan, CodePane::Exec, CodePane::Review]
+        vec![CodePane::Plan, CodePane::Build, CodePane::Review]
     );
 
     assert!(ConfigFile::parse("code:\n  split: []\n").is_err());

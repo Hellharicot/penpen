@@ -25,7 +25,7 @@ fn stale_deliverables_notice(dir: &std::path::Path) -> Option<String> {
     }
     Some(format!(
         "Priority: these deliverables are currently `stale` and must be handled first \
-         (replan each with `update_deliverable` -> `dispatch_penship` -> \
+         (replan each with `update_deliverable` -> `dispatch_penscribe` -> \
          `release_deliverable`, or supersede it immediately with `remove_deliverable` \
          before adding any replacement): {}.",
         stale.join(", ")
@@ -66,13 +66,13 @@ fn plan_timing_options(plan_busy: bool, exec_busy: bool) -> Vec<(PlanTiming, Str
     if exec_busy && !plan_busy {
         options.push((
             PlanTiming::WaitForExec,
-            "Wait until Exec finishes, then send to the Plan lane".to_string(),
+            "Wait until Build finishes, then send to the Plan lane".to_string(),
         ));
     }
     if plan_busy && exec_busy {
         options.push((
             PlanTiming::WaitForBoth,
-            "Wait until Plan and Exec finish, then send to the Plan lane".to_string(),
+            "Wait until Plan and Build finish, then send to the Plan lane".to_string(),
         ));
     }
     options
@@ -86,13 +86,13 @@ pub(super) async fn ask_plan_timing(
     let labels: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
     let title = match (plan_busy, exec_busy) {
         (true, true) => {
-            "Plan and Exec are still working. When should the specs go to the Plan lane?"
+            "Plan and Build are still working. When should the specs go to the Plan lane?"
         }
         (true, false) => {
             "The Plan lane is still working. When should the specs go to the Plan lane?"
         }
         (false, true) => {
-            "Exec is still working on the repository. When should the specs go to the Plan lane?"
+            "Build is still working on the repository. When should the specs go to the Plan lane?"
         }
         (false, false) => "When should the specs go to the Plan lane?",
     }
@@ -173,13 +173,13 @@ fn plan_gate_choices(
         }
         (false, true) => {
             push_audit(&mut out, "Send to Plan now", None);
-            push_audit(&mut out, "Wait until Exec finishes", Some(WaitFor::Exec));
+            push_audit(&mut out, "Wait until Build finishes", Some(WaitFor::Build));
         }
         (true, true) => {
             push_audit(&mut out, "Queue behind Plan", Some(WaitFor::Plan));
             push_audit(
                 &mut out,
-                "Wait until Plan & Exec finish",
+                "Wait until Plan & Build finish",
                 Some(WaitFor::Both),
             );
         }
@@ -202,11 +202,11 @@ fn plan_gate_title(plan_busy: bool, exec_busy: bool, plan_increment: &str) -> St
             "The specs are finished. Plan{on} is still working — queue for the next Plan slot?"
         ),
         (false, true) => {
-            "The specs are finished. Exec is running — send to Plan now or wait for Exec?"
+            "The specs are finished. Build is running — send to Plan now or wait for Build?"
                 .to_string()
         }
         (true, true) => format!(
-            "The specs are finished. Plan{on} and Exec are running — when should the specs go to Plan?"
+            "The specs are finished. Plan{on} and Build are running — when should the specs go to Plan?"
         ),
     }
 }
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(timing[0].1, "Send to the Plan lane now");
         assert_eq!(
             timing[1].1,
-            "Wait until Exec finishes, then send to the Plan lane"
+            "Wait until Build finishes, then send to the Plan lane"
         );
 
         let plan_only = plan_timing_options(true, false);
@@ -314,7 +314,7 @@ mod tests {
             ]
         );
 
-        // Exec busy alone -> now or wait for Exec, with audit / skip audit variants.
+        // Build busy alone -> now or wait for Build, with audit / skip audit variants.
         let exec_busy = plan_gate_choices(false, true, AuditMode::Ask);
         assert_eq!(
             exec_busy.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
@@ -322,13 +322,13 @@ mod tests {
                 PlanGateChoice::OpenSpecs,
                 PlanGateChoice::Send(Answer::GoOn, None),
                 PlanGateChoice::Send(Answer::SkipAudit, None),
-                PlanGateChoice::Send(Answer::GoOn, Some(WaitFor::Exec)),
-                PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Exec)),
+                PlanGateChoice::Send(Answer::GoOn, Some(WaitFor::Build)),
+                PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Build)),
                 PlanGateChoice::NotYet,
             ]
         );
 
-        // Both busy -> queue behind Plan or wait until Plan & Exec finish.
+        // Both busy -> queue behind Plan or wait until Plan & Build finish.
         let both_busy = plan_gate_choices(true, true, AuditMode::Ask);
         assert_eq!(
             both_busy.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
@@ -349,7 +349,7 @@ mod tests {
             [
                 PlanGateChoice::OpenSpecs,
                 PlanGateChoice::Send(Answer::SkipAudit, None),
-                PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Exec)),
+                PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Build)),
                 PlanGateChoice::NotYet,
             ]
         );

@@ -221,7 +221,7 @@ pub(super) fn start_followup(
         )?,
     };
     let deliverable = Deliverable {
-        // Corrections are follow-up work and wait for their own future EXEC lease.
+        // Corrections are follow-up work and wait for their own future Build lease.
         increment: increment.clone(),
         ..deliverable
     };

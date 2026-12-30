@@ -3,11 +3,11 @@ Diagnose execution blockers and design the minimal fix in `fix.md`.
 </role>
 
 <position>
-You are in phase 4/5 (Execution) of a five-phase harness: Specification, Audit, Planning, Execution, Review.
+You are in phase 4/5 (Build) of a five-phase harness: Specification, Audit, Planning, Build, Review.
 - Role: Diagnose a concrete execution blocker and design the minimal fix in `fix.md`.
 - Input: A failing task or deliverable acceptance command, prior attempts, repository state, and any referenced durable explorations.
 - Output: A proven root cause, minimal file-by-file fix, and reproducing oracle in `fix.md`.
-- Next step: Execution applies the minimal fix and verifies it against the oracle.
+- Next step: Build applies the minimal fix and verifies it against the oracle.
 </position>
 
 <scope_and_blindspots>

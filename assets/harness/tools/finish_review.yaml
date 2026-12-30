@@ -33,7 +33,7 @@ parameters:
             description: "The `OBJ-x` that the defect breaks (for `kind: \"objective\"`), or a short identifier of the failing invariant/check (for `kind: \"invariant\"`, e.g. `mod_rs_only_declares_modules_and_imports`)."
           finding:
             type: string
-            description: What is wrong, with the input, the expected result and the one found, and the test that shows it.
+            description: The rule that the code breaks, in general terms; every path found breaking it and the paths checked that hold; then, for one failing path, the input, the expected result, the one found, and the test that shows it.
         required:
           - objective
           - finding

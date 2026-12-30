@@ -50,7 +50,7 @@ pub(super) fn ensure_plan_target(
                 DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
             ) {
                 bail!(
-                    "Deliverable `{id}` is {}: active or completed EXEC work is frozen; create follow-up work in the new increment",
+                    "Deliverable `{id}` is {}: active or completed Build work is frozen; create follow-up work in the new increment",
                     status.as_str()
                 );
             }
@@ -63,14 +63,14 @@ pub(super) fn ensure_plan_target(
                     | DeliverableStatus::Superseded
             ) {
                 bail!(
-                    "Deliverable `{id}` is {}: Exec cannot mutate deliverables owned by Plan",
+                    "Deliverable `{id}` is {}: Build cannot mutate deliverables owned by Plan",
                     status.as_str()
                 );
             }
             if let Some(active) = crate::infra::harness::board::run::building_deliverable(dir)?
                 && active != id
             {
-                bail!("Deliverable `{id}` is not the active Exec deliverable (`{active}`)");
+                bail!("Deliverable `{id}` is not the active Build deliverable (`{active}`)");
             }
         }
         crate::infra::harness::lane::Lane::Design => {}
@@ -289,7 +289,7 @@ pub fn update_deliverable(
     }
 }
 
-/// Releases a drafted deliverable so Exec can pick it up immediately without waiting for
+/// Releases a drafted deliverable so Build can pick it up immediately without waiting for
 /// the rest of the increment's deliverables.
 pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> bool) -> Result<()> {
     let _locks = mutation_locks();

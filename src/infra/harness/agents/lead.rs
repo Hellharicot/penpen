@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-const PHASE: &str = "exec";
+const PHASE: &str = "build";
 
 fn session_name(task_id: &str) -> String {
     format!("lead-{task_id}")

@@ -89,15 +89,15 @@ fn phase3_stays_phase3_after_finish_backlog_until_exec_launched() {
         }],
     )
     .unwrap();
-    crate::infra::harness::board::state::set_active_phase(&dir, "exec").unwrap();
+    crate::infra::harness::board::state::set_active_phase(&dir, "build").unwrap();
     assert_eq!(
         crate::infra::harness::board::state::current_phase(&dir).unwrap(),
-        Phase::Phase4Exec
+        Phase::Phase4Build
     );
     assert_eq!(
         crate::infra::harness::board::state::current_phase_with_pilot(&dir, Some("PenBuild"))
             .unwrap(),
-        Phase::Phase4Exec
+        Phase::Phase4Build
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

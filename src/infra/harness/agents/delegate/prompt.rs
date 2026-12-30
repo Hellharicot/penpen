@@ -14,7 +14,7 @@ use serde_json::Value;
 
 pub(super) const DELEGATE_TOOLS: [&str; 5] = [
     "ask_pensearch",
-    "dispatch_penship",
+    "dispatch_penscribe",
     "ask_pentest",
     "dispatch_penfix",
     "dispatch_pendev",
@@ -23,7 +23,7 @@ pub(super) const DELEGATE_TOOLS: [&str; 5] = [
 pub(super) fn delegate_role(tool: &str) -> Result<&'static str> {
     match tool {
         "ask_pensearch" => Ok("PenSearch"),
-        "dispatch_penship" => Ok("PenShip"),
+        "dispatch_penscribe" => Ok("PenScribe"),
         "ask_pentest" => Ok("PenTest"),
         "dispatch_penfix" => Ok("PenFix"),
         "dispatch_pendev" => Ok("PenDev"),
@@ -171,7 +171,7 @@ pub(super) fn build_delegate_user_message_for_role(
             }
             Ok(message)
         }
-        "dispatch_penship" => {
+        "dispatch_penscribe" => {
             let question = arguments["question"].as_str().unwrap_or_default().trim();
             if question.is_empty() {
                 bail!("Missing required parameter `question` for {tool}");

@@ -200,8 +200,8 @@ mod tests {
             &[("status", "APPROVED")],
         )
         .unwrap();
-        crate::infra::harness::board::state::set_active_phase(&bb, "exec").unwrap();
-        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
+        crate::infra::harness::board::state::set_active_phase(&bb, "build").unwrap();
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Build);
 
         let tasks_before = crate::infra::harness::board::backlog::load_backlog(&bb).unwrap();
         assert!(
@@ -240,7 +240,7 @@ mod tests {
         crate::infra::harness::board::run::start_deliverable(&bb, "D-1", "base").unwrap();
         let file = finish_execution(&bb, "# Execution").unwrap();
         assert_eq!(file, "deliverables/D-1/execution.md");
-        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Build);
 
         crate::infra::harness::board::setup::ensure_blackboard_file(&bb, "review.md").unwrap();
         let transitions = finish_review(&bb, "APPROVED").unwrap();
@@ -543,8 +543,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        crate::infra::harness::board::state::set_active_phase(&bb, "exec").unwrap();
-        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
+        crate::infra::harness::board::state::set_active_phase(&bb, "build").unwrap();
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Build);
         crate::infra::harness::board::setup::ensure_blackboard_file(&bb, "review.md").unwrap();
         finish_review(&bb, "APPROVED").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::EndOfPipeline);
@@ -627,8 +627,8 @@ mod tests {
         assert!(transitions.is_empty(), "no automatic transition returned");
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        crate::infra::harness::board::state::set_active_phase(&bb, "exec").unwrap();
-        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
+        crate::infra::harness::board::state::set_active_phase(&bb, "build").unwrap();
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Build);
         let _ = fs::remove_dir_all(&repo);
     }
 

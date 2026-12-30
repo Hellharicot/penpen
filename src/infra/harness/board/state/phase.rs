@@ -24,7 +24,7 @@ pub fn deduce_phase(
             Gate::Approved | Gate::Skipped => match plan.status {
                 Status::Draft | Status::Locked => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
-                    Verdict::Pending => Phase::Phase4Exec,
+                    Verdict::Pending => Phase::Phase4Build,
                     // Also when it asks for changes: the user decides what to do with it.
                     _ => Phase::Phase5Review,
                 },
@@ -61,12 +61,12 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
     };
     let deduced = deduce_phase(&spec, &audit, &plan, &review);
     // The final review runs in the build, whose conversation says `review`.
-    if deduced == Phase::Phase4Exec && state.active_phase.as_deref() == Some("review") {
+    if deduced == Phase::Phase4Build && state.active_phase.as_deref() == Some("review") {
         return Ok(Phase::Phase5Review);
     }
     // An approved backlog goes to the build, which runs in its own lane: the design stays
     // on the plan until `begin_build` sends it back to the specs.
-    if deduced == Phase::Phase4Exec && state.active_phase.as_deref() != Some("exec") {
+    if deduced == Phase::Phase4Build && state.active_phase.as_deref() != Some("build") {
         return Ok(Phase::Phase3Plan);
     }
     Ok(deduced)
@@ -78,7 +78,7 @@ pub fn pilot_phase(pilot: &str) -> Option<Phase> {
         "PenSpecs" => Some(Phase::Phase1Spec),
         "PenCheck" => Some(Phase::Phase2Audit),
         "PenPlan" => Some(Phase::Phase3Plan),
-        "PenBuild" => Some(Phase::Phase4Exec),
+        "PenBuild" => Some(Phase::Phase4Build),
         "PenCare" => Some(Phase::Phase5Review),
         _ => None,
     }
@@ -90,7 +90,7 @@ pub fn phase_session_name(phase: Phase) -> Option<&'static str> {
         Phase::Phase1Spec => Some("specs"),
         Phase::Phase2Audit => Some("audit"),
         Phase::Phase3Plan => Some("plan"),
-        Phase::Phase4Exec => Some("exec"),
+        Phase::Phase4Build => Some("build"),
         Phase::Phase5Review => Some("review"),
         Phase::EndOfPipeline => None,
     }

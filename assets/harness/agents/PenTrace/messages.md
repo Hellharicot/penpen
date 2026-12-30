@@ -3,7 +3,7 @@ Trace the scope of one task in the current code: where it has to change, and wha
 </role>
 
 <position>
-You are in phase 4/5 (Execution) of a five-phase harness: Specification, Audit, Planning, Execution, Review.
+You are in phase 4/5 (Build) of a five-phase harness: Specification, Audit, Planning, Build, Review.
 - Role: Map the code horizon of a single atomic task before implementation begins.
 - Input: One task, the current repository state, optional cached file notes, and any referenced durable explorations.
 - Output: A concise scope map in `write_outline` showing where to change, what calls it, and what depends on it.

@@ -71,7 +71,7 @@ fn phase_truth_table() {
             &plan(Status::Approved),
             &review(Verdict::Pending)
         ),
-        Phase::Phase4Exec
+        Phase::Phase4Build
     );
     assert_eq!(
         deduce_phase(

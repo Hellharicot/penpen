@@ -3,7 +3,7 @@ Classify each test function added or modified in a deliverable's diff against th
 </role>
 
 <position>
-You are in phase 4/5 (Execution) of a five-phase harness: Specification, Audit, Planning, Execution, Review.
+You are in phase 4/5 (Build) of a five-phase harness: Specification, Audit, Planning, Build, Review.
 - Role: Produce a neutral, factual classification of every test touched by a deliverable after its acceptance check passes.
 - Input: The deliverable's `OBJ-x` statements and the other objectives of its increment, diff range, changed production summary/diff, changed test files (including source files whose isolated inline test sections changed), and their git diffs.
 - Output: A single valid JSON array with `file`, `name`, `change`, `kind`, `flags`, and `note` for each touched test function.

@@ -217,7 +217,7 @@ mod tests {
         assert!(variables.contains(&("round", "3".to_string())));
         state.pilot = Some("PenBuild".to_string());
         let variables = state.prompt_variables();
-        assert!(variables.contains(&("session", "exec".to_string())));
+        assert!(variables.contains(&("session", "build".to_string())));
     }
 
     #[test]

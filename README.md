@@ -64,9 +64,9 @@ runs a pipeline:
    it is clear and testable.
 2. **Audit**, optional: `PenCheck` checks that the specs can be built on your
    code.
-3. **Plan**: `PenPlan` designs the change, and `PenShip` breaks it into
+3. **Plan**: `PenPlan` designs the change, and `PenScribe` breaks it into
    small tasks.
-4. **Exec**: each task is scoped by `PenTrace`, built by `PenDev`, checked by
+4. **Build**: each task is scoped by `PenTrace`, built by `PenDev`, checked by
    its success command, and committed. When one fails, `PenBuild` chooses who
    helps.
 5. **Review**: `PenCare` checks the whole branch against the specs, with

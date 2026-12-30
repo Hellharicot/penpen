@@ -4,8 +4,8 @@ use super::close_menu::ask_lead_how;
 use super::deliverable::run_deliverables;
 use super::final_review::{correct_final_review, final_review, finish_deliverables};
 use super::queue::{
-    clear_pending_build_wake, exec_finished, handoff_lock, pending_build_wake_lock,
-    set_exec_finished,
+    build_finished, clear_pending_build_wake, handoff_lock, pending_build_wake_lock,
+    set_build_finished,
 };
 use crate::base::AbortSignal;
 use crate::domain::ui_port::say;
@@ -35,7 +35,7 @@ pub(super) fn start_build(config: &AppContext, route: Option<Route>, on_exit: fn
     match started {
         true => {
             clear_pending_build_wake();
-            set_exec_finished(false);
+            set_build_finished(false);
             say!(
                 Next,
                 "The build runs in the background: its steps show here, `:answer` answers its \
@@ -83,7 +83,7 @@ pub(super) fn maybe_wake_build_on_exit(on_exit: fn()) {
         return;
     };
     let ready = next_deliverable(&dir).ok().flatten().is_some()
-        || (!exec_finished()
+        || (!build_finished()
             && !crate::infra::harness::runtime::plan::is_running()
             && !has_pending_plan_deliverables(&dir).unwrap_or(true)
             && all_deliverables_finished(&dir).unwrap_or(false));
@@ -112,15 +112,15 @@ fn finish_if_idle() {
     match project_harness_dir().and_then(|d| next_deliverable(&d)) {
         Ok(None) => {
             clear_pending_build_wake();
-            set_exec_finished(true);
+            set_build_finished(true);
         }
-        Ok(Some(_)) => set_exec_finished(false),
+        Ok(Some(_)) => set_build_finished(false),
         Err(err) => {
             say!(
                 Warning,
                 "Could not check for queued deliverables before finishing: {err:#}"
             );
-            set_exec_finished(false);
+            set_build_finished(false);
         }
     }
 }
@@ -142,11 +142,11 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                 // All deliverables are closed and Plan has no pending drafting/stale work.
                 match finish_feature(config, &abort_signal).await {
                     Ok(FinishOutcome::MoreWork) => {
-                        set_exec_finished(false);
+                        set_build_finished(false);
                         continue;
                     }
                     Ok(FinishOutcome::Waiting) => {
-                        set_exec_finished(false);
+                        set_build_finished(false);
                         return;
                     }
                     Ok(FinishOutcome::Done) => {
@@ -155,24 +155,24 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                     }
                     Err(_) if is_aborted(&abort_signal) => {
                         clear_pending_build_wake();
-                        set_exec_finished(false);
+                        set_build_finished(false);
                         return step("stopped — `:resume` goes on");
                     }
                     Err(err) => {
                         clear_pending_build_wake();
-                        set_exec_finished(false);
+                        set_build_finished(false);
                         return step(&format!("failed: {err:#} — `:resume` tries again"));
                     }
                 }
             }
             Err(_) if is_aborted(&abort_signal) => {
                 clear_pending_build_wake();
-                set_exec_finished(false);
+                set_build_finished(false);
                 return step("stopped — `:resume` goes on");
             }
             Err(err) => {
                 clear_pending_build_wake();
-                set_exec_finished(false);
+                set_build_finished(false);
                 return step(&format!("failed: {err:#} — `:resume` tries again"));
             }
             Ok(false) => match take_stopped_on() {

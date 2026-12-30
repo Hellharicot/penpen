@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const EVENT_COLUMN: usize = 5;
 
 /// What the rows logged from now on are about, such as `I-1` or `D-2/T-5`, for each lane:
-/// design (`specs`), plan (`audit`/`plan`), and build (`exec`/`review`).
+/// design (`specs`), plan (`audit`/`plan`), and build (`build`/`review`).
 static SUBJECT: Mutex<[String; crate::infra::harness::lane::Lane::COUNT]> =
     Mutex::new([String::new(), String::new(), String::new()]);
 
@@ -383,9 +383,9 @@ mod tests {
         let handle = crate::infra::harness::runtime::lanes::spawn_build(
             &crate::infra::chat::AppContext::default(),
             move |_| async move {
-                super::set_phase(crate::infra::harness::board::state::Phase::Phase4Exec);
+                super::set_phase(crate::infra::harness::board::state::Phase::Phase4Build);
                 let build_phase = super::current_phase_str(&dir_build);
-                assert_eq!(build_phase, "Phase 4 (Exec)");
+                assert_eq!(build_phase, "Phase 4 (Build)");
                 append_activity(
                     &dir_build,
                     10,
@@ -406,7 +406,7 @@ mod tests {
         let text = fs::read_to_string(activity_path(&dir)).unwrap();
         let row = text.lines().nth(1).unwrap();
         assert_eq!(row.split(',').nth(1), Some("build"), "{row}");
-        assert_eq!(row.split(',').nth(2), Some("Phase 4 (Exec)"), "{row}");
+        assert_eq!(row.split(',').nth(2), Some("Phase 4 (Build)"), "{row}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -553,7 +553,7 @@ mod tests {
         append_activity(
             &dir,
             100,
-            "Phase 4 (Exec)",
+            "Phase 4 (Build)",
             1100,
             &HarnessEvent {
                 role: "dev",
@@ -609,7 +609,7 @@ mod tests {
             &crate::infra::chat::AppContext::default(),
             move |_| async move {
                 set_subject("D-1/T-3");
-                set_phase(Phase::Phase4Exec);
+                set_phase(Phase::Phase4Build);
                 tx_b.send((
                     current_subject(),
                     current_phase(),
@@ -628,7 +628,7 @@ mod tests {
         );
         assert_eq!(
             rx_b.recv().unwrap(),
-            ("D-1/T-3".to_string(), Some(Phase::Phase4Exec), "build")
+            ("D-1/T-3".to_string(), Some(Phase::Phase4Build), "build")
         );
         assert_eq!(current_subject(), "");
         assert_eq!(current_phase(), Some(Phase::Phase1Spec));

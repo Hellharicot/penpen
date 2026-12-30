@@ -49,7 +49,7 @@ pub fn documents(phase: Phase) -> &'static [&'static str] {
         Phase::Phase2Audit => &["audit.md"],
         Phase::Phase3Plan => &["architecture.md", "backlog.yaml"],
         // With the summary of each deliverable, from its folder.
-        Phase::Phase4Exec => &["backlog.yaml"],
+        Phase::Phase4Build => &["backlog.yaml"],
         Phase::Phase5Review | Phase::EndOfPipeline => &["review.md"],
     }
 }
@@ -57,7 +57,7 @@ pub fn documents(phase: Phase) -> &'static [&'static str] {
 /// Those of the phase that are there.
 pub fn existing_documents(dir: &Path, phase: Phase) -> Vec<String> {
     let mut files: Vec<String> = documents(phase).iter().map(|v| v.to_string()).collect();
-    if phase == Phase::Phase4Exec {
+    if phase == Phase::Phase4Build {
         let deliverables =
             crate::infra::harness::board::backlog::load_deliverables(dir).unwrap_or_default();
         let summaries = deliverables.iter().map(|d| execution_file(&d.id));

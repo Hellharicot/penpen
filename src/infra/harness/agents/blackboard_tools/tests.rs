@@ -624,11 +624,11 @@ fn build_backlogger_reads_the_active_deliverable_not_the_newest_lock() {
     let _reset = Reset;
 
     assert_eq!(
-        version_read_by(&dir, "read_specs", Some("PenShip")).unwrap(),
+        version_read_by(&dir, "read_specs", Some("PenScribe")).unwrap(),
         Some("I-1".to_string())
     );
     assert_eq!(
-        version_read_by(&dir, "read_architecture", Some("PenShip")).unwrap(),
+        version_read_by(&dir, "read_architecture", Some("PenScribe")).unwrap(),
         Some("I-1".to_string())
     );
     let _ = fs::remove_dir_all(&dir);

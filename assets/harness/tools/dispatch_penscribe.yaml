@@ -1,5 +1,5 @@
-name: dispatch_penship
-description: "Asks PenShip to write the tasks of one deliverable of backlog.yaml from `architecture.md`, or to correct one of its tasks, such as a wrong success command. It gets the deliverable with your request."
+name: dispatch_penscribe
+description: "Asks PenScribe to write the tasks of one deliverable of backlog.yaml from `architecture.md`, or to correct one of its tasks, such as a wrong success command. It gets the deliverable with your request."
 parameters:
   type: object
   properties:

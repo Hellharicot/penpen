@@ -35,7 +35,7 @@ fn pilot_phase_name(pilot: &str) -> &'static str {
         "PenSpecs" => "specs",
         "PenCheck" => "audit",
         "PenPlan" => "plan",
-        "PenBuild" => "exec",
+        "PenBuild" => "build",
         "PenCare" => "review",
         _ => "",
     }

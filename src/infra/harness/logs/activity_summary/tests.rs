@@ -83,7 +83,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-00-10",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-1",
                     role: "dev",
                     event: "llm_round",
@@ -101,7 +101,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-00-20",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-1",
                     role: "dev",
                     event: "tool_call",
@@ -114,7 +114,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-00-21",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-1",
                     role: "dev",
                     event: "tool_result",
@@ -133,7 +133,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-00",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "llm_round",
@@ -149,7 +149,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-05",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "auto_approved",
@@ -162,7 +162,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-10",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "tool_call",
@@ -175,7 +175,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-11",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "tool_result",
@@ -188,7 +188,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-15",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "tool_call",
@@ -201,7 +201,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-16",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "tool_result",
@@ -214,7 +214,7 @@ fn summarize_rotated_and_current_with_multiline_rows() {
                 "2026-12-19T10-02-20",
                 &ActivityRow {
                     lane: "build",
-                    phase: "Phase 4 (Exec)",
+                    phase: "Phase 4 (Build)",
                     subject: "D-1/T-2",
                     role: "dev",
                     event: "llm_retry",
@@ -332,7 +332,7 @@ fn terminal_control_sequences_are_sanitized() {
             "2026-12-19T10-00-00",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-1",
                 role: "dev",
                 event: "tool_result",
@@ -527,7 +527,7 @@ fn compress_deltas_not_created_yet_and_cache_misses_by_role() {
             "2026-12-19T13-00-00",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-1",
                 role: "outliner",
                 event: "compress",
@@ -540,7 +540,7 @@ fn compress_deltas_not_created_yet_and_cache_misses_by_role() {
             "2026-12-19T13-00-10",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-1",
                 role: "outliner",
                 event: "llm_round",
@@ -687,7 +687,7 @@ fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
             "2026-12-19T12-00-06",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-1",
                 role: "dev",
                 event: "llm_round",
@@ -703,7 +703,7 @@ fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
             "2026-12-19T12-00-09",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-1",
                 role: "dev",
                 event: "llm_round",
@@ -721,7 +721,7 @@ fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
             "2026-12-19T12-00-10",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-2",
                 role: "very_long_custom_agent_name",
                 event: "llm_round",
@@ -739,7 +739,7 @@ fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
             "2026-12-19T12-00-11",
             &ActivityRow {
                 lane: "build",
-                phase: "Phase 4 (Exec)",
+                phase: "Phase 4 (Build)",
                 subject: "D-1/T-2",
                 role: "_dev",
                 event: "tool_result",
@@ -812,7 +812,7 @@ fn normalized_efficiency_excludes_idle_gaps_and_normalizes_by_units() {
         activity_row(
             "2026-12-28T10-00-00",
             &ActivityRow {
-                lane: "exec",
+                lane: "build",
                 phase: "Phase 4",
                 subject: "D-1/T-1",
                 role: "PenDev",
@@ -830,7 +830,7 @@ fn normalized_efficiency_excludes_idle_gaps_and_normalizes_by_units() {
         activity_row(
             "2026-12-28T10-01-00",
             &ActivityRow {
-                lane: "exec",
+                lane: "build",
                 phase: "Phase 4",
                 subject: "D-1/trim",
                 role: "PenTrim",

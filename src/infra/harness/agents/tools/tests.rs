@@ -251,7 +251,7 @@ fn a_skipped_audit_opens_the_plan_and_stays_skipped() {
         assert_eq!(added["deliverable"], "D-1", "{added}");
         let task =
             json!({"deliverable": "D-1", "title": "t", "oracle": "true", "covers": ["OBJ-1"]});
-        assert!(run("PenShip", "add_task", task)["error"].is_null());
+        assert!(run("PenScribe", "add_task", task)["error"].is_null());
         let finished = run("PenPlan", "finish_backlog", json!({}));
         assert!(finished["error"].is_null(), "{finished}");
 
@@ -355,7 +355,7 @@ fn the_lead_routes_the_task_and_sums_up_the_execution() {
         run::build_and_approve(&dir, "D-1").unwrap();
         assert!(crate::infra::harness::agents::control::execution_approved(&dir).unwrap());
         // Entering the execution again keeps what is finished.
-        crate::infra::harness::flow::phases::apply_phase_command("exec").unwrap();
+        crate::infra::harness::flow::phases::apply_phase_command("build").unwrap();
         assert!(crate::infra::harness::agents::control::execution_approved(&dir).unwrap());
         let listed = run("PenSpecs", "read_execution", json!({}));
         assert_eq!(listed["deliverables"][0]["summary"], true, "{listed}");
@@ -398,10 +398,10 @@ fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
             std::fs::write(&path, text + line).unwrap();
         };
         write("# by the backlogger\n");
-        seen.record("dispatch_penship").unwrap();
+        seen.record("dispatch_penscribe").unwrap();
         assert_eq!(seen.take_changes().unwrap(), None);
         write("# by the user\n");
-        assert!(seen.refuse("dispatch_penship").unwrap().is_some());
+        assert!(seen.refuse("dispatch_penscribe").unwrap().is_some());
         let _ = std::fs::remove_dir_all(dir);
     });
 }

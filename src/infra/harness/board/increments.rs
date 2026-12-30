@@ -85,7 +85,7 @@ pub fn document_path(actor: &Actor, dir: &Path, file: &str) -> PathBuf {
 }
 
 /// Ensures `increments/<id>/architecture.md` exists so Plan edits do not overwrite
-/// earlier increments' architecture snapshots while Exec reads them.
+/// earlier increments' architecture snapshots while Build reads them.
 pub fn ensure_increment_architecture(dir: &Path, id: &str) -> Result<()> {
     let folder = increment_folder(dir, id);
     create_dir_all(&folder).with_context(|| format!("Unable to create `{}`", folder.display()))?;

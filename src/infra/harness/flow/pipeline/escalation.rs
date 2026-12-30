@@ -66,7 +66,7 @@ pub(super) async fn choose_route(
         lead::SubjectKind::Acceptance => format!(
             "All the tasks of {id} are closed, but its acceptance command failed (attempt \
              {failures}). No developer works on it: to fix it, have the backlogger add \
-             corrective tasks to {id} with `dispatch_penship` (the user accepts them), then \
+             corrective tasks to {id} with `dispatch_penscribe` (the user accepts them), then \
              choose `retry`: they are built, and the command runs again. The explorer and the \
              fixer answer you, and you choose again. {choice}"
         ),
@@ -410,7 +410,7 @@ async fn dispatch_fixer(
              `escalate_user`. Your reply is passed on to the fixer as is, so write only the \
              answer, self-contained, and do not call `route_task`: the harness then goes on \
              by itself. If a success or acceptance command is itself wrong, have it corrected \
-             with `dispatch_penship` first."
+             with `dispatch_penscribe` first."
         );
         let signal = abort_signal.clone();
         let Some(answer) =

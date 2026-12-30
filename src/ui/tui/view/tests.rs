@@ -324,7 +324,7 @@ fn code_mode_hides_review_tab_when_disabled_and_respects_custom_split() {
     let mut app = TuiApp::new(EditStyle::Emacs, true, true);
     app.status.is_dev = true;
     app.status.reviews_enabled = false;
-    app.status.code_split = vec![CodePane::Plan, CodePane::Exec];
+    app.status.code_split = vec![CodePane::Plan, CodePane::Build];
     app.split = true;
 
     let mut term = Terminal::new(TestBackend::new(120, 28)).unwrap();
@@ -332,17 +332,17 @@ fn code_mode_hides_review_tab_when_disabled_and_respects_custom_split() {
     let buf = term.backend().buffer();
     let top_row: String = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
 
-    // Tab bar shows Spec, Plan, Exec (not Review) — unaffected by `code.split`.
+    // Tab bar shows Spec, Plan, Build (not Review) — unaffected by `code.split`.
     assert!(top_row.contains("[1] Spec"), "{top_row:?}");
     assert!(top_row.contains("[2] Plan"), "{top_row:?}");
-    assert!(top_row.contains("[3] Exec"), "{top_row:?}");
+    assert!(top_row.contains("[3] Build"), "{top_row:?}");
     assert!(
         !top_row.contains("Review"),
         "Review tab must be hidden: {top_row:?}"
     );
     assert_eq!(app.regions.code_tabs[CircuitId::Review.index()].width, 0);
 
-    // Split view renders ONLY the configured [plan, exec] panes side by side.
+    // Split view renders ONLY the configured [plan, build] panes side by side.
     assert_eq!(app.regions.pane_rects[CircuitId::Design.index()].width, 0);
     assert!(app.regions.pane_rects[CircuitId::Plan.index()].width > 0);
     assert!(app.regions.pane_rects[CircuitId::Build.index()].width > 0);
@@ -371,8 +371,8 @@ fn chat_mode_renders_only_chat_tab_and_no_progress_sidebar() {
         "unexpected Plan tab in CHAT mode: {top_row:?}"
     );
     assert!(
-        !top_row.contains("Exec"),
-        "unexpected Exec tab in CHAT mode: {top_row:?}"
+        !top_row.contains("Build"),
+        "unexpected Build tab in CHAT mode: {top_row:?}"
     );
     assert!(
         !top_row.contains("Review"),

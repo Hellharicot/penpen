@@ -165,7 +165,7 @@ pub enum Phase {
     Phase1Spec,
     Phase2Audit,
     Phase3Plan,
-    Phase4Exec,
+    Phase4Build,
     Phase5Review,
     EndOfPipeline,
 }
@@ -176,7 +176,7 @@ impl Phase {
             Phase::Phase1Spec => "Phase 1 (Spec)",
             Phase::Phase2Audit => "Phase 2 (Audit)",
             Phase::Phase3Plan => "Phase 3 (Plan)",
-            Phase::Phase4Exec => "Phase 4 (Exec)",
+            Phase::Phase4Build => "Phase 4 (Build)",
             Phase::Phase5Review => "Phase 5 (Review)",
             Phase::EndOfPipeline => "End of pipeline",
         }
@@ -187,7 +187,7 @@ impl Phase {
             Phase::Phase1Spec => "PenSpecs",
             Phase::Phase2Audit => "PenCheck",
             Phase::Phase3Plan => "PenPlan",
-            Phase::Phase4Exec => "PenBuild",
+            Phase::Phase4Build => "PenBuild",
             Phase::Phase5Review => "PenCare",
             Phase::EndOfPipeline => "",
         }

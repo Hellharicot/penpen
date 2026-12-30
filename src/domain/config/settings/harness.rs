@@ -180,12 +180,12 @@ impl HarnessLimits {
 pub enum CodePane {
     Spec,
     Plan,
-    Exec,
+    Build,
     Review,
 }
 
 impl CodePane {
-    pub const DEFAULT_SPLIT: [Self; 3] = [Self::Spec, Self::Plan, Self::Exec];
+    pub const DEFAULT_SPLIT: [Self; 3] = [Self::Spec, Self::Plan, Self::Build];
 }
 
 /// Whether `_auditor` runs on locked specs before `_planner`.
@@ -209,8 +209,8 @@ pub const HARNESS_AGENT_ROLES: [&str; 13] = [
     "PenDev",
     "PenFix",
     "PenPlan",
+    "PenScribe",
     "PenSearch",
-    "PenShip",
     "PenSpecs",
     "PenTag",
     "PenTest",
@@ -255,7 +255,7 @@ pub struct HarnessSettings {
     /// Ignored with a warning when `merge_after: deliverable`.
     pub review_global: bool,
     /// Which CODE-mode panes appear side by side in split view (`Alt+S`), in order.
-    /// Does not affect the tab bar (which always shows Spec, Plan, Exec, and Review when enabled).
+    /// Does not affect the tab bar (which always shows Spec, Plan, Build, and Review when enabled).
     pub split: Vec<CodePane>,
     /// Asks before a deliverable corrects what the final review found.
     pub ask_before_corrections: bool,
@@ -317,7 +317,7 @@ impl HarnessSettings {
     /// Validates and deduplicates `code.split`, preserving the configured order.
     pub fn check_split(&mut self) -> Result<()> {
         if self.split.is_empty() {
-            bail!("`code.split` must list at least one pane (spec, plan, exec, review)");
+            bail!("`code.split` must list at least one pane (spec, plan, build, review)");
         }
         let mut unique = Vec::with_capacity(self.split.len());
         for pane in self.split.drain(..) {

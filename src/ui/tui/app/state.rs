@@ -214,7 +214,7 @@ impl TuiApp {
         }
     }
 
-    /// The visible CODE-mode tabs in display order (`Spec`, `Plan`, `Exec`, and `Review`
+    /// The visible CODE-mode tabs in display order (`Spec`, `Plan`, `Build`, and `Review`
     /// when review is enabled).
     pub fn visible_code_tabs(&self) -> Vec<CircuitId> {
         if self.status.reviews_enabled {

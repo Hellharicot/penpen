@@ -145,7 +145,7 @@ pub fn reset_design_prompt_state() {
 }
 
 /// What the user types in the Design lane always goes to `_specifier`:
-/// audit and plan run in the Plan lane, and exec and review run in the Build lane.
+/// audit and plan run in the Plan lane, and build and review run in the Build lane.
 pub fn route_target_pilot(_phase: Phase) -> &'static str {
     Phase::Phase1Spec.pilot()
 }

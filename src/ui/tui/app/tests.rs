@@ -753,7 +753,7 @@ fn plan_circuit_navigation_and_queued_prompt_work_alongside_design_and_build() {
     app.set_status(dev_snap);
     assert_eq!(app.active, CircuitId::Design);
 
-    // Alt+2 selects Plan, Alt+3 selects Exec, Alt+4 selects Review, Alt+Tab cycles all 4.
+    // Alt+2 selects Plan, Alt+3 selects Build, Alt+4 selects Review, Alt+Tab cycles all 4.
     app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT));
     assert_eq!(app.active, CircuitId::Plan);
     app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
@@ -1236,7 +1236,7 @@ fn review_tab_hides_when_disabled_and_code_split_filters_it() {
     let mut snap = StatusSnapshot::default();
     snap.is_dev = true;
     snap.reviews_enabled = true;
-    snap.code_split = vec![CodePane::Plan, CodePane::Exec, CodePane::Review];
+    snap.code_split = vec![CodePane::Plan, CodePane::Build, CodePane::Review];
     app.set_status(snap.clone());
 
     app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT));

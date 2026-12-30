@@ -32,7 +32,7 @@ fn build_pane_extra_lines(
                 "Plan circuit is idle. In CODE mode, once specs are locked, audit and planning stream here.",
             ),
             CircuitId::Build => Some(
-                "Exec circuit is idle. In CODE mode, once a plan is approved, build execution streams here.",
+                "Build circuit is idle. In CODE mode, once a plan is approved, build execution streams here.",
             ),
             CircuitId::Review => Some(
                 "Review circuit is idle. In CODE mode, deliverable and global reviews stream here.",

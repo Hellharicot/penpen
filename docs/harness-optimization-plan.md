@@ -106,7 +106,7 @@ Constats et pistes retenus :
 | `_specifier` | `PenSpecs` |
 | `_auditor` | `PenCheck` |
 | `_planner` | `PenPlan` |
-| `_backlogger` | `PenShip` |
+| `_backlogger` | `PenScribe` |
 | `_explorer` | `PenSearch` |
 | `_outliner` | `PenTrace` |
 | `_dev` | `PenDev` |
@@ -128,7 +128,7 @@ Constats et pistes retenus :
 
 - **Direction positive plutôt qu'interdictions** : nettoyer les prompts système et les descriptions d'outils (notamment les listes `Refused:` dans `assets/harness/tools/run_read.yaml`) pour décrire clairement le rôle de chacun et ce que chaque outil fait, en gardant les garde-fous mécaniques côté Rust.
 - **Orientation système sobre (sans annuaire inter-agents)** : donner à chaque rôle sa place dans le harnais en 5 phases (`Spécification`, `Audit`, `Planification`, `Exécution`, `Review`), son contrat d'entrée et ce que la phase suivante prend en charge — sans nommer tous les autres agents ni inciter à des échanges hors graphe d'outils.
-- **`PenSpecs` et `PenPlan` conservés sur le fond** : les `examples` restent dans les specs et servent à `PenShip` pour définir l'`oracle` de chaque tâche, sans être recopiés dans la description destinée à `PenDev`.
+- **`PenSpecs` et `PenPlan` conservés sur le fond** : les `examples` restent dans les specs et servent à `PenScribe` pour définir l'`oracle` de chaque tâche, sans être recopiés dans la description destinée à `PenDev`.
 - **Conserver un `oracle` par tâche** comme filet de rebond concret pour `PenDev`.
 - **Annexer les explorations durables aux livrables** : permettre à `PenPlan` de lier ses livrables à des fiches `explorations/pinned/` spécifiques (ex. APIs externes, conventions), afin que `PenTrace` et `PenDev` les reçoivent directement sans deviner ni recompiler à l'aveugle.
 - **Recentrer `PenTrace` (`_outliner`)** : tracer la carte d'horizon de `PenDev` (où modifier, qui appelle, qui dépend) sans prescrire ni inventer de tests.

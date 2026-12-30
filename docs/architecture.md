@@ -23,7 +23,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 
 With `penpen acp` (`infra/acp/`), the client takes the place of the TUI and of `ui/render/`. The conversation then has an `Editor` (`domain/conversation/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
 
-In CODE mode, the TUI sends messages to the pilot of the current phase (`infra/harness/flow/pipeline.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`domain/harness/assets.rs`), and the exec loop runs the tasks one at a time (`infra/harness/flow/pipeline/task.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
+In CODE mode, the TUI sends messages to the pilot of the current phase (`infra/harness/flow/pipeline.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`domain/harness/assets.rs`), and the build loop runs the tasks one at a time (`infra/harness/flow/pipeline/task.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
 
 ## Where Things Are Kept
 

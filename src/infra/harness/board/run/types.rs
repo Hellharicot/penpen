@@ -280,7 +280,7 @@ pub struct TaskRun {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeliverableStatus {
-    /// Being drafted or replanned by Plan: invisible to Exec until `release_deliverable`.
+    /// Being drafted or replanned by Plan: invisible to Build until `release_deliverable`.
     Drafting,
     #[default]
     Planned,

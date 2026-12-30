@@ -84,7 +84,7 @@ pub async fn start_pilot_session(
             "PenSpecs" => "specs",
             "PenCheck" => "audit",
             "PenPlan" => "plan",
-            "PenBuild" => "exec",
+            "PenBuild" => "build",
             "PenCare" => "review",
             _ => "",
         };

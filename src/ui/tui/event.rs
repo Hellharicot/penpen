@@ -15,7 +15,7 @@ pub const FIRST_CHAT_TAB: ChatTabId = 1;
 /// Which execution circuit or chat tab an event or prompt belongs to.
 ///
 /// PenPen displays up to four phase tabs in CODE mode (`Spec` / `Design`, `Plan` for audit +
-/// plan, `Exec` / `Build`, and `Review` when review is enabled), and any number of independent
+/// plan, `Build`, and `Review` when review is enabled), and any number of independent
 /// chat tabs (`Chat(id)`) in CHAT mode, each with its own TUI buffer and prompt queue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CircuitId {
@@ -48,7 +48,7 @@ impl CircuitId {
         match self {
             Self::Design => "Spec",
             Self::Plan => "Plan",
-            Self::Build => "Exec",
+            Self::Build => "Build",
             Self::Review => "Review",
             Self::Chat(_) => "Chat",
         }
@@ -74,7 +74,7 @@ impl From<CodePane> for CircuitId {
         match pane {
             CodePane::Spec => Self::Design,
             CodePane::Plan => Self::Plan,
-            CodePane::Exec => Self::Build,
+            CodePane::Build => Self::Build,
             CodePane::Review => Self::Review,
         }
     }

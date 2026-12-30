@@ -24,7 +24,7 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
         "specs" => (Phase::Phase1Spec, phase_kickoff("specs")),
         "audit" => (Phase::Phase2Audit, phase_kickoff("audit")),
         "plan" => (Phase::Phase3Plan, phase_kickoff("plan")),
-        "exec" => (Phase::Phase4Exec, phase_kickoff("exec")),
+        "build" => (Phase::Phase4Build, phase_kickoff("build")),
         "review" => (Phase::Phase5Review, phase_kickoff("review")),
         other => bail!("Unknown phase command `:{other}`"),
     };
@@ -150,7 +150,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     }
     let phase_files: &[&str] = match phase {
         // Each deliverable in `exec` has its own, made as it is built.
-        "specs" | "exec" => &[],
+        "specs" | "build" => &[],
         "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md"],
         "review" => &["review.md"],
@@ -213,7 +213,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         }
         // `check_exec` already requires an APPROVED backlog. A finished deliverable keeps
         // its summary.
-        "exec" => {}
+        "build" => {}
         "review" => {
             update(&specs, &[("status", "LOCKED")])?;
             update(&dir.join("review.md"), &[("verdict", "PENDING")])?;
@@ -267,9 +267,9 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_penship`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
+            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_penscribe`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
         }
-        "exec" => {
+        "build" => {
             "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `PenDev` until the backlog is exhausted."
         }
         "review" => {
@@ -301,7 +301,7 @@ mod tests {
             );
         }
         let phase_files: &[&str] = match phase {
-            "specs" | "exec" => &[],
+            "specs" | "build" => &[],
             "audit" => &["audit.md"],
             "plan" => &["backlog.yaml", "architecture.md"],
             "review" => &["review.md"],
@@ -345,7 +345,7 @@ mod tests {
                 update("backlog.yaml", &[("status", "DRAFT")])?;
                 update_if_exists("review.md", &[("verdict", "PENDING")])?;
             }
-            "exec" => {
+            "build" => {
                 update("specs.yaml", &[("status", "LOCKED")])?;
                 update("backlog.yaml", &[("status", "APPROVED")])?;
             }
@@ -395,7 +395,7 @@ mod tests {
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
             "spec must be LOCKED after the plan: {spec_fm:?}"
         );
-        apply_phase_command_in(&dir, "exec").unwrap();
+        apply_phase_command_in(&dir, "build").unwrap();
         let backlog_fm = read_state_file(&dir, "backlog.yaml").unwrap();
         assert!(
             backlog_fm.contains(&("status".to_string(), "APPROVED".to_string())),

@@ -46,7 +46,7 @@ pub fn supersede_deliverable(dir: &Path, id: &str) -> Result<()> {
     save(dir, &run)
 }
 
-/// Marks a deliverable as drafting so Exec cannot pick it up while Plan edits it.
+/// Marks a deliverable as drafting so Build cannot pick it up while Plan edits it.
 pub fn set_deliverable_drafting(dir: &Path, id: &str) -> Result<()> {
     let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
     let mut run = load(dir)?;
@@ -68,7 +68,7 @@ pub fn set_deliverable_drafting(dir: &Path, id: &str) -> Result<()> {
     save(dir, &run)
 }
 
-/// Releases a drafted deliverable to Exec (`drafting` -> `planned`).
+/// Releases a drafted deliverable to Build (`drafting` -> `planned`).
 pub fn release_deliverable(dir: &Path, id: &str) -> Result<()> {
     let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
     let mut run = load(dir)?;

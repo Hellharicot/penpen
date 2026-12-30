@@ -133,7 +133,7 @@ mod tests {
     fn a_session_comes_back_whole_and_archives_are_kept() {
         let dir = temp_dir("round-trip");
         write(&dir.join("specs.yaml"), "objectives: []\n");
-        write(&dir.join("pilot_sessions/exec/dev.yaml"), "messages");
+        write(&dir.join("pilot_sessions/build/dev.yaml"), "messages");
         write(&dir.join("archive/older/specs.yaml"), "older");
 
         let archive = archive_session(&dir, "2026-01-01T00-00-00").unwrap();
@@ -142,7 +142,7 @@ mod tests {
         assert!(!archive.join("archive").exists());
         assert!(archive_session(&dir, "2026-01-01T00-00-01").is_err());
 
-        let session = fs::read_to_string(archive.join("pilot_sessions/exec/dev.yaml")).unwrap();
+        let session = fs::read_to_string(archive.join("pilot_sessions/build/dev.yaml")).unwrap();
         assert_eq!(session, "messages");
         assert!(archive.join("specs.yaml").exists());
         write(&dir.join("specs.yaml"), "objectives: []\n");

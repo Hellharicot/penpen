@@ -1040,7 +1040,7 @@ async fn interrupted_post_turn_compression_still_persists_subagent_session() {
             session_name: "dev-T-1",
             persistent: true,
             harness_dir: Some(&dir),
-            phase_name: Some("exec"),
+            phase_name: Some("build"),
         },
         session,
         Ok(("finished answer".into(), 10, 0, 5, 0.0, vec![])),
@@ -1067,7 +1067,7 @@ async fn interrupted_post_turn_compression_still_persists_subagent_session() {
     assert!(texts.iter().any(|t| t.contains("interrupted")), "{texts:?}");
     assert!(
         crate::infra::harness::runtime::pilot_session::load_subagent_session(
-            &dir, "exec", "dev-T-1"
+            &dir, "build", "dev-T-1"
         )
         .is_some()
     );
@@ -1117,22 +1117,24 @@ fn dispatch_backlogger_is_scoped_to_current_deliverable_for_lead_only() {
     std::env::set_current_dir(&root).unwrap();
 
     let args_d2 = json!({"deliverable": d2, "question": "split task"});
-    let err = build_delegate_user_message_for_role("dispatch_penship", &args_d2, Some("PenBuild"))
-        .unwrap_err()
-        .to_string();
+    let err =
+        build_delegate_user_message_for_role("dispatch_penscribe", &args_d2, Some("PenBuild"))
+            .unwrap_err()
+            .to_string();
     assert!(err.contains(&d1) && err.contains(&d2), "{err}");
 
     // `_lead` CAN dispatch for the active deliverable D-1, and `_planner` CAN dispatch for D-2.
     assert!(
         build_delegate_user_message_for_role(
-            "dispatch_penship",
+            "dispatch_penscribe",
             &json!({"deliverable": d1, "question": "refine"}),
             Some("PenBuild"),
         )
         .is_ok()
     );
     assert!(
-        build_delegate_user_message_for_role("dispatch_penship", &args_d2, Some("PenPlan")).is_ok()
+        build_delegate_user_message_for_role("dispatch_penscribe", &args_d2, Some("PenPlan"))
+            .is_ok()
     );
 
     let _ = std::env::set_current_dir(cwd);

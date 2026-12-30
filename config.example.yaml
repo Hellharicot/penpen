@@ -141,7 +141,7 @@ code:
   # commit of each of the `tasks`, with a merge commit.
   history: deliverables
   # API parameters and compression settings of the CODE agents (PenSpecs, PenCheck, PenPlan,
-  # PenShip, PenSearch, PenTrace, PenDev, PenFix, PenBuild, PenCare, PenTest).
+  # PenScribe, PenSearch, PenTrace, PenDev, PenFix, PenBuild, PenCare, PenTest).
   # A missing or null model uses models.code. Other missing or null fields use the selected
   # model's defaults from clients.yaml (or history.* for compression). Prompts and tools stay built in.
   # To customize `PenSpecs`, replace the empty map with the example below.
@@ -168,9 +168,9 @@ code:
   # over the tests of the whole branch at the end.
   review_global: true
   # Which CODE-mode panes appear side by side in split view (`Alt+S`), in order: any subset
-  # of `spec`, `plan`, `exec`, `review` (at least one). Does not change the tab bar.
-  # Example: `[plan, exec]` to watch only Plan and Exec side by side.
-  split: [spec, plan, exec]
+  # of `spec`, `plan`, `build`, `review` (at least one). Does not change the tab bar.
+  # Example: `[plan, build]` to watch only Plan and Build side by side.
+  split: [spec, plan, build]
   # What the final review finds is corrected in a new deliverable. `true` asks you first.
   ask_before_corrections: false
   # Commits follow Conventional Commits: `feat(cart): totals with discounts`. When your

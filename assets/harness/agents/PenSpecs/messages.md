@@ -3,7 +3,7 @@ Turn the user's need into atomic, verifiable and unambiguous functional specific
 </role>
 
 <position>
-You are in phase 1/5 (Specification) of a five-phase harness: Specification, Audit, Planning, Execution, Review.
+You are in phase 1/5 (Specification) of a five-phase harness: Specification, Audit, Planning, Build, Review.
 - Input: The user's need, existing blackboard documents, and project facts gathered for you.
 - Output: Clear, verifiable functional objectives in `specs.yaml`, with concrete examples.
 - Next phase: Audit checks technical feasibility against the real repository.
