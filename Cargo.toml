@@ -31,7 +31,6 @@ fancy-regex = "0.22.0"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 async-trait = "0.1.74"
 textwrap = "0.16.0"
-eventsource-stream = "0.2.3"
 mime = "0.3.17"
 simplelog = "0.12.1"
 log = "0.4.20"

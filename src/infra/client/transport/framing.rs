@@ -3,7 +3,6 @@ use super::rate_limited::RateLimited;
 use super::response::catch_error;
 
 use anyhow::{Result, bail};
-use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -24,14 +23,129 @@ where
         return explain_content_type_error(response, content_type.as_ref()).await;
     }
 
-    let mut events = response.bytes_stream().eventsource();
-    while let Some(event) = events.next().await {
-        let event = event.map_err(|err| anyhow::anyhow!(err))?;
-        if handle(&event.data)? {
+    let mut stream = response.bytes_stream();
+    let mut decoder = SseDecoder::new();
+    let mut events = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        decoder.push_chunk(&chunk, &mut events)?;
+        for data in events.drain(..) {
+            if handle(&data)? {
+                return Ok(());
+            }
+        }
+    }
+    decoder.finish(&mut events)?;
+    for data in events.drain(..) {
+        if handle(&data)? {
             break;
         }
     }
     Ok(())
+}
+
+/// Incremental UTF-8 Server-Sent Events decoder (replaces `eventsource-stream`, RUSTSEC-2026-0733).
+struct SseDecoder {
+    raw: Vec<u8>,
+    text: String,
+    started: bool,
+    data: String,
+}
+
+impl SseDecoder {
+    fn new() -> Self {
+        Self {
+            raw: Vec::new(),
+            text: String::new(),
+            started: false,
+            data: String::new(),
+        }
+    }
+
+    fn push_chunk(&mut self, chunk: &[u8], events: &mut Vec<String>) -> Result<()> {
+        self.raw.extend_from_slice(chunk);
+        match std::str::from_utf8(&self.raw) {
+            Ok(valid) => {
+                self.text.push_str(valid);
+                self.raw.clear();
+            }
+            Err(err) => {
+                let valid_up_to = err.valid_up_to();
+                if valid_up_to > 0 {
+                    let valid = std::str::from_utf8(&self.raw[..valid_up_to])?;
+                    self.text.push_str(valid);
+                    self.raw.drain(..valid_up_to);
+                }
+                if err.error_len().is_some() {
+                    return Err(anyhow::anyhow!(err));
+                }
+            }
+        }
+        self.drain_lines(false, events);
+        Ok(())
+    }
+
+    fn finish(&mut self, events: &mut Vec<String>) -> Result<()> {
+        if !self.raw.is_empty() {
+            std::str::from_utf8(&self.raw)?;
+        }
+        self.drain_lines(true, events);
+        Ok(())
+    }
+
+    fn drain_lines(&mut self, eof: bool, events: &mut Vec<String>) {
+        if !self.started && !self.text.is_empty() {
+            self.started = true;
+            if self.text.starts_with('\u{FEFF}') {
+                self.text.drain(..'\u{FEFF}'.len_utf8());
+            }
+        }
+        let mut consumed = 0;
+        let bytes = self.text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let step = match bytes[i] {
+                b'\n' => 1,
+                b'\r' if i + 1 < bytes.len() && bytes[i + 1] == b'\n' => 2,
+                b'\r' if i + 1 < bytes.len() || eof => 1,
+                b'\r' => break,
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            handle_sse_line(&mut self.data, &self.text[consumed..i], events);
+            i += step;
+            consumed = i;
+        }
+        if consumed > 0 {
+            self.text.drain(..consumed);
+        }
+    }
+}
+
+fn handle_sse_line(data_buf: &mut String, line: &str, events: &mut Vec<String>) {
+    if line.is_empty() {
+        if !data_buf.is_empty() {
+            let mut data = std::mem::take(data_buf);
+            if data.ends_with('\n') {
+                data.pop();
+            }
+            events.push(data);
+        }
+        return;
+    }
+    if line.starts_with(':') {
+        return;
+    }
+    let (field, value) = match line.split_once(':') {
+        Some((field, rest)) => (field, rest.strip_prefix(' ').unwrap_or(rest)),
+        None => (line, ""),
+    };
+    if field == "data" {
+        data_buf.push_str(value);
+        data_buf.push('\n');
+    }
 }
 
 fn is_event_stream(content_type: Option<&HeaderValue>) -> bool {
@@ -169,5 +283,52 @@ mod tests {
         let error = format!("{err:#}").to_lowercase();
         // Windows says "actively refused it" instead of "connection refused".
         assert!(error.contains("refused"), "{error}");
+    }
+
+    #[test]
+    fn decoder_handles_utf8_bom_and_split_chunks() {
+        let mut decoder = super::SseDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_chunk(&[0xEF, 0xBB], &mut events).unwrap();
+        decoder.push_chunk(b"\xBFdata: \xC3", &mut events).unwrap();
+        decoder.push_chunk(b"\xA9\r", &mut events).unwrap();
+        decoder
+            .push_chunk(b"\n\rdata:  two\r\n\r\n", &mut events)
+            .unwrap();
+        decoder.finish(&mut events).unwrap();
+        assert_eq!(events, ["é", " two"]);
+
+        let mut bom_only = super::SseDecoder::new();
+        let mut empty = Vec::new();
+        bom_only
+            .push_chunk("\u{FEFF}".as_bytes(), &mut empty)
+            .unwrap();
+        bom_only.finish(&mut empty).unwrap();
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn decoder_ignores_comments_non_data_and_incomplete_events() {
+        let mut decoder = super::SseDecoder::new();
+        let mut events = Vec::new();
+        decoder
+            .push_chunk(
+                b": keep-alive\n\nevent: ping\n\ndata:\n\ndata: a\ndata: b\n\ndata: trailing",
+                &mut events,
+            )
+            .unwrap();
+        decoder.finish(&mut events).unwrap();
+        assert_eq!(events, ["", "a\nb"]);
+    }
+
+    #[test]
+    fn decoder_rejects_invalid_and_truncated_utf8() {
+        let mut invalid = super::SseDecoder::new();
+        let mut events = Vec::new();
+        assert!(invalid.push_chunk(&[0xFF], &mut events).is_err());
+
+        let mut truncated = super::SseDecoder::new();
+        truncated.push_chunk(&[0xE2, 0x82], &mut events).unwrap();
+        assert!(truncated.finish(&mut events).is_err());
     }
 }

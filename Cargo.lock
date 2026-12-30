@@ -792,17 +792,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "eventsource-stream"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74fef4569247a5f429d9156b9d0a2599914385dd189c539334c625d8099d90ab"
-dependencies = [
- "futures-core",
- "nom 7.1.3",
- "pin-project-lite",
-]
-
-[[package]]
 name = "fancy-regex"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2119,7 +2108,6 @@ dependencies = [
  "clap_complete",
  "crossterm",
  "dirs",
- "eventsource-stream",
  "fancy-regex 0.22.0",
  "futures-util",
  "fuzzy-matcher",
