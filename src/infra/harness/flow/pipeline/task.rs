@@ -30,7 +30,119 @@ use super::escalation::follow_route;
 use super::journal::about;
 use super::journal::note;
 use super::turn::ask_agent;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// Tracks reopened tasks from the same failed verification wave so their replacement oracles wait
+/// until every failing task in the wave has committed a fix on the shared branch.
+#[derive(Default)]
+struct FixWave {
+    pending: BTreeSet<String>,
+    deferred: Vec<BacklogTask>,
+}
+
+impl FixWave {
+    fn record_reopened(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.pending.extend(ids);
+    }
+
+    fn is_active(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    fn prune_closed(&mut self, tasks: &[BacklogTask]) {
+        self.pending.retain(|id| {
+            tasks
+                .iter()
+                .find(|t| &t.id == id)
+                .is_some_and(|t| !t.status().is_closed())
+        });
+    }
+
+    /// Marks `task` completed. While other tasks from the failed wave are still pending, holds
+    /// back oracle verification so nothing is checked against a partially fixed `HEAD`.
+    fn complete_task(&mut self, task: BacklogTask, needs_oracle: bool) -> Vec<BacklogTask> {
+        self.pending.remove(&task.id);
+        if needs_oracle {
+            if self.is_active() || !self.deferred.is_empty() {
+                self.deferred.retain(|t| t.id != task.id);
+                self.deferred.push(task);
+            } else {
+                return vec![task];
+            }
+        } else {
+            self.deferred.retain(|t| t.id != task.id);
+        }
+        self.take_deferred_if_ready()
+    }
+
+    fn take_deferred_if_ready(&mut self) -> Vec<BacklogTask> {
+        if self.is_active() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.deferred)
+        }
+    }
+}
+
+struct OracleState {
+    project: PathBuf,
+    queue: Option<super::async_oracle::AsyncOracleQueue>,
+    fix_wave: FixWave,
+}
+
+impl OracleState {
+    fn enqueue_or_forget(&mut self, task: &BacklogTask) -> Result<()> {
+        let Some(queue) = self.queue.as_mut() else {
+            attempts::forget_task(&task.id);
+            return Ok(());
+        };
+        let needs_oracle = !task.validation_only && !task.success_command().trim().is_empty();
+        if !needs_oracle {
+            attempts::forget_task(&task.id);
+        }
+        let to_enqueue = self.fix_wave.complete_task(task.clone(), needs_oracle);
+        if needs_oracle && to_enqueue.is_empty() {
+            say!(
+                Dim,
+                "Deferring async oracle for {} until the current fix wave finishes.",
+                task.id
+            );
+        }
+        for ready in to_enqueue {
+            queue.enqueue(&self.project, &ready)?;
+        }
+        Ok(())
+    }
+
+    fn flush_after_close(&mut self, task: &BacklogTask) -> Result<()> {
+        let to_enqueue = self.fix_wave.complete_task(task.clone(), false);
+        if let Some(queue) = self.queue.as_mut() {
+            for deferred in to_enqueue {
+                queue.enqueue(&self.project, &deferred)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn format_oracle_failure_reason(
+    failure: &super::async_oracle::AsyncOracleFailure,
+    peer_ids: &[&str],
+) -> String {
+    let mut reason = format!(
+        "Deferred async oracle `{}` failed on the committed snapshot:\n{}",
+        failure.command, failure.output
+    );
+    if !peer_ids.is_empty() {
+        reason.push_str(&format!(
+            "\n\nOther tasks in the same verification wave also failed ({}). \
+             Keep their commits and changes untouched; fix only this task's own failures.",
+            peer_ids.join(", ")
+        ));
+    }
+    reason
+}
 
 /// Returns whether all the tasks, of `deliverable` when given, are closed. `route` is what
 /// the lead chose for the first one, which then goes there before it goes to the developer.
@@ -51,6 +163,7 @@ async fn apply_oracle_outcome(
     config: &AppContext,
     dir: &Path,
     outcome: super::async_oracle::AsyncOracleOutcome,
+    fix_wave: &mut FixWave,
     abort_signal: &AbortSignal,
 ) -> Result<DrainOutcome> {
     for id in &outcome.passed {
@@ -59,7 +172,7 @@ async fn apply_oracle_outcome(
     if outcome.failures.is_empty() {
         return Ok(DrainOutcome::Clear);
     }
-    if !reopen_failed_oracles(config, dir, outcome.failures, abort_signal).await? {
+    if !reopen_failed_oracles(config, dir, outcome.failures, fix_wave, abort_signal).await? {
         return Ok(DrainOutcome::Paused);
     }
     Ok(DrainOutcome::Reopened)
@@ -68,37 +181,53 @@ async fn apply_oracle_outcome(
 async fn poll_oracle_queue(
     config: &AppContext,
     dir: &Path,
-    queue: Option<&mut super::async_oracle::AsyncOracleQueue>,
+    oracle: &mut OracleState,
     abort_signal: &AbortSignal,
 ) -> Result<bool> {
-    let Some(queue) = queue else {
+    let Some(queue) = oracle.queue.as_mut() else {
         return Ok(true);
     };
-    let polled = queue.poll_results();
+    let mut polled = queue.poll_results();
     if polled.passed.is_empty() && polled.failures.is_empty() {
         return Ok(true);
     }
-    let outcome = apply_oracle_outcome(config, dir, polled, abort_signal).await?;
-    Ok(!matches!(outcome, DrainOutcome::Paused))
+    if !polled.failures.is_empty() && queue.queued() > 0 {
+        say!(
+            Next,
+            "Draining {} remaining async oracle check(s) after failure...",
+            queue.queued()
+        );
+        let queue = oracle.queue.take().expect("checked Some above");
+        polled.merge(queue.finish().await?);
+    }
+    let outcome =
+        apply_oracle_outcome(config, dir, polled, &mut oracle.fix_wave, abort_signal).await?;
+    if matches!(outcome, DrainOutcome::Paused) {
+        return Ok(false);
+    }
+    if oracle.queue.is_none() {
+        oracle.queue = Some(start_oracle_queue(config, &oracle.project, abort_signal)?);
+    }
+    Ok(true)
 }
 
 async fn drain_oracle_queue(
     config: &AppContext,
     dir: &Path,
     queue: super::async_oracle::AsyncOracleQueue,
+    fix_wave: &mut FixWave,
     abort_signal: &AbortSignal,
 ) -> Result<DrainOutcome> {
     let outcome = queue.finish().await?;
-    apply_oracle_outcome(config, dir, outcome, abort_signal).await
+    apply_oracle_outcome(config, dir, outcome, fix_wave, abort_signal).await
 }
 
 async fn run_one_task(
     config: &AppContext,
     dir: &Path,
-    project: &Path,
     task: &BacklogTask,
     route: &mut Option<Route>,
-    oracle_queue: Option<&mut super::async_oracle::AsyncOracleQueue>,
+    oracle: &mut OracleState,
     abort_signal: &AbortSignal,
 ) -> Result<bool> {
     about(&format!("{}/{}", task.deliverable, task.id));
@@ -113,7 +242,11 @@ async fn run_one_task(
         }
         let failures = attempts::failure_count(&task.id);
         let next = follow_route(config, dir, &subject, failures, route, abort_signal).await?;
-        return settle(config, dir, task, next, abort_signal).await;
+        let keep_going = settle(config, dir, task, next, abort_signal).await?;
+        if keep_going && read_task(dir, &task.id)?.status().is_closed() {
+            oracle.flush_after_close(task)?;
+        }
+        return Ok(keep_going);
     }
     let failures_before = attempts::failure_count(&task.id);
     let args = json!({"task_id": task.id});
@@ -125,7 +258,7 @@ async fn run_one_task(
         if !commit_task(config, &task, CommitType::Chore).await? {
             return Ok(false);
         }
-        enqueue_or_forget(project, &task, oracle_queue)?;
+        oracle.enqueue_or_forget(&task)?;
         note(
             config,
             "task_done",
@@ -150,23 +283,11 @@ async fn run_one_task(
     let subject = lead::Subject::task(&task);
     let chosen = choose_route(config, &subject, failures, abort_signal).await?;
     let next = follow_route(config, dir, &subject, failures, chosen, abort_signal).await?;
-    settle(config, dir, &task, next, abort_signal).await
-}
-
-fn enqueue_or_forget(
-    project: &Path,
-    task: &BacklogTask,
-    oracle_queue: Option<&mut super::async_oracle::AsyncOracleQueue>,
-) -> Result<()> {
-    let Some(queue) = oracle_queue else {
-        attempts::forget_task(&task.id);
-        return Ok(());
-    };
-    if task.validation_only || task.success_command().trim().is_empty() {
-        attempts::forget_task(&task.id);
-        return Ok(());
+    let keep_going = settle(config, dir, &task, next, abort_signal).await?;
+    if keep_going && read_task(dir, &task.id)?.status().is_closed() {
+        oracle.flush_after_close(&task)?;
     }
-    queue.enqueue(project, task)
+    Ok(keep_going)
 }
 
 fn start_oracle_queue(
@@ -193,47 +314,47 @@ pub async fn run_tasks(
     let async_oracle = config.settings.harness.read().async_oracle;
     attempts::set_defer_forget(async_oracle);
     let _defer_guard = DeferForgetGuard;
-    let mut oracle_queue = if async_oracle {
+    let queue = if async_oracle {
         Some(start_oracle_queue(config, &project, &abort_signal)?)
     } else {
         None
     };
+    let mut oracle = OracleState {
+        project,
+        queue,
+        fix_wave: FixWave::default(),
+    };
     loop {
         // Keep ready tasks flowing while `OracleCopy` verifies committed snapshots in the
-        // background; poll completed results before each task so failures reopen early, and
-        // drain any remaining checks at the end of the deliverable.
+        // background; poll completed results before each task so failures reopen early (draining
+        // in-flight checks on failure), and drain any remaining checks at the end of the deliverable.
         loop {
             if is_aborted(&abort_signal) {
                 bail!("interrupted (CTRL+C)");
             }
-            if !poll_oracle_queue(config, &dir, oracle_queue.as_mut(), &abort_signal).await? {
+            if !poll_oracle_queue(config, &dir, &mut oracle, &abort_signal).await? {
                 return Ok(false);
             }
             let Some(task) = next_task_in(&dir, deliverable)? else {
                 break;
             };
-            if !run_one_task(
-                config,
-                &dir,
-                &project,
-                &task,
-                route,
-                oracle_queue.as_mut(),
-                &abort_signal,
-            )
-            .await?
-            {
+            if !run_one_task(config, &dir, &task, route, &mut oracle, &abort_signal).await? {
                 return Ok(false);
             }
         }
-        let Some(queue) = oracle_queue.take() else {
+        let Some(mut queue) = oracle.queue.take() else {
             break;
         };
-        match drain_oracle_queue(config, &dir, queue, &abort_signal).await? {
+        let backlog = load_backlog(&dir)?;
+        oracle.fix_wave.prune_closed(&backlog);
+        for deferred in oracle.fix_wave.take_deferred_if_ready() {
+            queue.enqueue(&oracle.project, &deferred)?;
+        }
+        match drain_oracle_queue(config, &dir, queue, &mut oracle.fix_wave, &abort_signal).await? {
             DrainOutcome::Clear => break,
             DrainOutcome::Paused => return Ok(false),
             DrainOutcome::Reopened => {
-                oracle_queue = Some(start_oracle_queue(config, &project, &abort_signal)?);
+                oracle.queue = Some(start_oracle_queue(config, &oracle.project, &abort_signal)?);
             }
         }
     }
@@ -248,38 +369,89 @@ pub async fn run_tasks(
     for (task, waits) in waiting_tasks(&dir)? {
         show!("  {task} waits for {}", waits.join(", "));
     }
+    if !oracle.fix_wave.deferred.is_empty() {
+        let ids: Vec<&str> = oracle
+            .fix_wave
+            .deferred
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect();
+        say!(
+            Warning,
+            "Deferred async oracle(s) waiting for blocked fix-wave tasks: {}",
+            ids.join(", ")
+        );
+    }
     Ok(false)
+}
+
+fn reopen_if_done(dir: &Path, task_id: &str) -> Result<bool> {
+    if read_task(dir, task_id)?.status() == TaskStatus::Done {
+        crate::infra::harness::board::backlog::reopen_task(dir, task_id)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+async fn handle_limit_failure(
+    config: &AppContext,
+    dir: &Path,
+    failure: &super::async_oracle::AsyncOracleFailure,
+    count: usize,
+    abort_signal: &AbortSignal,
+) -> Result<(bool, bool)> {
+    let task_id = &failure.task.id;
+    let subject = lead::Subject::task(&failure.task);
+    let route = choose_route(config, &subject, count, abort_signal).await?;
+    let next = follow_route(config, dir, &subject, count, route, abort_signal).await?;
+    let keep_going = settle(config, dir, &failure.task, next, abort_signal).await?;
+    reopen_if_done(dir, task_id)?;
+    let reopened = !read_task(dir, task_id)?.status().is_closed();
+    Ok((keep_going, reopened))
 }
 
 async fn reopen_failed_oracles(
     config: &AppContext,
     dir: &Path,
-    failures: Vec<super::async_oracle::AsyncOracleFailure>,
+    mut failures: Vec<super::async_oracle::AsyncOracleFailure>,
+    fix_wave: &mut FixWave,
     abort_signal: &AbortSignal,
 ) -> Result<bool> {
     let limit = config.settings.harness_limits().task_failures;
+    let all_ids: Vec<String> = failures.iter().map(|f| f.task.id.clone()).collect();
+    // Reopen tasks below the retry limit before escalating tasks at the limit so a `Stop`
+    // decision never leaves another failed task marked `Done`.
+    failures.sort_by_key(|f| attempts::failure_count(&f.task.id).saturating_add(1) >= limit);
+    let mut reopened = Vec::new();
+    let mut paused = false;
     for failure in failures {
         let task_id = &failure.task.id;
-        let reason = format!(
-            "Deferred async oracle `{}` failed on the committed snapshot:\n{}",
-            failure.command, failure.output
-        );
+        let peer_ids: Vec<&str> = all_ids
+            .iter()
+            .filter(|id| id.as_str() != task_id.as_str())
+            .map(String::as_str)
+            .collect();
+        let reason = format_oracle_failure_reason(&failure, &peer_ids);
         about(&format!("{}/{}", failure.task.deliverable, task_id));
         attempts::record_failure(task_id, &reason);
         lead::tell(dir, task_id, &reason);
         let count = attempts::failure_count(task_id);
+        if paused {
+            if reopen_if_done(dir, task_id)? {
+                reopened.push(task_id.clone());
+            }
+            continue;
+        }
         if count >= limit {
-            let subject = lead::Subject::task(&failure.task);
-            let route = choose_route(config, &subject, count, abort_signal).await?;
-            let next = follow_route(config, dir, &subject, count, route, abort_signal).await?;
-            if !settle(config, dir, &failure.task, next, abort_signal).await? {
-                return Ok(false);
+            let (keep_going, did_reopen) =
+                handle_limit_failure(config, dir, &failure, count, abort_signal).await?;
+            if did_reopen {
+                reopened.push(task_id.clone());
             }
-            if read_task(dir, task_id)?.status() == TaskStatus::Done {
-                crate::infra::harness::board::backlog::reopen_task(dir, task_id)?;
-            }
+            paused = !keep_going;
         } else {
             crate::infra::harness::board::backlog::reopen_task(dir, task_id)?;
+            reopened.push(task_id.clone());
             note(config, "async_oracle_reopened", &failure.command);
             say!(
                 Warning,
@@ -287,7 +459,8 @@ async fn reopen_failed_oracles(
             );
         }
     }
-    Ok(true)
+    fix_wave.record_reopened(reopened);
+    Ok(!paused)
 }
 
 /// Returns whether to go on with the tasks.
@@ -380,4 +553,105 @@ async fn commit_task(
         "",
     )?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::harness::board::backlog::PlannedTask;
+    use crate::infra::harness::flow::pipeline::async_oracle::AsyncOracleFailure;
+
+    fn sample_task(id: &str) -> BacklogTask {
+        BacklogTask {
+            deliverable: "D-3".into(),
+            plan: PlannedTask {
+                id: id.into(),
+                title: format!("task {id}"),
+                oracle: "cargo test".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fix_wave_enqueues_immediately_when_idle() {
+        let mut wave = FixWave::default();
+        let ready = wave.complete_task(sample_task("T-1"), true);
+        assert_eq!(
+            ready.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["T-1"]
+        );
+        assert!(!wave.is_active());
+    }
+
+    #[test]
+    fn fix_wave_holds_oracles_until_all_reopened_tasks_finish() {
+        let mut wave = FixWave::default();
+        wave.record_reopened(["T-18".into(), "T-19".into()]);
+
+        // First reopened task and unrelated task both wait for T-19.
+        assert!(wave.complete_task(sample_task("T-18"), true).is_empty());
+        assert!(wave.complete_task(sample_task("T-20"), true).is_empty());
+        assert!(wave.is_active());
+
+        // Completing T-19 flushes all deferred tasks in order against the fixed HEAD.
+        let ready = wave.complete_task(sample_task("T-19"), true);
+        assert_eq!(
+            ready.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["T-18", "T-20", "T-19"]
+        );
+        assert!(!wave.is_active());
+    }
+
+    #[test]
+    fn fix_wave_closing_without_oracle_still_flushes_peers() {
+        let mut wave = FixWave::default();
+        wave.record_reopened(["T-18".into(), "T-19".into()]);
+        assert!(wave.complete_task(sample_task("T-18"), true).is_empty());
+
+        let ready = wave.complete_task(sample_task("T-19"), false);
+        assert_eq!(
+            ready.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["T-18"]
+        );
+        assert!(!wave.is_active());
+    }
+
+    #[test]
+    fn format_oracle_failure_reason_mentions_peers_only_when_present() {
+        let failure = AsyncOracleFailure {
+            task: sample_task("T-18"),
+            command: "cargo test view".into(),
+            output: "exit_code=101".into(),
+        };
+        let solo = format_oracle_failure_reason(&failure, &[]);
+        assert!(!solo.contains("Other tasks in the same verification wave"));
+
+        let shared = format_oracle_failure_reason(&failure, &["T-19"]);
+        assert!(shared.contains("Other tasks in the same verification wave also failed (T-19)"));
+        assert!(shared.contains("Keep their commits and changes untouched"));
+    }
+
+    #[test]
+    fn fix_wave_does_not_flush_deferred_while_pending_task_remains() {
+        let mut wave = FixWave::default();
+        wave.record_reopened(["T-18".into(), "T-19".into()]);
+        assert!(wave.complete_task(sample_task("T-18"), true).is_empty());
+
+        // While T-19 is still pending (e.g. blocked), deferred oracles must not run on a partial HEAD.
+        assert!(wave.take_deferred_if_ready().is_empty());
+        assert!(wave.is_active());
+
+        // Once T-19 is closed externally, pruning unlocks the deferred oracle.
+        let mut t19_closed = sample_task("T-19");
+        t19_closed.run.status = TaskStatus::Done;
+        wave.prune_closed(&[t19_closed]);
+        let ready = wave.take_deferred_if_ready();
+        assert_eq!(
+            ready.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["T-18"]
+        );
+        assert!(!wave.is_active());
+    }
 }

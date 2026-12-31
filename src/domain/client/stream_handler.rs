@@ -3,6 +3,19 @@ use super::tool::ToolCall;
 use crate::base::AbortSignal;
 
 use anyhow::Result;
+use std::fmt;
+
+/// Transient error raised when a streaming reply aborts before completing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamInterruptedError(pub String);
+
+impl fmt::Display for StreamInterruptedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StreamInterruptedError {}
 
 #[derive(Debug)]
 pub enum SseEvent {

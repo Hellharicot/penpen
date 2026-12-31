@@ -1,8 +1,8 @@
-use crate::domain::client::ToolCall;
+use crate::domain::client::{StreamInterruptedError, ToolCall};
 use crate::infra::client::providers::helpers::nullable;
 use crate::infra::client::providers::stream_writer::read_arguments;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -120,7 +120,9 @@ fn read_chunk(chunk: Chunk) -> Piece {
 /// Whether the answer stopped at a limit.
 pub(super) fn is_cut(reason: Option<FinishReason>) -> Result<bool> {
     match reason {
-        Some(FinishReason::Error) => bail!("Mistral failed in the middle of the answer"),
+        Some(FinishReason::Error) => {
+            Err(StreamInterruptedError("Mistral failed in the middle of the answer".into()).into())
+        }
         Some(FinishReason::Length | FinishReason::ModelLength) => Ok(true),
         Some(FinishReason::Done) | None => Ok(false),
     }

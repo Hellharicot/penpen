@@ -2,14 +2,16 @@ use super::super::chat::ChatFormat;
 use super::super::models;
 use super::request::{Params, Request, Tool, build_items, read_reasoning};
 use super::response::{Event, Response, StreamEnd, StreamState, answer, finish, texts};
-use crate::domain::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
+use crate::domain::client::{
+    ChatCompletionsData, ChatCompletionsOutput, Model, StreamInterruptedError,
+};
 use crate::infra::client::providers::provider::{
     API_KEY_PROMPT, ApiKeyProvider, Auth, SetupPrompt,
 };
 use crate::infra::client::providers::stream_writer::{StreamWriter, with_thinking};
 use crate::infra::client::providers::wire_format::WireFormat;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 pub const OPENAI: ApiKeyProvider = ApiKeyProvider {
     // Global first: the EU one only takes the keys of a project created in Europe, which OpenAI
@@ -162,7 +164,12 @@ impl WireFormat for ResponsesFormat {
 
     fn on_end(&self, state: &mut StreamState, out: &mut StreamWriter) -> Result<()> {
         let is_cut = match state.end {
-            StreamEnd::Open => bail!("OpenAI stopped in the middle of its reply"),
+            StreamEnd::Open => {
+                return Err(StreamInterruptedError(
+                    "OpenAI stopped in the middle of its reply".into(),
+                )
+                .into());
+            }
             StreamEnd::Complete => false,
             StreamEnd::Cut => true,
         };

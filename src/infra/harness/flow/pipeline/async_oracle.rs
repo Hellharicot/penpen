@@ -43,6 +43,14 @@ pub(super) struct AsyncOracleOutcome {
     pub failures: Vec<AsyncOracleFailure>,
 }
 
+impl AsyncOracleOutcome {
+    pub(super) fn merge(&mut self, other: Self) {
+        self.passed.extend(other.passed);
+        self.skipped.extend(other.skipped);
+        self.failures.extend(other.failures);
+    }
+}
+
 enum AsyncOracleResult {
     Passed(String),
     Skipped(String),
@@ -128,7 +136,6 @@ impl AsyncOracleQueue {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn queued(&self) -> usize {
         self.queued
     }
@@ -566,6 +573,39 @@ mod tests {
         assert!(remaining.passed.is_empty());
         assert!(remaining.failures.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outcome_merge_preserves_all_entries() {
+        let mut first = AsyncOracleOutcome {
+            passed: vec!["T-1".into()],
+            skipped: vec!["T-2".into()],
+            failures: vec![AsyncOracleFailure {
+                task: BacklogTask::default(),
+                command: "cmd1".into(),
+                output: "err1".into(),
+            }],
+        };
+        let second = AsyncOracleOutcome {
+            passed: vec!["T-3".into()],
+            skipped: vec!["T-4".into()],
+            failures: vec![AsyncOracleFailure {
+                task: BacklogTask::default(),
+                command: "cmd2".into(),
+                output: "err2".into(),
+            }],
+        };
+        first.merge(second);
+        assert_eq!(first.passed, vec!["T-1", "T-3"]);
+        assert_eq!(first.skipped, vec!["T-2", "T-4"]);
+        assert_eq!(
+            first
+                .failures
+                .iter()
+                .map(|f| f.command.as_str())
+                .collect::<Vec<_>>(),
+            vec!["cmd1", "cmd2"]
+        );
     }
 
     async fn collect_until_failed(queue: &mut AsyncOracleQueue) -> (Vec<String>, Vec<String>) {

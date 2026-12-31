@@ -1,7 +1,9 @@
 use super::waits::log_waits;
 use crate::base::request_wait::watch_waits;
 use crate::base::{AbortSignal, wait_abort_signal};
-use crate::domain::client::{ChatCompletionsData, Client, Model, StreamSink};
+use crate::domain::client::{
+    ChatCompletionsData, Client, Model, StreamInterruptedError, StreamSink,
+};
 use crate::infra::chat::{AppContext, sse_handler};
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
 use crate::infra::harness::runtime::routing::is_aborted;
@@ -12,10 +14,13 @@ use tokio::sync::mpsc::unbounded_channel;
 const LLM_MAX_ATTEMPTS: u32 = 3;
 const LLM_RETRY_BACKOFF_MS: [u64; 2] = [500, 1000];
 
-/// Network errors, timeouts and HTTP 5xx.
-fn is_transient_llm_error(err: &anyhow::Error) -> bool {
+/// Network errors, timeouts, mid-stream interruptions and HTTP 5xx.
+pub(super) fn is_transient_llm_error(err: &anyhow::Error) -> bool {
     let mut saw_5xx = false;
     for cause in err.chain() {
+        if cause.downcast_ref::<StreamInterruptedError>().is_some() {
+            return true; // provider aborted mid-stream
+        }
         if let Some(req_err) = cause.downcast_ref::<reqwest::Error>()
             && (req_err.is_timeout() || req_err.is_connect())
         {

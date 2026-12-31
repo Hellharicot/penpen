@@ -13,6 +13,6 @@ pub use self::message::{
     extract_system_message,
 };
 pub use self::model::Model;
-pub use self::stream_handler::{SseEvent, StreamSink};
+pub use self::stream_handler::{SseEvent, StreamInterruptedError, StreamSink};
 pub use self::thinking::SplitThinking;
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};

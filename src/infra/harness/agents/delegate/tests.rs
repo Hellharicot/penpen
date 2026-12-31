@@ -1141,3 +1141,29 @@ fn dispatch_backlogger_is_scoped_to_current_deliverable_for_lead_only() {
     let _ = std::env::set_current_dir(cwd);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn is_transient_llm_error_retries_mid_stream_interruptions() {
+    use crate::domain::client::StreamInterruptedError;
+
+    let wrapped = anyhow::Error::new(StreamInterruptedError(
+        "Mistral failed in the middle of the answer".into(),
+    ))
+    .context("Sub-agent chat-completions streaming call failed");
+    assert!(super::stream::is_transient_llm_error(&wrapped));
+
+    let openai = anyhow::Error::new(StreamInterruptedError(
+        "OpenAI stopped in the middle of its reply".into(),
+    ));
+    assert!(super::stream::is_transient_llm_error(&openai));
+
+    assert!(super::stream::is_transient_llm_error(&anyhow::anyhow!(
+        "status: 503 Service Unavailable"
+    )));
+    assert!(!super::stream::is_transient_llm_error(&anyhow::anyhow!(
+        "status: 400 Bad Request"
+    )));
+    assert!(!super::stream::is_transient_llm_error(&anyhow::anyhow!(
+        "unexpected schema mismatch"
+    )));
+}
