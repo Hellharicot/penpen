@@ -32,5 +32,5 @@ items = { type = "string" }
 
 [parameters.properties.covers]
 type = "array"
-description = "New list of covered OBJ-x IDs (optional)."
+description = "New list of user inputs, modes, or states covered (optional)."
 items = { type = "string" }

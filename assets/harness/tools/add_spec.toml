@@ -28,5 +28,5 @@ items = { type = "string" }
 
 [parameters.properties.covers]
 type = "array"
-description = "OBJ-x IDs covered by this objective (optional)."
+description = "User inputs, modes, or states covered (optional)."
 items = { type = "string" }

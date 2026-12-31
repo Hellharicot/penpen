@@ -33,10 +33,10 @@ description = "Observable outcome / acceptance criterion."
 
 [parameters.properties.specs.items.properties.examples]
 type = "array"
-description = "Concrete examples when the criterion is subtle (optional)."
+description = "Concrete inputs with their exact expected result, given or confirmed by the user, e.g. Alice 60, Bob 0 -> Bob owes Alice 30. Leave empty only when nothing can be shown with values."
 items = { type = "string" }
 
 [parameters.properties.specs.items.properties.covers]
 type = "array"
-description = "Keys, modes, or states covered (optional)."
+description = "User inputs, modes, or states covered (optional)."
 items = { type = "string" }
