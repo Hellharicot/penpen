@@ -108,6 +108,51 @@ pub fn save_outline(dir: &Path, task_id: &str, outline: Outline) -> Result<()> {
     update(dir, task_id, |task| task.outline = Some(outline))
 }
 
+/// Advances every outline pinned at `prev_head` to `new_head` after the harness itself makes a
+/// verified commit. Verifies `new_head` is the exact single-parent child of `prev_head` so a
+/// concurrent Git writer cannot slip an unverified commit in between. Outlines whose base commit
+/// does not match `prev_head` are left untouched so `changes_outside` still reports stray changes.
+pub fn advance_outline_commits(dir: &Path, prev_head: &str, new_head: &str) -> Result<()> {
+    if prev_head.is_empty() || new_head.is_empty() || prev_head == new_head {
+        return Ok(());
+    }
+    if !is_direct_single_parent(prev_head, new_head) {
+        return Ok(());
+    }
+    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+    let mut run = load(dir)?;
+    let mut changed = false;
+    for task in run.tasks.values_mut() {
+        if let Some(outline) = task.outline.as_mut()
+            && outline.scope_base() == prev_head
+        {
+            outline.scope_commit = new_head.to_string();
+            changed = true;
+        }
+    }
+    if changed {
+        save(dir, &run)?;
+    }
+    Ok(())
+}
+
+fn is_direct_single_parent(parent: &str, child: &str) -> bool {
+    let first_parent = format!("{child}^");
+    let second_parent = format!("{child}^2");
+    let Ok((true, out, _)) =
+        crate::infra::sys::git::git(&["rev-parse", "-q", "--verify", &first_parent])
+    else {
+        return false;
+    };
+    if out.trim() != parent {
+        return false;
+    }
+    !matches!(
+        crate::infra::sys::git::git(&["rev-parse", "-q", "--verify", &second_parent]),
+        Ok((true, _, _))
+    )
+}
+
 /// The task is as if it had never been traced.
 pub fn forget_outline(dir: &Path, task_id: &str) -> Result<()> {
     update(dir, task_id, |task| task.outline = None)

@@ -706,10 +706,13 @@ fn commit_trim_edits(
 ) -> Result<TrimOutcome> {
     stamp::use_settings(&config.settings.harness.read());
     let body = summary.trim();
+    let prev_head = head_commit();
     match git_commit_trim(req.scope, req.commit_title, body, changed) {
         Ok(true) => {
+            let new_head = head_commit();
+            let harness_dir = project_harness_dir()?;
+            run::advance_outline_commits(&harness_dir, &prev_head, &new_head)?;
             if let Some(target) = req.note_target {
-                let harness_dir = project_harness_dir()?;
                 lead::tell(&harness_dir, target, &format!("PenTrim summary:\n{body}"));
             }
             note(

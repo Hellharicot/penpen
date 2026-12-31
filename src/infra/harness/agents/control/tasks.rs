@@ -39,7 +39,14 @@ pub fn report_task(
                 &scope,
                 title,
             );
+            let prev_head = crate::infra::harness::workspace::git::head_commit();
             let committed = git_commit_task(dir, task_id, commit_type, title, summary)?;
+            if committed {
+                let new_head = crate::infra::harness::workspace::git::head_commit();
+                crate::infra::harness::board::run::advance_outline_commits(
+                    dir, &prev_head, &new_head,
+                )?;
+            }
             forget_task_if_verified(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),

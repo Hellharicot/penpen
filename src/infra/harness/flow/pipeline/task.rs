@@ -138,7 +138,12 @@ fn format_oracle_failure_reason(
     if !peer_ids.is_empty() {
         reason.push_str(&format!(
             "\n\nOther tasks in the same verification wave also failed ({}). \
-             Keep their commits and changes untouched; fix only this task's own failures.",
+             Keep their commits and changes untouched; fix only this task's own failures. \
+             If this failure came from another task and a later commit has already fixed it \
+             so no change is needed here, call `report_task` with `status: \"done\"` without \
+             editing files so the harness re-runs this task's oracle; if `report_task` reports \
+             files outside the outline, leave them untouched and report `blocked` with those \
+             paths in `missing_scope`.",
             peer_ids.join(", ")
         ));
     }
@@ -636,6 +641,8 @@ mod tests {
         let shared = format_oracle_failure_reason(&failure, &["T-19"]);
         assert!(shared.contains("Other tasks in the same verification wave also failed (T-19)"));
         assert!(shared.contains("Keep their commits and changes untouched"));
+        assert!(shared.contains("status: \"done\""));
+        assert!(shared.contains("missing_scope"));
     }
 
     #[test]

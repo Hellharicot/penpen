@@ -822,6 +822,7 @@ fn what_makes_a_task_easier_to_finish_needs_approval() {
             handoff: vec![],
             already_done: false,
             commit: "abc".into(),
+            scope_commit: String::new(),
             blobs: Default::default(),
         },
     )

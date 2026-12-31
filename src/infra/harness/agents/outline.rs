@@ -174,6 +174,7 @@ pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Resu
         handoff,
         already_done,
         commit: head_commit(),
+        scope_commit: String::new(),
         blobs,
     };
     save_outline(dir, task_id, outline)?;
@@ -219,18 +220,23 @@ pub fn changed_between(from: &str, to: &str) -> Vec<String> {
 
 /// The files that the task changed and its outline does not list.
 pub fn changes_outside(task: &BacklogTask) -> Result<Vec<String>> {
-    let Some(outline) = task.run.outline.as_ref().filter(|v| !v.commit.is_empty()) else {
+    let Some(outline) = task
+        .run
+        .outline
+        .as_ref()
+        .filter(|v| !v.scope_base().is_empty())
+    else {
         return Ok(vec![]);
     };
     let changed = [
-        // Since the outline, in case the developer commits.
+        // Since the outline (advanced past verified harness commits), in case the developer commits.
         &[
             "diff",
             "--name-only",
             "--no-renames",
             "--relative",
             "-z",
-            &outline.commit,
+            outline.scope_base(),
         ][..],
         &["ls-files", "--others", "--exclude-standard", "-z"],
     ];
@@ -667,6 +673,59 @@ mod tests {
         fs::write("src/other.rs", "new").unwrap();
         let outside = changes_outside(&project.task(id)).unwrap();
         assert_eq!(outside, ["src/b.rs", "src/other.rs"]);
+    }
+
+    #[test]
+    fn advance_outline_commits_skips_harness_commits_but_keeps_unverified_ones() {
+        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
+        let id = "T-advance";
+        let project = Project::new(id);
+        project
+            .write(json!({
+                "task_id": id, "files": ["src/a.rs"], "body": "x",
+            }))
+            .unwrap();
+        let base = crate::infra::harness::workspace::git::head_commit();
+
+        // Verified sibling commit: advancing base -> sibling ignores it in changes_outside.
+        fs::write("src/sibling.rs", "sibling").unwrap();
+        project.commit();
+        let sibling = crate::infra::harness::workspace::git::head_commit();
+        assert_eq!(
+            changes_outside(&project.task(id)).unwrap(),
+            ["src/sibling.rs"]
+        );
+
+        crate::infra::harness::board::run::advance_outline_commits(&project.base, &base, &sibling)
+            .unwrap();
+        let updated = project.task(id).run.outline.unwrap();
+        assert_eq!(updated.commit, base);
+        assert_eq!(updated.scope_commit, sibling);
+        assert!(changes_outside(&project.task(id)).unwrap().is_empty());
+
+        // Edits inside T-advance's outline pass; uncommitted edits outside are still caught.
+        fs::write("src/a.rs", "fixed").unwrap();
+        assert!(changes_outside(&project.task(id)).unwrap().is_empty());
+
+        // Unverified commit bypassing advance_outline_commits: even a later verified commit
+        // must not advance this outline past the unverified commit.
+        fs::write("src/extra.rs", "stray").unwrap();
+        project.commit();
+        let stray = crate::infra::harness::workspace::git::head_commit();
+        fs::write("src/later.rs", "later").unwrap();
+        project.commit();
+        let later = crate::infra::harness::workspace::git::head_commit();
+
+        crate::infra::harness::board::run::advance_outline_commits(&project.base, &stray, &later)
+            .unwrap();
+        // Skipping an intervening commit (sibling -> later) must also be ignored.
+        crate::infra::harness::board::run::advance_outline_commits(&project.base, &sibling, &later)
+            .unwrap();
+        assert_eq!(project.task(id).run.outline.unwrap().scope_commit, sibling);
+        assert_eq!(
+            changes_outside(&project.task(id)).unwrap(),
+            ["src/extra.rs", "src/later.rs"]
+        );
     }
 
     #[test]

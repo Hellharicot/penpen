@@ -69,10 +69,25 @@ pub struct Outline {
     /// The code it describes.
     #[serde(default)]
     pub commit: String,
+    /// Latest verified commit base for scope checks; defaults to `commit` when empty.
+    /// Kept separate so `commit` continues to record the exact snapshot traced by `PenTrace`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope_commit: String,
     /// SHA-256 of each target and cited file when outlined (empty string when absent).
     /// Lets speculative outlines survive commits that did not touch those files.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blobs: BTreeMap<String, String>,
+}
+
+impl Outline {
+    /// Returns the commit base used by scope checks, falling back to `commit`.
+    pub fn scope_base(&self) -> &str {
+        if self.scope_commit.is_empty() {
+            &self.commit
+        } else {
+            &self.scope_commit
+        }
+    }
 }
 
 /// Axis-C classification of a test added or updated by a task (TDD relation to the change).

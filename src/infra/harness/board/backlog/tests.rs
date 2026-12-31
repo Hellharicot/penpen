@@ -962,6 +962,7 @@ fn update_task_freezes_closed_and_started_task_fields() {
             handoff: vec![],
             already_done: false,
             commit: "abc".into(),
+            scope_commit: String::new(),
             blobs: Default::default(),
         },
     )
