@@ -37,6 +37,25 @@ pub fn is_outlined_in(project: &Path, task: &BacklogTask) -> bool {
     outline.blobs.is_empty() || blobs_match(project, outline)
 }
 
+/// Whether the task's existing outline can be reused on dispatch without re-running `PenTrace`.
+///
+/// Fresh tasks require `HEAD` and recorded file hashes to match. After a failed attempt (such as
+/// a reopened async oracle failure), `PenDev` itself has edited or committed the files, so its
+/// non-empty outline stays reusable unless it was marked `already_done` or a `missing_scope` gap
+/// was reported.
+pub fn has_usable_outline(project: &Path, task: &BacklogTask) -> bool {
+    if is_outlined_in(project, task) {
+        return true;
+    }
+    if attempts::failure_count(&task.id) == 0 || attempts::scope_gap(&task.id).is_some() {
+        return false;
+    }
+    task.run
+        .outline
+        .as_ref()
+        .is_some_and(|outline| !outline.already_done && !outline.files.is_empty())
+}
+
 fn blobs_match(project: &Path, outline: &Outline) -> bool {
     outline
         .blobs
@@ -233,7 +252,7 @@ pub fn check_scope(task: &BacklogTask) -> Result<Option<Value>> {
         json!({
             "error": format!(
                 "{} is not done: these files are changed but not in its outline: {}. Either:\n\
-                 - undo them with `run_write`: `git checkout -- <those files>`, then report `done` again;\n\
+                 - revert those edits with your file tools, then report `done` again;\n\
                  - or report `blocked` with `missing_scope` naming exactly those files, so PenTrace adds them to the outline.",
                 task.id,
                 outside.join(", ")
@@ -356,7 +375,7 @@ pub async fn close_if_validation_only(
 mod tests {
     use super::{
         changes_outside, describe_request, describe_request_with_cache, eval_write_outline,
-        is_outlined,
+        has_usable_outline, is_outlined, is_outlined_in,
     };
     use crate::infra::harness::board::attempts;
     use crate::infra::harness::board::backlog::{
@@ -447,6 +466,48 @@ mod tests {
         let changed = ["src/cart.rs".to_string()];
         let request = describe_request(&project.task(id), &changed);
         assert!(request.contains("Changed since the plan") && request.contains("src/cart.rs"));
+        attempts::forget_task(id);
+    }
+
+    #[test]
+    fn has_usable_outline_reuses_outline_after_failed_attempt_until_scope_gap() {
+        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
+        let id = "T-9106";
+        let project = Project::new(id);
+        let repo = project.base.join("repo");
+        project
+            .write(json!({"task_id": id, "files": ["src/a.rs"], "body": "change `a`"}))
+            .unwrap();
+        let task = project.task(id);
+        assert!(has_usable_outline(&repo, &task));
+
+        // Editing and committing invalidates a fresh task's outline.
+        fs::write("src/a.rs", "edited by PenDev").unwrap();
+        project.commit();
+        assert!(!is_outlined_in(&repo, &task));
+        assert!(!has_usable_outline(&repo, &task));
+
+        // After a failed attempt (e.g., reopened async oracle failure), reuse the existing outline.
+        attempts::record_failure(id, "exit_code=101");
+        assert!(has_usable_outline(&repo, &task));
+
+        // A missing_scope gap forces PenTrace to run again even on retry.
+        attempts::report_scope_gap(id, "src/b.rs missing");
+        assert!(!has_usable_outline(&repo, &task));
+
+        // An `already_done` outline (no files) is never reused on retry.
+        project
+            .write(json!({
+                "task_id": id,
+                "files": [],
+                "already_done": true,
+                "body": "already implemented",
+            }))
+            .unwrap();
+        let already_done = project.task(id);
+        fs::write("src/a.rs", "changed again").unwrap();
+        project.commit();
+        assert!(!has_usable_outline(&repo, &already_done));
         attempts::forget_task(id);
     }
 

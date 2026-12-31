@@ -398,7 +398,6 @@ const LEAD_TOOLS: &[&str] = &[
 const DEV_TOOLS: &[&str] = &[
     "read_architecture",
     "run_read",
-    "run_write",
     "edit_file",
     "write_file",
     "move_file",
@@ -634,7 +633,7 @@ mod tests {
                     "PenTrim",
                 ],
             ),
-            ("run_write", &["PenDev"]),
+            ("run_write", &[]),
             ("edit_file", &["PenDev", "PenTest", "PenTrim"]),
             ("write_file", &["PenDev", "PenTest"]),
             ("move_file", &["PenDev"]),

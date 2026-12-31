@@ -112,8 +112,8 @@ async fn other_commands_always_need_the_user() {
 }
 
 async fn assert_other_commands_refused(config: &AppContext) {
-    for (pilot, tool) in [("PenDev", "run_write"), ("PenFix", "run_oracle")] {
-        dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+    for (pilot, tool) in [(None, "run_write"), (Some("PenFix"), "run_oracle")] {
+        dev_state_mut(&mut config.conversation.write()).pilot = pilot.map(str::to_string);
         let line = "echo x | tee /tmp/penpen-teeT > /dev/null && echo done &";
         let calls = vec![call(tool, json!({"command": line}))];
         let results = eval_tool_calls(config, calls, None).await.unwrap();

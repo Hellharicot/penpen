@@ -7,7 +7,8 @@ use crate::base::AbortSignal;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::outline::{
-    close_if_already_done, close_if_validation_only, describe_request_with_cache, is_outlined_in,
+    close_if_already_done, close_if_validation_only, describe_request_with_cache,
+    has_usable_outline, is_outlined_in,
 };
 use crate::infra::harness::agents::tester_turn::TesterTurn;
 use crate::infra::harness::board::backlog::{BacklogTask, validate_dispatch_task};
@@ -106,7 +107,7 @@ async fn outline_task(
     let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
     let task = validate_dispatch_task(&dir, task_id)?;
     let project = std::env::current_dir()?;
-    if !is_outlined_in(&project, &task)
+    if !has_usable_outline(&project, &task)
         && let Some(closed) = close_if_validation_only(
             &config.settings,
             &dir,
@@ -122,7 +123,7 @@ async fn outline_task(
         let task = write_outline(config, &dir, task_id, abort_signal).await?;
         let signal = abort_signal.clone();
         let closed = close_if_already_done(&config.settings, &dir, &task, signal).await?;
-        if closed.is_some() || is_outlined_in(&project, &task) {
+        if closed.is_some() || has_usable_outline(&project, &task) {
             return Ok(closed);
         }
     }
@@ -136,7 +137,7 @@ async fn write_outline(
 ) -> Result<BacklogTask> {
     let mut task = validate_dispatch_task(dir, task_id)?;
     let project = std::env::current_dir()?;
-    if is_outlined_in(&project, &task) {
+    if has_usable_outline(&project, &task) {
         return Ok(task);
     }
     say!(Next, "PenTrace traces the scope of {task_id}");
