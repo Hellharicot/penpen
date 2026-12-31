@@ -39,11 +39,13 @@ pub(super) struct AsyncOracleFailure {
 #[derive(Default)]
 pub(super) struct AsyncOracleOutcome {
     pub passed: Vec<String>,
+    pub skipped: Vec<String>,
     pub failures: Vec<AsyncOracleFailure>,
 }
 
 enum AsyncOracleResult {
     Passed(String),
+    Skipped(String),
     Failed(Box<AsyncOracleFailure>),
 }
 
@@ -138,6 +140,7 @@ impl AsyncOracleQueue {
             self.queued = self.queued.saturating_sub(1);
             match res {
                 AsyncOracleResult::Passed(id) => outcome.passed.push(id),
+                AsyncOracleResult::Skipped(id) => outcome.skipped.push(id),
                 AsyncOracleResult::Failed(failure) => outcome.failures.push(*failure),
             }
         }
@@ -222,19 +225,14 @@ fn run_worker(
             if signal.aborted() || outer_abort.aborted() {
                 bail!("interrupted (CTRL+C)");
             }
-            let task_id = job.task.id.clone();
-            let result = match run_job(
+            let result = run_job(
                 &settings,
                 &project,
                 job,
                 signal.clone(),
                 outer_abort.clone(),
             )
-            .await?
-            {
-                Some(failure) => AsyncOracleResult::Failed(Box::new(failure)),
-                None => AsyncOracleResult::Passed(task_id),
-            };
+            .await?;
             if results_tx.send(result).is_err() {
                 break;
             }
@@ -292,7 +290,7 @@ async fn run_job(
     job: AsyncOracleJob,
     worker_abort: AbortSignal,
     parent_abort: AbortSignal,
-) -> Result<Option<AsyncOracleFailure>> {
+) -> Result<AsyncOracleResult> {
     let command = job.task.success_command().to_string();
     let subject = format!("{}/{}", job.task.deliverable, job.task.id);
     let task_id = job.task.id.clone();
@@ -305,13 +303,13 @@ async fn run_job(
         let copy = match OracleCopy::export_commit(project, &job.commit) {
             Ok(copy) => copy,
             Err(err) => {
-                return Ok(Some(fail_job(
+                return Ok(AsyncOracleResult::Failed(Box::new(fail_job(
                     settings,
                     job.task,
                     command,
                     err.to_string(),
                     "Async oracle snapshot failed",
-                )));
+                ))));
             }
         };
         let run_abort = create_abort_signal();
@@ -333,7 +331,9 @@ async fn run_job(
         if worker_abort.aborted() || parent_abort.aborted() {
             bail!("interrupted (CTRL+C)");
         }
-        classify_oracle_result(settings, job.task, task_id, command, start, result)
+        Ok(classify_oracle_result(
+            settings, job.task, task_id, command, start, result,
+        ))
     })
     .await
 }
@@ -345,11 +345,26 @@ fn classify_oracle_result(
     command: String,
     start: Instant,
     result: Result<Option<serde_json::Value>>,
-) -> Result<Option<AsyncOracleFailure>> {
+) -> AsyncOracleResult {
     match result {
-        Ok(None) => bail!(
-            "Async oracle for `{task_id}` refused command `{command}` (requires user approval)"
-        ),
+        Ok(None) => {
+            let detail = format!("refused by command policy: {command}");
+            log_event(
+                &settings.harness,
+                &HarnessEvent {
+                    role: "PenOracle",
+                    event: "async_oracle_skipped",
+                    tool: "run_oracle",
+                    detail: &detail,
+                    ..Default::default()
+                },
+            );
+            say!(
+                Warning,
+                "Async oracle skipped for {task_id}: `{command}` is not allowed without approval."
+            );
+            AsyncOracleResult::Skipped(task_id)
+        }
         Ok(Some(value)) if value["exit_code"] == 0 => {
             let elapsed = format!("{}ms", start.elapsed().as_millis());
             log_event(
@@ -363,16 +378,16 @@ fn classify_oracle_result(
                 },
             );
             say!(Dim, "Async oracle passed for {task_id} ({elapsed}).");
-            Ok(None)
+            AsyncOracleResult::Passed(task_id)
         }
-        Ok(Some(value)) => Ok(Some(fail_job(
+        Ok(Some(value)) => AsyncOracleResult::Failed(Box::new(fail_job(
             settings,
             task,
             command,
             format_oracle_failure(&value),
             "Async oracle failed",
         ))),
-        Err(err) => Ok(Some(fail_job(
+        Err(err) => AsyncOracleResult::Failed(Box::new(fail_job(
             settings,
             task,
             command,
@@ -415,6 +430,30 @@ mod tests {
         assert!(text.contains("exit_code=101"));
         assert!(text.contains("test foo ... FAILED"));
         assert!(text.contains("panicked at line 4"));
+    }
+
+    #[test]
+    fn classify_oracle_result_skips_refused_command_without_marking_passed() {
+        let settings = Settings::default();
+        let task = BacklogTask {
+            deliverable: "D-5".into(),
+            plan: PlannedTask {
+                id: "T-27".into(),
+                title: "check".into(),
+                oracle: "cargo check --bin penpen".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = classify_oracle_result(
+            &settings,
+            task,
+            "T-27".into(),
+            "cargo check --bin penpen".into(),
+            Instant::now(),
+            Ok(None),
+        );
+        assert!(matches!(result, AsyncOracleResult::Skipped(id) if id == "T-27"));
     }
 
     #[tokio::test]
