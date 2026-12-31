@@ -47,13 +47,12 @@ enum DrainOutcome {
     Paused,
 }
 
-async fn drain_oracle_queue(
+async fn apply_oracle_outcome(
     config: &AppContext,
     dir: &Path,
-    queue: super::async_oracle::AsyncOracleQueue,
+    outcome: super::async_oracle::AsyncOracleOutcome,
     abort_signal: &AbortSignal,
 ) -> Result<DrainOutcome> {
-    let outcome = queue.finish().await?;
     for id in &outcome.passed {
         attempts::forget_task(id);
     }
@@ -64,6 +63,33 @@ async fn drain_oracle_queue(
         return Ok(DrainOutcome::Paused);
     }
     Ok(DrainOutcome::Reopened)
+}
+
+async fn poll_oracle_queue(
+    config: &AppContext,
+    dir: &Path,
+    queue: Option<&mut super::async_oracle::AsyncOracleQueue>,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    let Some(queue) = queue else {
+        return Ok(true);
+    };
+    let polled = queue.poll_results();
+    if polled.passed.is_empty() && polled.failures.is_empty() {
+        return Ok(true);
+    }
+    let outcome = apply_oracle_outcome(config, dir, polled, abort_signal).await?;
+    Ok(!matches!(outcome, DrainOutcome::Paused))
+}
+
+async fn drain_oracle_queue(
+    config: &AppContext,
+    dir: &Path,
+    queue: super::async_oracle::AsyncOracleQueue,
+    abort_signal: &AbortSignal,
+) -> Result<DrainOutcome> {
+    let outcome = queue.finish().await?;
+    apply_oracle_outcome(config, dir, outcome, abort_signal).await
 }
 
 async fn run_one_task(
@@ -174,11 +200,18 @@ pub async fn run_tasks(
     };
     loop {
         // Keep ready tasks flowing while `OracleCopy` verifies committed snapshots in the
-        // background; drain once at the end of the deliverable and reopen any failure on `HEAD`.
-        while let Some(task) = next_task_in(&dir, deliverable)? {
+        // background; poll completed results before each task so failures reopen early, and
+        // drain any remaining checks at the end of the deliverable.
+        loop {
             if is_aborted(&abort_signal) {
                 bail!("interrupted (CTRL+C)");
             }
+            if !poll_oracle_queue(config, &dir, oracle_queue.as_mut(), &abort_signal).await? {
+                return Ok(false);
+            }
+            let Some(task) = next_task_in(&dir, deliverable)? else {
+                break;
+            };
             if !run_one_task(
                 config,
                 &dir,

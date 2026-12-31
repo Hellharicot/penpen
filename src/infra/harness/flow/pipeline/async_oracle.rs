@@ -4,8 +4,9 @@
 //! commands permitted by `CommandPolicy`) so `PenDev` can move on immediately after committing.
 //! Each committed task is queued here, exported to its own reusable `oracle-{id}` copy (with an
 //! isolated `.git` snapshot, preserved unchanged `mtime`s, and a separate `oracle-build-{id}`
-//! target directory), and verified strictly sequentially. Dependent tasks drain pending
-//! predecessors before starting, and any remaining checks drain before deliverable acceptance.
+//! target directory), and verified strictly sequentially. Completed results are streamed back so
+//! `run_tasks` can poll and reopen failures before starting the next task, and any remaining checks
+//! drain before deliverable acceptance.
 
 use crate::base::{AbortSignal, create_abort_signal};
 use crate::domain::config::settings::Settings;
@@ -22,7 +23,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Instant;
-use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 pub(super) struct AsyncOracleJob {
     pub task: BacklogTask,
@@ -35,14 +36,21 @@ pub(super) struct AsyncOracleFailure {
     pub output: String,
 }
 
+#[derive(Default)]
 pub(super) struct AsyncOracleOutcome {
     pub passed: Vec<String>,
     pub failures: Vec<AsyncOracleFailure>,
 }
 
+enum AsyncOracleResult {
+    Passed(String),
+    Failed(Box<AsyncOracleFailure>),
+}
+
 pub(super) struct AsyncOracleQueue {
     tx: Option<UnboundedSender<AsyncOracleJob>>,
-    handle: Option<JoinHandle<Result<AsyncOracleOutcome>>>,
+    results_rx: UnboundedReceiver<AsyncOracleResult>,
+    handle: Option<JoinHandle<Result<()>>>,
     worker_abort: AbortSignal,
     parent_abort: AbortSignal,
     queued: usize,
@@ -57,17 +65,29 @@ impl AsyncOracleQueue {
         parent_abort: AbortSignal,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel::<AsyncOracleJob>();
+        let (results_tx, results_rx) = mpsc::unbounded_channel::<AsyncOracleResult>();
         let worker_abort = create_abort_signal();
         let signal = worker_abort.clone();
         let outer_abort = parent_abort.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<()>>(1);
         let handle = std::thread::Builder::new()
             .name("penpen-async-oracle".to_string())
-            .spawn(move || run_worker(settings, project, rx, signal, outer_abort, ready_tx))
+            .spawn(move || {
+                run_worker(
+                    settings,
+                    project,
+                    rx,
+                    results_tx,
+                    signal,
+                    outer_abort,
+                    ready_tx,
+                )
+            })
             .context("Unable to spawn async oracle worker thread")?;
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
                 tx: Some(tx),
+                results_rx,
                 handle: Some(handle),
                 worker_abort,
                 parent_abort,
@@ -111,8 +131,22 @@ impl AsyncOracleQueue {
         self.queued
     }
 
+    /// Collects any oracle results that have already finished without blocking the worker.
+    pub(super) fn poll_results(&mut self) -> AsyncOracleOutcome {
+        let mut outcome = AsyncOracleOutcome::default();
+        while let Ok(res) = self.results_rx.try_recv() {
+            self.queued = self.queued.saturating_sub(1);
+            match res {
+                AsyncOracleResult::Passed(id) => outcome.passed.push(id),
+                AsyncOracleResult::Failed(failure) => outcome.failures.push(*failure),
+            }
+        }
+        outcome
+    }
+
     /// Closes the queue, waits for all in-flight and pending checks to complete, and returns
-    /// passed task IDs and failures. Propagates startup/worker/cancellation errors.
+    /// any remaining passed task IDs and failures not already returned by `poll_results`.
+    /// Propagates startup/worker/cancellation errors.
     pub(super) async fn finish(mut self) -> Result<AsyncOracleOutcome> {
         drop(self.tx.take());
         let handle = self
@@ -125,7 +159,7 @@ impl AsyncOracleQueue {
         if self.parent_abort.aborted() {
             self.worker_abort.set_ctrlc();
         }
-        let outcome = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             handle
                 .join()
                 .map_err(|_| anyhow!("Async oracle worker panicked"))?
@@ -135,7 +169,7 @@ impl AsyncOracleQueue {
         if self.parent_abort.aborted() {
             bail!("interrupted (CTRL+C)");
         }
-        Ok(outcome)
+        Ok(self.poll_results())
     }
 }
 
@@ -150,7 +184,7 @@ impl Drop for AsyncOracleQueue {
     }
 }
 
-fn join_off_async(handle: JoinHandle<Result<AsyncOracleOutcome>>) {
+fn join_off_async(handle: JoinHandle<Result<()>>) {
     // Avoid blocking an async runtime thread if dropped early.
     if let Ok(rt) = tokio::runtime::Handle::try_current() {
         rt.spawn_blocking(move || {
@@ -165,10 +199,11 @@ fn run_worker(
     settings: Settings,
     project: PathBuf,
     mut rx: mpsc::UnboundedReceiver<AsyncOracleJob>,
+    results_tx: UnboundedSender<AsyncOracleResult>,
     signal: AbortSignal,
     outer_abort: AbortSignal,
     ready_tx: std::sync::mpsc::SyncSender<Result<()>>,
-) -> Result<AsyncOracleOutcome> {
+) -> Result<()> {
     mark(Lane::Build);
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -183,14 +218,12 @@ fn run_worker(
     };
     let _ = ready_tx.send(Ok(()));
     rt.block_on(async move {
-        let mut passed = Vec::new();
-        let mut failures = Vec::new();
         while let Some(job) = rx.recv().await {
             if signal.aborted() || outer_abort.aborted() {
                 bail!("interrupted (CTRL+C)");
             }
             let task_id = job.task.id.clone();
-            match run_job(
+            let result = match run_job(
                 &settings,
                 &project,
                 job,
@@ -199,11 +232,14 @@ fn run_worker(
             )
             .await?
             {
-                Some(failure) => failures.push(failure),
-                None => passed.push(task_id),
+                Some(failure) => AsyncOracleResult::Failed(Box::new(failure)),
+                None => AsyncOracleResult::Passed(task_id),
+            };
+            if results_tx.send(result).is_err() {
+                break;
             }
         }
-        Ok(AsyncOracleOutcome { passed, failures })
+        Ok(())
     })
 }
 
@@ -440,5 +476,69 @@ mod tests {
         assert_eq!(outcome.failures.len(), 1);
         assert_eq!(outcome.failures[0].task.id, "T-3");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn poll_results_streams_outcomes_without_duplicating_on_finish() {
+        let dir =
+            std::env::temp_dir().join(format!("penpen-async-oracle-poll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| git_in(&dir, args, None).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(dir.join("ok.txt"), "pass\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "initial"]);
+
+        let settings = Settings::default();
+        let abort = create_abort_signal();
+        let mut queue = AsyncOracleQueue::start(settings, dir.clone(), abort).unwrap();
+        let pass_task = BacklogTask {
+            deliverable: "D-1".into(),
+            plan: PlannedTask {
+                id: "T-1".into(),
+                title: "ok".into(),
+                oracle: "grep pass ok.txt".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let fail_task = BacklogTask {
+            deliverable: "D-1".into(),
+            plan: PlannedTask {
+                id: "T-2".into(),
+                title: "fail".into(),
+                oracle: "grep missing ok.txt".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        queue.enqueue(&dir, &pass_task).unwrap();
+        queue.enqueue(&dir, &fail_task).unwrap();
+
+        let (passed, failed) = collect_until_failed(&mut queue).await;
+        assert_eq!(passed, vec!["T-1"]);
+        assert_eq!(failed, vec!["T-2"]);
+        assert_eq!(queue.queued(), 0);
+
+        let remaining = queue.finish().await.unwrap();
+        assert!(remaining.passed.is_empty());
+        assert!(remaining.failures.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn collect_until_failed(queue: &mut AsyncOracleQueue) -> (Vec<String>, Vec<String>) {
+        let mut passed = Vec::new();
+        let mut failed = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while failed.is_empty() && std::time::Instant::now() < deadline {
+            let polled = queue.poll_results();
+            passed.extend(polled.passed);
+            failed.extend(polled.failures.into_iter().map(|f| f.task.id.clone()));
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        (passed, failed)
     }
 }
