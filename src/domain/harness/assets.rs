@@ -404,7 +404,6 @@ const DEV_TOOLS: &[&str] = &[
     "move_file",
     "delete_file",
     "rename_symbol",
-    "run_oracle",
     "report_task",
 ];
 
@@ -642,9 +641,7 @@ mod tests {
             ("delete_file", &["PenDev", "PenTrim"]),
             (
                 "run_oracle",
-                &[
-                    "PenDev", "PenCheck", "PenTest", "PenFix", "PenCare", "PenTrim",
-                ],
+                &["PenCheck", "PenTest", "PenFix", "PenCare", "PenTrim"],
             ),
             ("get_git_diff", &["PenCare", "PenFix"]),
             ("web_search", &["PenSearch"]),

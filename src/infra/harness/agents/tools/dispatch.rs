@@ -113,11 +113,10 @@ impl NativeTools for HarnessTools {
                 None,
             )
         } else {
-            let guard = crate::infra::harness::board::lock::WORKTREE.write().await;
-            if call.name == "run_write" {
-                crate::infra::harness::board::lock::note_worktree_write();
-            }
-            (None, Some(guard))
+            (
+                None,
+                Some(crate::infra::harness::board::lock::WORKTREE.write().await),
+            )
         };
         let output = eval_tool(context, call, abort_signal).await?;
         if call.name == "release_deliverable"

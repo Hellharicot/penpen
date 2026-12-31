@@ -105,7 +105,6 @@ fn an_agent_is_refused_over_what_the_user_changed() {
 #[tokio::test]
 async fn other_commands_always_need_the_user() {
     let config = test_config();
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("PenDev".to_string());
     for approval in [AskBefore::Edit, AskBefore::Commit, AskBefore::Merge] {
         config.settings.harness.write().ask_before = approval;
         assert_other_commands_refused(&config).await;
@@ -113,7 +112,8 @@ async fn other_commands_always_need_the_user() {
 }
 
 async fn assert_other_commands_refused(config: &AppContext) {
-    for tool in ["run_write", "run_oracle"] {
+    for (pilot, tool) in [("PenDev", "run_write"), ("PenFix", "run_oracle")] {
+        dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
         let line = "echo x | tee /tmp/penpen-teeT > /dev/null && echo done &";
         let calls = vec![call(tool, json!({"command": line}))];
         let results = eval_tool_calls(config, calls, None).await.unwrap();
@@ -145,6 +145,7 @@ fn an_agent_is_told_the_cause_and_what_to_do() {
             outside.contains("`edit_file`") && outside.contains("`report_task`"),
             "{outside}"
         );
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("PenFix".to_string());
         let refused = error("run_oracle", json!({"command": "python3 x.py"}));
         assert!(refused.contains("is not allowed here"), "{refused}");
         assert!(!refused.contains("Try again"), "{refused}");

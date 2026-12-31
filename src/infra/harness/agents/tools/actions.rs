@@ -66,7 +66,6 @@ pub(super) async fn edit(
     if let Some(refusal) = refusal {
         return Ok(refusal);
     }
-    crate::infra::harness::board::lock::note_worktree_file_writes(edit.target_paths());
     Ok(json!({"output": edit.apply()?}))
 }
 
@@ -268,21 +267,6 @@ pub(super) async fn rename(
     if let Some(refusal) = refusal {
         return Ok(refusal);
     }
-    let root = project.canonicalize().unwrap_or_else(|_| project.clone());
-    let rel_paths: Vec<String> = rename
-        .files()
-        .into_iter()
-        .map(|p| {
-            p.strip_prefix(&root)
-                .or_else(|_| p.strip_prefix(&project))
-                .unwrap_or(p)
-                .to_string_lossy()
-                .to_string()
-        })
-        .collect();
-    crate::infra::harness::board::lock::note_worktree_file_writes(
-        rel_paths.iter().map(String::as_str),
-    );
     Ok(json!({"output": rename.apply()?}))
 }
 

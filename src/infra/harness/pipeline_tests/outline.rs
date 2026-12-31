@@ -237,8 +237,6 @@ async fn in_its_own_process() {
     config.settings.harness.write().test_commands = vec!["git grep".into()];
     // There is no one to ask; disable global review for `run_deliverables` so the single
     // deliverable exercises its per-deliverable review, then re-enable before `check_approval`.
-    // This scripted HTTP server expects strictly sequential PenTrace/PenDev calls.
-    config.settings.harness.write().speculative_trace = false;
     config.settings.harness.write().ask_before = AskBefore::Merge;
     config.settings.harness.write().review_global = false;
     config.settings.providers.write().clients = serde_json::from_value(json!([{

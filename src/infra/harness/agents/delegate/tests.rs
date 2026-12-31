@@ -55,7 +55,7 @@ fn subagent_functions_respect_role_cap() {
     let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
     assert!(names.contains(&"run_read"));
     assert!(names.contains(&"run_write"));
-    assert!(names.contains(&"run_oracle"));
+    assert!(!names.contains(&"run_oracle"));
     assert!(names.contains(&"report_task"));
     assert!(!names.contains(&"read_spec"));
     assert!(!names.contains(&"fs_write"));

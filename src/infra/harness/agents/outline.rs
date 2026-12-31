@@ -37,52 +37,11 @@ pub fn is_outlined_in(project: &Path, task: &BacklogTask) -> bool {
     outline.blobs.is_empty() || blobs_match(project, outline)
 }
 
-/// Whether a speculative outline still matches every target and cited file on disk.
-/// `already_done` outlines are excluded so a fresh `HEAD` re-verifies them.
-pub fn is_speculative_fresh(project: &Path, task: &BacklogTask) -> bool {
-    if attempts::scope_gap(&task.id).is_some() {
-        return false;
-    }
-    let Some(outline) = task.run.outline.as_ref() else {
-        return false;
-    };
-    if outline.already_done || outline.blobs.is_empty() {
-        return false;
-    }
-    blobs_match(project, outline)
-}
-
 fn blobs_match(project: &Path, outline: &Outline) -> bool {
     outline
         .blobs
         .iter()
         .all(|(file, expected)| hash_worktree_file(project, file) == *expected)
-}
-
-/// Clears a speculative outline's commit and hashes when a worktree write happened during tracing.
-pub fn invalidate_outline(dir: &Path, task_id: &str) -> Result<()> {
-    let task = read_task(dir, task_id)?;
-    let Some(mut outline) = task.run.outline else {
-        return Ok(());
-    };
-    outline.commit.clear();
-    outline.blobs.clear();
-    save_outline(dir, task_id, outline)
-}
-
-/// Advances a fresh speculative outline's `commit` to `HEAD` so `is_outlined` succeeds and
-/// `changes_outside` diffs strictly against this task's starting commit.
-pub fn refresh_outline_commit(dir: &Path, project: &Path, task_id: &str) -> Result<bool> {
-    let task = read_task(dir, task_id)?;
-    if is_outlined_in(project, &task) || !is_speculative_fresh(project, &task) {
-        return Ok(false);
-    }
-    let Some(mut outline) = task.run.outline else {
-        return Ok(false);
-    };
-    outline.commit = head_commit();
-    save_outline(dir, task_id, outline)?;
-    Ok(true)
 }
 
 fn hash_worktree_file(project: &Path, rel: &str) -> String {
@@ -397,8 +356,7 @@ pub async fn close_if_validation_only(
 mod tests {
     use super::{
         changes_outside, describe_request, describe_request_with_cache, eval_write_outline,
-        invalidate_outline, is_outlined, is_outlined_in, is_speculative_fresh,
-        refresh_outline_commit,
+        is_outlined,
     };
     use crate::infra::harness::board::attempts;
     use crate::infra::harness::board::backlog::{
@@ -489,54 +447,6 @@ mod tests {
         let changed = ["src/cart.rs".to_string()];
         let request = describe_request(&project.task(id), &changed);
         assert!(request.contains("Changed since the plan") && request.contains("src/cart.rs"));
-        attempts::forget_task(id);
-    }
-
-    #[test]
-    fn speculative_outline_survives_unrelated_commit_and_invalidates_on_blob_change() {
-        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
-        let id = "T-9109";
-        let project = Project::new(id);
-        let repo = project.base.join("repo");
-        project
-            .write(json!({
-                "task_id": id,
-                "files": ["src/a.rs"],
-                "new_files": ["src/new.rs"],
-                "body": "change `src/a.rs`, calls `src/b.rs:1`",
-            }))
-            .unwrap();
-        let before_commit = project.task(id).run.outline.unwrap().commit;
-
-        // Unrelated commit: blobs match, so refresh advances commit to HEAD.
-        fs::write("src/c.rs", "unrelated").unwrap();
-        project.commit();
-        assert!(!is_outlined(&project.task(id)));
-        assert!(is_speculative_fresh(&repo, &project.task(id)));
-        assert!(refresh_outline_commit(&project.base, &repo, id).unwrap());
-        assert!(is_outlined(&project.task(id)));
-        assert_ne!(project.task(id).run.outline.unwrap().commit, before_commit);
-
-        // Creating a listed new_file invalidates the speculative outline.
-        fs::write("src/new.rs", "created by previous task").unwrap();
-        project.commit();
-        assert!(!is_speculative_fresh(&repo, &project.task(id)));
-        assert!(!refresh_outline_commit(&project.base, &repo, id).unwrap());
-
-        // Dirty-tree edit without moving HEAD still invalidates `is_outlined_in`.
-        project
-            .write(json!({
-                "task_id": id,
-                "files": ["src/a.rs"],
-                "body": "check `src/b.rs`",
-            }))
-            .unwrap();
-        assert!(is_outlined_in(&repo, &project.task(id)));
-        fs::write("src/b.rs", "dirty edit to cited file without line span").unwrap();
-        assert!(!is_outlined_in(&repo, &project.task(id)));
-        assert!(!is_speculative_fresh(&repo, &project.task(id)));
-        invalidate_outline(&project.base, id).unwrap();
-        assert!(!is_outlined(&project.task(id)));
         attempts::forget_task(id);
     }
 

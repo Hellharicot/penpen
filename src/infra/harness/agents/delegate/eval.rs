@@ -7,8 +7,7 @@ use crate::base::AbortSignal;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::outline::{
-    close_if_already_done, close_if_validation_only, describe_request_with_cache,
-    invalidate_outline, is_outlined_in, is_speculative_fresh, refresh_outline_commit,
+    close_if_already_done, close_if_validation_only, describe_request_with_cache, is_outlined_in,
 };
 use crate::infra::harness::agents::tester_turn::TesterTurn;
 use crate::infra::harness::board::backlog::{BacklogTask, validate_dispatch_task};
@@ -58,31 +57,16 @@ pub async fn eval_delegate_tool(
         // In RAM, so that it can be resumed if it asks the reviewer.
         persistent = true;
     }
-    let output = if tool == "dispatch_pendev" {
-        let task_id = required_task_id(tool, arguments)?;
-        run_dev_with_speculation(
-            config,
-            tool,
-            role,
-            &session_name,
-            persistent,
-            &user_message,
-            &task_id,
-            abort_signal,
-        )
-        .await
-    } else {
-        run_delegate(
-            config,
-            tool,
-            role,
-            &session_name,
-            persistent,
-            &user_message,
-            abort_signal,
-        )
-        .await
-    };
+    let output = run_delegate(
+        config,
+        tool,
+        role,
+        &session_name,
+        persistent,
+        &user_message,
+        abort_signal,
+    )
+    .await;
     let Some(turn) = tester else {
         return output.map(Some);
     };
@@ -120,24 +104,8 @@ async fn outline_task(
     abort_signal: &Option<AbortSignal>,
 ) -> Result<Option<String>> {
     let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
-    let mut task = validate_dispatch_task(&dir, task_id)?;
+    let task = validate_dispatch_task(&dir, task_id)?;
     let project = std::env::current_dir()?;
-    if !is_outlined_in(&project, &task) && refresh_outline_commit(&dir, &project, task_id)? {
-        crate::infra::harness::logs::activity::log_event(
-            &config.settings.harness,
-            &crate::infra::harness::logs::activity::HarnessEvent {
-                role: "PenTrace",
-                event: "speculative_reused",
-                detail: task_id,
-                ..Default::default()
-            },
-        );
-        say!(
-            Next,
-            "PenTrace reused fresh speculative outline for {task_id}"
-        );
-        task = validate_dispatch_task(&dir, task_id)?;
-    }
     if !is_outlined_in(&project, &task)
         && let Some(closed) = close_if_validation_only(
             &config.settings,
@@ -151,7 +119,7 @@ async fn outline_task(
         return Ok(Some(closed));
     }
     loop {
-        let task = write_outline(config, &dir, task_id, false, abort_signal).await?;
+        let task = write_outline(config, &dir, task_id, abort_signal).await?;
         let signal = abort_signal.clone();
         let closed = close_if_already_done(&config.settings, &dir, &task, signal).await?;
         if closed.is_some() || is_outlined_in(&project, &task) {
@@ -160,65 +128,10 @@ async fn outline_task(
     }
 }
 
-/// Traces `task_id` speculatively while the previous task is coded. Never runs the task's
-/// oracle or edits the worktree; discards the outline only if a global write or a write to one
-/// of its snapshotted files occurred while tracing so saved blob hashes always match what
-/// PenTrace read.
-pub async fn speculate_outline(
-    config: &AppContext,
-    task_id: &str,
-    abort_signal: AbortSignal,
-) -> Result<()> {
-    let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
-    let project = std::env::current_dir()?;
-    let task = validate_dispatch_task(&dir, task_id)?;
-    if crate::infra::harness::board::attempts::scope_gap(task_id).is_some()
-        || is_outlined_in(&project, &task)
-        || is_speculative_fresh(&project, &task)
-    {
-        return Ok(());
-    }
-    let subject = format!("{}/{}", task.deliverable, task.id);
-    let gen_before = crate::infra::harness::board::lock::worktree_gen();
-    let traced = crate::infra::harness::logs::activity::with_subject(
-        subject.clone(),
-        write_outline(config, &dir, task_id, true, &Some(abort_signal)),
-    )
-    .await?;
-    let paths: Vec<&str> = traced
-        .run
-        .outline
-        .as_ref()
-        .map(|outline| outline.blobs.keys().map(String::as_str).collect())
-        .unwrap_or_default();
-    let conflict = crate::infra::harness::board::lock::worktree_conflict_since(gen_before, paths);
-    let (event, detail) = match conflict.as_deref() {
-        Some(reason) => ("speculative_discarded", reason),
-        None => ("speculative_kept", task_id),
-    };
-    crate::infra::harness::logs::activity::with_subject(subject, async {
-        crate::infra::harness::logs::activity::log_event(
-            &config.settings.harness,
-            &crate::infra::harness::logs::activity::HarnessEvent {
-                role: "PenTrace",
-                event,
-                detail,
-                ..Default::default()
-            },
-        );
-    })
-    .await;
-    if conflict.is_some() {
-        invalidate_outline(&dir, task_id)?;
-    }
-    Ok(())
-}
-
 async fn write_outline(
     config: &AppContext,
     dir: &Path,
     task_id: &str,
-    speculative: bool,
     abort_signal: &Option<AbortSignal>,
 ) -> Result<BacklogTask> {
     let mut task = validate_dispatch_task(dir, task_id)?;
@@ -226,11 +139,7 @@ async fn write_outline(
     if is_outlined_in(&project, &task) {
         return Ok(task);
     }
-    if speculative {
-        say!(Next, "PenTrace speculatively traces {task_id}");
-    } else {
-        say!(Next, "PenTrace traces the scope of {task_id}");
-    }
+    say!(Next, "PenTrace traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
     let run = crate::infra::harness::board::run::deliverable_run(dir, &task.deliverable)?;
     let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan)
@@ -259,108 +168,6 @@ async fn write_outline(
         request = format!("The outline of {task_id} is not recorded: call `write_outline`.");
     }
     bail!("PenTrace did not record the outline of {task_id}, so the task was not started")
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "forwards run_delegate arguments alongside task_id"
-)]
-async fn run_dev_with_speculation(
-    config: &AppContext,
-    tool: &str,
-    role: &str,
-    session_name: &str,
-    persistent: bool,
-    user_message: &str,
-    task_id: &str,
-    abort_signal: Option<AbortSignal>,
-) -> Result<Value> {
-    let enabled = config.settings.harness.read().speculative_trace;
-    let next_id = if enabled {
-        crate::infra::harness::workspace::project::project_harness_dir()
-            .ok()
-            .and_then(|dir| {
-                let cur = validate_dispatch_task(&dir, task_id).ok()?;
-                crate::infra::harness::board::backlog::next_speculative_task_in(
-                    &dir,
-                    Some(&cur.deliverable),
-                    task_id,
-                )
-                .ok()
-                .flatten()
-                .map(|t| (dir, t.id.clone()))
-            })
-    } else {
-        None
-    };
-    let Some((dir, next_id)) = next_id else {
-        return run_delegate(
-            config,
-            tool,
-            role,
-            session_name,
-            persistent,
-            user_message,
-            abort_signal,
-        )
-        .await;
-    };
-    let spec_config = crate::infra::harness::runtime::lanes::lane_context(config);
-    let spec_abort = crate::base::create_abort_signal();
-    let spec_abort_fwd = spec_abort.clone();
-    let outer_abort = abort_signal.clone();
-    let dev_fut = run_delegate(
-        config,
-        tool,
-        role,
-        session_name,
-        persistent,
-        user_message,
-        abort_signal.clone(),
-    );
-    let spec_fut = async move {
-        let forward = async {
-            if let Some(ref outer) = outer_abort {
-                crate::base::wait_abort_signal(outer).await;
-                spec_abort_fwd.set_ctrlc();
-            }
-            std::future::pending::<()>().await
-        };
-        let work = crate::infra::harness::runtime::routing::scope_caller(speculate_outline(
-            &spec_config,
-            &next_id,
-            spec_abort_fwd.clone(),
-        ));
-        let res = tokio::select! {
-            res = work => res,
-            _ = forward => unreachable!(),
-        };
-        if let Err(err) = res {
-            // Speculation is best-effort: never fail the active task because of it.
-            say!(Next, "speculative trace for {next_id} skipped: {err}");
-        }
-    };
-    tokio::pin!(dev_fut);
-    tokio::pin!(spec_fut);
-    let mut spec_done = false;
-    let dev_res = loop {
-        tokio::select! {
-            res = &mut dev_fut => break res,
-            () = &mut spec_fut, if !spec_done => { spec_done = true; }
-        }
-    };
-    if !spec_done {
-        let stopped = abort_signal.as_ref().is_some_and(|s| s.aborted());
-        let finished_ok = dev_res.is_ok()
-            && !stopped
-            && crate::infra::harness::board::backlog::read_task(&dir, task_id)
-                .is_ok_and(|t| t.status() == crate::infra::harness::board::run::TaskStatus::Done);
-        if !finished_ok {
-            spec_abort.set_ctrlc();
-        }
-        spec_fut.await;
-    }
-    dev_res
 }
 
 async fn run_delegate(

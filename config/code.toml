@@ -19,7 +19,6 @@ commit_mascot = true                      # Signed by the penguin
 # ── Speed ────────────────────────────────────────────────
 max_parallel_searches = 3
 max_parallel_reads = 8
-speculative_trace = true                  # Trace the next task while this one is coded
 async_oracle = false                      # Check each commit in the background
 
 # ── Context ──────────────────────────────────────────────

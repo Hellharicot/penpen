@@ -305,8 +305,6 @@ pub struct HarnessSettings {
     pub max_parallel_searches: usize,
     /// Maximum concurrent pure read-only tool calls inside one tool batch (`1` runs sequentially).
     pub max_parallel_reads: usize,
-    /// Traces the next ready task speculatively while `PenDev` implements the current task.
-    pub speculative_trace: bool,
     /// Runs each committed task's `success_command` asynchronously in a sequential background
     /// worker on an isolated snapshot of that commit so `PenDev` can move on immediately.
     pub async_oracle: bool,
@@ -413,7 +411,6 @@ impl Default for HarnessSettings {
             read_dotfiles: false,
             max_parallel_searches: DEFAULT_MAX_PARALLEL_SEARCHES,
             max_parallel_reads: DEFAULT_MAX_PARALLEL_READS,
-            speculative_trace: true,
             async_oracle: false,
         }
     }
