@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+/// Copies that keep their folder and their build for the next tester. Beyond, a copy is thrown
+/// away with its folder, and waits for the build of the first one.
+const MAX_REUSED_COPIES: usize = 8;
+
 const COMMIT: [&str; 15] = [
     "-c",
     "user.name=PenPen",
@@ -107,8 +111,7 @@ impl TesterCopy {
             .chars()
             .take(12)
             .collect();
-        let build_dir = base.join(format!("build-{id}"));
-        let (root, lock) = acquire_work_dir(&base, &id)?;
+        let (root, lock, build_dir) = acquire_work_dir(&base, &id)?;
         let reusable = lock.is_some();
         let filled = Self::fill(&project, &root, reusable);
         let (original, original_entries) = match filled {
@@ -236,8 +239,21 @@ impl Drop for OracleCopy {
     }
 }
 
-fn acquire_work_dir(base: &Path, id: &str) -> Result<(PathBuf, Option<File>)> {
-    acquire_named_dir(base, "work", "copy", id)
+/// The first folder that no tester uses. All slots share the warm `build-{id}` directory because
+/// `PenTest` compile checks and oracle runs are serialized under `TESTER_BUILD_LOCK`.
+fn acquire_work_dir(base: &Path, id: &str) -> Result<(PathBuf, Option<File>, PathBuf)> {
+    let build_dir = base.join(format!("build-{id}"));
+    for slot in 1..=MAX_REUSED_COPIES {
+        let slot_id = match slot {
+            1 => id.to_string(),
+            _ => format!("{id}-{slot}"),
+        };
+        if let (root, Some(lock)) = acquire_named_dir(base, "work", "copy", &slot_id)? {
+            return Ok((root, Some(lock), build_dir));
+        }
+    }
+    let root = base.join(format!("copy-{}", new_uuid_v4()));
+    Ok((root, None, build_dir))
 }
 
 fn acquire_named_dir(
@@ -649,17 +665,36 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_copy_falls_back_to_ephemeral_dir_removed_on_drop() {
+    fn each_concurrent_copy_has_its_own_folder_and_build() {
         let project = make_project("concurrent");
-        let first = TesterCopy::create(&project).unwrap();
-        let second = TesterCopy::create(&project).unwrap();
-        assert_ne!(first.root(), second.root());
-        let second_root = second.root().to_path_buf();
-        drop(second);
-        assert!(!second_root.exists());
-        let first_root = first.root().to_path_buf();
-        drop(first);
-        remove_work_artifacts(&first_root);
+        let mut copies: Vec<TesterCopy> = (0..=super::MAX_REUSED_COPIES)
+            .map(|_| TesterCopy::create(&project).unwrap())
+            .collect();
+        // One too many: it is thrown away with its folder.
+        let last = copies.pop().unwrap();
+        let last_root = last.root().to_path_buf();
+        drop(last);
+        assert!(!last_root.exists());
+
+        let mut builds: Vec<_> = copies.iter().map(|v| v.env()[0].1.clone()).collect();
+        builds.dedup();
+        assert_eq!(
+            builds.len(),
+            1,
+            "all slots share one warm build dir: {builds:?}"
+        );
+        // The next tester takes the first that is free, and the same warm build dir.
+        let second = (copies[1].root().to_path_buf(), copies[1].env());
+        drop(copies.remove(1));
+        let next = TesterCopy::create(&project).unwrap();
+        assert_eq!((next.root().to_path_buf(), next.env()), second);
+        copies.push(next);
+
+        let roots: Vec<_> = copies.iter().map(|v| v.root().to_path_buf()).collect();
+        drop(copies);
+        for root in roots {
+            remove_work_artifacts(&root);
+        }
         fs::remove_dir_all(project).unwrap();
     }
 

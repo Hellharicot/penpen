@@ -19,6 +19,8 @@ pub const DEFAULT_TEST_RATIO_MAX: f64 = 1.5;
 /// Safe default for Mistral Nano (2.6M TPM): 3 concurrent searches (~96k tokens/round each)
 /// leave plenty of headroom for other lanes sharing the FIFO rate-limit gate.
 pub const DEFAULT_MAX_PARALLEL_SEARCHES: usize = 3;
+/// Each test session has its own copy of the project and its own build of it, on disk.
+pub const DEFAULT_MAX_PARALLEL_TESTS: usize = 3;
 /// Pure local reads (`run_read`, `read_spec`, `read_trace`, `read_exploration`) cost 0 LLM tokens.
 pub const DEFAULT_MAX_PARALLEL_READS: usize = 8;
 
@@ -280,6 +282,10 @@ pub struct HarnessSettings {
     /// specs' success criteria.
     #[serde(skip)]
     pub test_commands: Vec<String>,
+    /// File extension to the command that says whether such files compile, such as
+    /// `rs = "cargo check --tests"`. `PenDev` can run it, and no task is committed while it fails.
+    #[serde(skip)]
+    pub check_commands: IndexMap<String, String>,
     #[serde(skip)]
     pub oracle_timeout_secs: u64,
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
@@ -303,6 +309,8 @@ pub struct HarnessSettings {
     pub read_dotfiles: bool,
     /// Maximum concurrent `ask_pensearch` calls inside one tool batch (`1` runs sequentially).
     pub max_parallel_searches: usize,
+    /// Maximum concurrent `ask_pentest` calls inside one tool batch (`1` runs sequentially).
+    pub max_parallel_tests: usize,
     /// Maximum concurrent pure read-only tool calls inside one tool batch (`1` runs sequentially).
     pub max_parallel_reads: usize,
     /// Runs each committed task's `success_command` asynchronously in a sequential background
@@ -399,6 +407,7 @@ impl Default for HarnessSettings {
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],
+            check_commands: IndexMap::new(),
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             language_servers: vec![],
             language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
@@ -410,6 +419,7 @@ impl Default for HarnessSettings {
             max_command_length: DEFAULT_MAX_COMMAND_LENGTH,
             read_dotfiles: false,
             max_parallel_searches: DEFAULT_MAX_PARALLEL_SEARCHES,
+            max_parallel_tests: DEFAULT_MAX_PARALLEL_TESTS,
             max_parallel_reads: DEFAULT_MAX_PARALLEL_READS,
             async_oracle: false,
         }

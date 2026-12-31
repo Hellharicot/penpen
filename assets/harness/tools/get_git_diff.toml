@@ -1,5 +1,5 @@
 name = "get_git_diff"
-description = "Returns the read-only git diff of the current changes against `base_branch` (configured base branch), limited to the current repository. Use `file` to return only the diff of a specific file. A long diff comes in parts: each part gives the files that come after it and the line to continue from."
+description = "Returns the read-only git diff of the changes under review, limited to the current repository. `base` says what they are compared with. Use `file` to return only the diff of a specific file. A long diff comes in parts: each part gives the files that come after it and the line to continue from."
 
 [parameters]
 type = "object"

@@ -29,6 +29,7 @@ use super::escalation::choose_route;
 use super::escalation::follow_route;
 use super::journal::about;
 use super::journal::note;
+use super::trace_ahead::trace_next_during;
 use super::turn::ask_agent;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -350,7 +351,11 @@ pub async fn run_tasks(
         for deferred in oracle.fix_wave.take_deferred_if_ready() {
             queue.enqueue(&oracle.project, &deferred)?;
         }
-        match drain_oracle_queue(config, &dir, queue, &mut oracle.fix_wave, &abort_signal).await? {
+        let drain = drain_oracle_queue(config, &dir, queue, &mut oracle.fix_wave, &abort_signal);
+        let is_clear = |v: &DrainOutcome| matches!(v, DrainOutcome::Clear);
+        let drained =
+            trace_next_during(config, &dir, deliverable, &abort_signal, drain, is_clear).await?;
+        match drained {
             DrainOutcome::Clear => break,
             DrainOutcome::Paused => return Ok(false),
             DrainOutcome::Reopened => {

@@ -7,10 +7,11 @@ use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::control::parse_reported_tests;
 use crate::infra::harness::agents::outline::check_scope;
-use crate::infra::harness::board::backlog::read_task;
+use crate::infra::harness::board::backlog::{BacklogTask, read_task};
 use crate::infra::harness::board::run::{ReportedTest, TestKind};
 use crate::infra::harness::board::state::load_state;
 use crate::infra::harness::runtime::approval::ask_commit;
+use crate::infra::harness::sandbox::code_check::{CodeCheck, check_code_in};
 use crate::infra::harness::sandbox::oracle::verify_task;
 use crate::infra::harness::sandbox::test_scope::is_test_file;
 use crate::infra::harness::workspace::commit::task_scope;
@@ -222,11 +223,88 @@ fn record_task_diff_telemetry(
     warnings
 }
 
-/// An agent saying that a task is done is not enough. Returns `(refusal, warnings)`.
+/// Its row in the log says how long the developer waited.
+async fn logged_check(
+    context: &AppContext,
+    call: &ToolCall,
+    project: &std::path::Path,
+    env: Vec<(String, String)>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<CodeCheck> {
+    let start = std::time::Instant::now();
+    let check = check_code_in(&context.settings, project, env, abort_signal).await?;
+    if !check.commands.is_empty() {
+        let event = match check.failure {
+            Some(_) => "code_check_failed",
+            None => "code_check_passed",
+        };
+        let elapsed = start.elapsed().as_millis();
+        let detail = format!("{elapsed}ms: {}", check.commands.join(", "));
+        log_tool_event(context, event, call, &detail);
+    }
+    Ok(check)
+}
+
+/// Why the task cannot be committed, if so: the code check first, as it is faster, then the
+/// success command, unless it runs later.
+async fn verify_code(
+    context: &AppContext,
+    call: &ToolCall,
+    task: &BacklogTask,
+    can_defer: bool,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let check = logged_check(context, call, &project, vec![], abort_signal.clone()).await?;
+    if check.failure.is_some() {
+        return Ok(Some(refuse_broken_code(&task.id, &check)));
+    }
+    if can_defer {
+        return Ok(None);
+    }
+    verify_task(&context.settings, &project, task, abort_signal).await
+}
+
+fn refuse_broken_code(task_id: &str, check: &CodeCheck) -> Value {
+    let mut refusal = check.describe();
+    let command = refusal["command"].as_str().unwrap_or_default();
+    let error = format!(
+        "{task_id} is not done, and nothing is committed: `{command}` fails. Fix what it reports, \
+         then report again. If the cause is not in your changes, report the task as `blocked` \
+         with that cause."
+    );
+    refusal["error"] = error.into();
+    refusal
+}
+
+/// The tool of the developer before it reports, or of a tester inside its copy before running
+/// its test suite once.
+pub(super) async fn run_check(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let copy = crate::infra::harness::agents::tester_turn::current_copy(context)?;
+    let _tester_build_guard = if copy.is_some() {
+        Some(super::actions::TESTER_BUILD_LOCK.lock().await)
+    } else {
+        None
+    };
+    let (project, env) = match &copy {
+        Some(copy) => (copy.root().to_path_buf(), copy.env()),
+        None => (
+            std::env::current_dir().context("Unable to read current directory")?,
+            vec![],
+        ),
+    };
+    let check = logged_check(context, call, &project, env, abort_signal).await?;
+    Ok(Some(check.describe()))
+}
+
 fn can_defer_oracle(
     settings: &crate::domain::config::settings::Settings,
     project: &std::path::Path,
-    task: &crate::infra::harness::board::backlog::BacklogTask,
+    task: &BacklogTask,
 ) -> bool {
     let harness = settings.harness.read();
     harness.async_oracle
@@ -237,6 +315,7 @@ fn can_defer_oracle(
             .is_ok()
 }
 
+/// An agent saying that a task is done is not enough. Returns `(refusal, warnings)`.
 pub(super) async fn check_report(
     context: &AppContext,
     call: &ToolCall,
@@ -261,11 +340,8 @@ pub(super) async fn check_report(
     }
     let project = std::env::current_dir().context("Unable to read current directory")?;
     let settings = &context.settings;
-    let refusal = if can_defer_oracle(settings, &project, &task) {
-        None
-    } else {
-        verify_task(settings, &project, &task, abort_signal.clone()).await?
-    };
+    let can_defer = can_defer_oracle(settings, &project, &task);
+    let refusal = verify_code(context, call, &task, can_defer, abort_signal.clone()).await?;
     if refusal.is_some() {
         return Ok((refusal, Vec::new()));
     }
@@ -304,7 +380,7 @@ pub(super) async fn check_report(
             is_changed: true, ..
         } => {
             say!(Next, "You changed files: checking again.");
-            let refusal = verify_task(settings, &project, &task, abort_signal).await?;
+            let refusal = verify_code(context, call, &task, false, abort_signal).await?;
             let warnings = if refusal.is_none() {
                 record_task_diff_telemetry(context, call, &task.id, commit_type, &reported_tests)
             } else {

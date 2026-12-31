@@ -1,0 +1,8 @@
+name = "run_check"
+description = "Checks that your changes compile, with the commands that the user set for the changed files. It runs no test. Call it once your changes are all in place, fix what it reports, then report the task."
+
+[parameters]
+type = "object"
+required = []
+
+[parameters.properties]

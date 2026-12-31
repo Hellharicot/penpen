@@ -11,6 +11,9 @@ keep_last_turns = 0                       # Hide tool outputs older than this. 0
 # also allows "cargo test --lib".
 read_commands = []
 test_commands = []                        # Such as "cargo test". They run the agents' code, as you
+# What says that the code compiles, by file extension, such as { rs = "cargo check --tests" } or
+# { ts = "npx tsc --noEmit" }. In CODE, a task is not committed while it fails.
+check_commands = {}
 read_dotfiles = false                     # Never PenPen's own files, nor .env
 oracle_timeout_secs = 600                 # The longest a test command can run
 max_command_length = 500                  # In characters

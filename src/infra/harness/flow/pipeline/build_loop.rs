@@ -198,6 +198,8 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
     let dir = project_harness_dir()?;
     let merges_each = config.settings.harness.read().merges_each();
     let is_unreviewed = !merges_each && current_review_verdict(&dir)? == Verdict::Pending;
+    // The trim needs the tags, and the review the summaries.
+    super::closing::close_deferred(config, &dir, abort_signal).await?;
     if merges_each {
         finish_deliverables(config)?;
     } else if is_unreviewed {

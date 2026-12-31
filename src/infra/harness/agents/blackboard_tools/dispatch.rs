@@ -212,7 +212,9 @@ pub(super) fn version_read_by(
         }
         "PenScribe" | "PenTrace" | "PenDev" | "PenBuild" | "PenSearch" | "PenFix" | "PenCare"
         | "PenTag" | "PenTest" | "PenTrim" => {
-            let active = crate::infra::harness::board::run::building_deliverable(dir)?;
+            let active = crate::infra::harness::agents::control::summarized_deliverable().or(
+                crate::infra::harness::board::run::building_deliverable(dir)?,
+            );
             let active = active.or(crate::infra::harness::board::run::reviewing_deliverable(
                 dir,
             )?);

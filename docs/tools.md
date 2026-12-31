@@ -47,6 +47,16 @@ Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if
 
 These rules also apply to the `read` and `shell` toolkits, outside of CODE mode.
 
+### Checking That the Code Compiles
+
+In CODE mode, `check_commands` gives for each file extension the command that says whether such files compile:
+
+```toml
+check_commands = { rs = "cargo check --tests", ts = "npx tsc --noEmit", py = "mypy ." }
+```
+
+`_dev` can run those of the files it changed, with `run_check`. When it reports a task, PenPen runs them again, and commits nothing while one fails. Each command runs once, at the root of the project, without asking you: list only those you trust, as for `test_commands`. Choose a fast one that passes on your branch before the run, as `_dev` cannot fix what its task did not break. Without any, only the success command of the task checks the code.
+
 ### Dotfiles
 
 What is read without asking leaves out dotfiles: files and folders whose name starts with a dot, from the folder where PenPen works, and the `.env` of PenPen wherever it is. `cat .env` is refused, searches and diffs skip them, and the code tools too. Their names can still be listed, with `ls -a` or `find`.
@@ -59,7 +69,7 @@ A repository can have settings that make Git run programs. When Git runs without
 
 ### Isolation
 
-PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself, when it does more than [read](#git-without-asking), can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
+PenPen does not isolate what it runs. Your `test_commands` and `check_commands`, your language servers, your Git hooks and Git itself, when it does more than [read](#git-without-asking), can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
 
 The rules above, and the copy in which `_tester` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
 
@@ -84,6 +94,6 @@ In CODE mode, only the agents that need them get these tools:
 | `trace_calls`     | `_outliner`               | What does this function call, and what calls it? |
 | `rename_symbol`   | `_dev`                    | Renames it everywhere. |
 
-A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
+A server starts when an agent first needs it. During the build, it stays until the last deliverable is built, and follows the changes of `_dev`: the project is indexed once. Elsewhere in CODE mode, it stops when its agent is done, to free its memory, and indexes the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
 
-No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [tools.toml](../config/tools.toml) has examples for other languages. Without any, `_outliner` works with text searches.
+No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [tools.toml](../config/tools.toml) has examples for other languages. Without any, `_outliner` works with text searches, and gives `_dev` lines instead of symbols.

@@ -16,6 +16,7 @@ use crate::domain::ui_port::say;
 use crate::infra::chat::{ANSWER_CUT, AppContext, eval_tool_calls};
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
 use crate::infra::harness::runtime::routing::{is_aborted, is_caller_asked};
+use crate::infra::harness::sandbox::code_check::describe_check_tool;
 use crate::infra::tools::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::infra::tools::shell::{describe_listed_commands, is_oracle_tool};
 use crate::infra::tools::web_search::describe_web_search;
@@ -250,6 +251,7 @@ fn prepare_subagent_functions(
     describe_listed_commands(&mut functions, &config.settings.harness.read());
     let root = config.project().unwrap_or_default();
     describe_code_tools(&mut functions, &config.settings.harness.read(), &root);
+    describe_check_tool(&mut functions, &config.settings.harness.read());
     describe_web_search(&mut functions, &config.settings.search.read());
     functions
 }

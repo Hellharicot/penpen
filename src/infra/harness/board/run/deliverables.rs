@@ -322,6 +322,35 @@ pub fn final_rejections(dir: &Path) -> Result<usize> {
     Ok(load(dir)?.final_rejections)
 }
 
+pub fn final_reviewed(dir: &Path) -> Result<String> {
+    Ok(load(dir)?.final_reviewed)
+}
+
+pub fn set_final_reviewed(dir: &Path, commit: &str) -> Result<()> {
+    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+    let mut run = load(dir)?;
+    run.final_reviewed = commit.to_string();
+    save(dir, &run)
+}
+
+pub fn final_review_base(dir: &Path) -> Result<String> {
+    Ok(load(dir)?.final_review_base)
+}
+
+pub fn set_final_review_base(dir: &Path, commit: &str) -> Result<()> {
+    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+    let mut run = load(dir)?;
+    run.final_review_base = commit.to_string();
+    save(dir, &run)
+}
+
+pub fn set_closing(dir: &Path, id: &str, closing: bool) -> Result<()> {
+    let _lock = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+    let mut run = load(dir)?;
+    run.deliverables.entry(id.to_string()).or_default().closing = closing;
+    save(dir, &run)
+}
+
 pub fn final_defects(dir: &Path) -> Result<Vec<super::types::FinalDefect>> {
     Ok(load(dir)?.final_defects)
 }

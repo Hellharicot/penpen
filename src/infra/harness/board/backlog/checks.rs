@@ -45,8 +45,14 @@ fn waits_for(
 /// released (`planned`) whose dependencies are finished.
 pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
     let runs = run::load_deliverable_runs(dir)?;
+    Ok(next_of(&load_deliverables(dir)?, &runs).cloned())
+}
+
+fn next_of<'a>(
+    deliverables: &'a [Deliverable],
+    runs: &BTreeMap<String, DeliverableRun>,
+) -> Option<&'a Deliverable> {
     let status = |d: &Deliverable| runs.get(&d.id).map(|v| v.status).unwrap_or_default();
-    let deliverables = load_deliverables(dir)?;
     let in_progress = |d: &&Deliverable| {
         let status = status(d);
         !matches!(
@@ -58,12 +64,28 @@ pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
         ) && !status.is_finished()
     };
     if let Some(current) = deliverables.iter().find(in_progress) {
-        return Ok(Some(current.clone()));
+        return Some(current);
     }
-    let ready = deliverables.iter().find(|d| {
-        status(d) == DeliverableStatus::Planned && unfinished(&d.depends_on, &runs).is_empty()
+    deliverables.iter().find(|d| {
+        status(d) == DeliverableStatus::Planned && unfinished(&d.depends_on, runs).is_empty()
+    })
+}
+
+/// The first task to build once the deliverable `current` is finished.
+pub fn task_after(dir: &Path, current: &str) -> Result<Option<BacklogTask>> {
+    let mut runs = run::load_deliverable_runs(dir)?;
+    runs.entry(current.to_string()).or_default().status = DeliverableStatus::Done;
+    let deliverables = load_deliverables(dir)?;
+    let Some(next) = next_of(&deliverables, &runs) else {
+        return Ok(None);
+    };
+    let tasks = load_backlog(dir)?;
+    let first = tasks.iter().find(|t| {
+        t.deliverable == next.id
+            && t.status() == TaskStatus::Pending
+            && waits_for(t, &tasks, &deliverables, &runs).is_empty()
     });
-    Ok(ready.cloned())
+    Ok(first.cloned())
 }
 
 /// The next task to run, in `deliverable` when given.

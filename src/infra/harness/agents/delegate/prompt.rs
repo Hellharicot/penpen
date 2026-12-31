@@ -7,6 +7,9 @@ use crate::domain::harness::assets::{
 };
 use crate::domain::session::state::Session;
 use crate::infra::chat::AppContext;
+use crate::infra::harness::agents::blackboard_tools::describe_deliverable_explorations;
+use crate::infra::harness::agents::handoff::describe_handoff;
+use crate::infra::harness::agents::outline::is_outlined_in;
 use crate::infra::harness::board::backlog::validate_dispatch_task;
 use crate::infra::harness::runtime::dev_state::dev_state;
 use anyhow::{Result, bail};
@@ -102,6 +105,19 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
     build_delegate_user_message_for_role(tool, arguments, None)
 }
 
+/// What the outline hands over, as long as it describes the code as it is: after an attempt,
+/// the developer has its conversation, and its changes moved the lines.
+fn describe_code_to_start(
+    task: &crate::infra::harness::board::backlog::BacklogTask,
+) -> Result<String> {
+    let project = std::env::current_dir()?;
+    let outline = task.run.outline.as_ref();
+    Ok(match outline.filter(|_| is_outlined_in(&project, task)) {
+        Some(outline) => describe_handoff(&project, &outline.handoff),
+        None => String::new(),
+    })
+}
+
 pub(super) fn build_delegate_user_message_for_role(
     tool: &str,
     arguments: &Value,
@@ -126,9 +142,7 @@ pub(super) fn build_delegate_user_message_for_role(
                 crate::infra::harness::agents::lead::Subject::acceptance(deliverable, &tasks);
             let failures = crate::infra::harness::board::attempts::describe_failures(id);
             let explorations = if failures.is_empty() {
-                crate::infra::harness::agents::blackboard_tools::describe_deliverable_explorations(
-                    &dir, id,
-                )
+                describe_deliverable_explorations(&dir, id)
             } else {
                 String::new()
             };
@@ -152,16 +166,15 @@ pub(super) fn build_delegate_user_message_for_role(
                 return Ok(format!("Answer to your question:\n\n{}", answer.trim()));
             }
             let failures = crate::infra::harness::board::attempts::describe_failures(&task_id);
-            let explorations = if failures.is_empty() {
-                crate::infra::harness::agents::blackboard_tools::describe_deliverable_explorations(
-                    &dir,
-                    &task.deliverable,
-                )
-            } else {
-                String::new()
+            let start = match tool {
+                "dispatch_pendev" => describe_code_to_start(&task)?,
+                _ if failures.is_empty() => {
+                    describe_deliverable_explorations(&dir, &task.deliverable)
+                }
+                _ => String::new(),
             };
             let mut message = crate::infra::harness::board::backlog::build_task_context(&task)
-                + &explorations
+                + &start
                 + &failures;
             if let Some(focus) = arguments["focus"].as_str().filter(|v| !v.trim().is_empty()) {
                 message += &format!(

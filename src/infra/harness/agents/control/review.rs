@@ -64,6 +64,9 @@ pub fn finish_final_review(
     }
     let gap_ids = crate::infra::harness::board::inbox::add_gaps(dir, "the final review", gaps)?;
     let rejections = crate::infra::harness::board::run::final_rejections(dir)?;
+    // A later review only reads what comes after it.
+    let head = crate::infra::harness::workspace::git::head_commit();
+    crate::infra::harness::board::run::set_final_reviewed(dir, &head)?;
     let mut outcome = json!({
         "tool": "finish_review",
         "verdict": verdict,

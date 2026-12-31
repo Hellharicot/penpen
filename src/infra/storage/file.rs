@@ -15,6 +15,7 @@ use crate::domain::config::settings::{
 use crate::domain::config::store::{ConfigPart, ConfigStore, StoragePaths};
 
 use anyhow::{Context, Result, bail};
+use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use toml_edit::{DocumentMut, Item, Table, Value};
@@ -151,6 +152,7 @@ impl PartFile {
                 *harness = HarnessSettings {
                     read_commands: tools.read_commands,
                     test_commands: tools.test_commands,
+                    check_commands: tools.check_commands,
                     read_dotfiles: tools.read_dotfiles,
                     oracle_timeout_secs: tools.oracle_timeout_secs,
                     max_command_length: tools.max_command_length,
@@ -230,6 +232,7 @@ pub(crate) struct ToolsFile {
     keep_last_turns: usize,
     read_commands: Vec<String>,
     test_commands: Vec<String>,
+    check_commands: IndexMap<String, String>,
     read_dotfiles: bool,
     oracle_timeout_secs: u64,
     max_command_length: usize,
@@ -250,6 +253,7 @@ impl Default for ToolsFile {
             keep_last_turns: tools.tool_output_mask_keep_last,
             read_commands: harness.read_commands,
             test_commands: harness.test_commands,
+            check_commands: harness.check_commands,
             read_dotfiles: harness.read_dotfiles,
             oracle_timeout_secs: harness.oracle_timeout_secs,
             max_command_length: harness.max_command_length,
@@ -278,6 +282,7 @@ impl ToolsFile {
         let mut harness = settings.harness.write();
         harness.read_commands = self.read_commands;
         harness.test_commands = self.test_commands;
+        harness.check_commands = self.check_commands;
         harness.read_dotfiles = self.read_dotfiles;
         harness.oracle_timeout_secs = self.oracle_timeout_secs;
         harness.max_command_length = self.max_command_length;

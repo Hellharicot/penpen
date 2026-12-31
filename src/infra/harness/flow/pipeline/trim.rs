@@ -159,10 +159,14 @@ pub(super) fn parse_name_status_z(raw: &str) -> Vec<DiffEntry> {
 }
 
 pub(super) fn diff_status_since(base: &str) -> Option<Vec<DiffEntry>> {
+    diff_status_between(base, "HEAD")
+}
+
+pub(super) fn diff_status_between(base: &str, head: &str) -> Option<Vec<DiffEntry>> {
     if base.is_empty() {
         return None;
     }
-    let range = format!("{base}..HEAD");
+    let range = format!("{base}..{head}");
     match git(&["diff", "--name-status", "-M", "-z", &range]) {
         Ok((true, out, _)) => Some(parse_name_status_z(&out)),
         _ => None,
@@ -178,8 +182,16 @@ pub(super) fn git_show_at(rev: &str, path: &str) -> Option<String> {
 }
 
 /// Returns changed non-test source files whose isolated inline test block(s) changed in
-/// `base..HEAD`, skipping deletions and comparing across renames.
-pub(super) fn inline_test_files_since(base: &str, entries: &[DiffEntry]) -> Vec<DiffEntry> {
+/// `base..head`, skipping deletions and comparing across renames.
+fn inline_test_files_since(base: &str, entries: &[DiffEntry]) -> Vec<DiffEntry> {
+    inline_test_files_between(base, "HEAD", entries)
+}
+
+pub(super) fn inline_test_files_between(
+    base: &str,
+    head: &str,
+    entries: &[DiffEntry],
+) -> Vec<DiffEntry> {
     if base.is_empty() {
         return Vec::new();
     }
@@ -188,7 +200,7 @@ pub(super) fn inline_test_files_since(base: &str, entries: &[DiffEntry]) -> Vec<
         .filter(|e| !e.deleted && !is_test_file(&e.path) && supports_inline_test_editing(&e.path))
         .filter(|e| {
             let before = git_show_at(base, e.base_path()).unwrap_or_default();
-            let after = git_show_at("HEAD", &e.path).unwrap_or_default();
+            let after = git_show_at(head, &e.path).unwrap_or_default();
             inline_tests_changed(&e.path, &before, &after)
         })
         .cloned()

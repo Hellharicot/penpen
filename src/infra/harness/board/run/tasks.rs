@@ -108,6 +108,11 @@ pub fn save_outline(dir: &Path, task_id: &str, outline: Outline) -> Result<()> {
     update(dir, task_id, |task| task.outline = Some(outline))
 }
 
+/// The task is as if it had never been traced.
+pub fn forget_outline(dir: &Path, task_id: &str) -> Result<()> {
+    update(dir, task_id, |task| task.outline = None)
+}
+
 /// What the user did when asked to approve the task, from `stamp`. A task can be asked
 /// twice: what they did once stays.
 pub fn record_approval(

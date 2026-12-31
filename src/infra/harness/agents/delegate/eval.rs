@@ -10,8 +10,8 @@ use crate::infra::harness::agents::outline::{
     close_if_already_done, close_if_validation_only, describe_request_with_cache,
     has_usable_outline, is_outlined_in,
 };
-use crate::infra::harness::agents::tester_turn::TesterTurn;
-use crate::infra::harness::board::backlog::{BacklogTask, validate_dispatch_task};
+use crate::infra::harness::agents::tester_turn::{self, TesterTurn};
+use crate::infra::harness::board::backlog::{BacklogTask, read_task, validate_dispatch_task};
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -47,17 +47,28 @@ pub async fn eval_delegate_tool(
         let answer = arguments["answer"]
             .as_str()
             .filter(|v| !v.trim().is_empty());
-        match (answer, crate::infra::harness::agents::tester_turn::resume()) {
+        let question = arguments["question"].as_str().unwrap_or_default();
+        let waiting = match answer {
+            Some(_) => tester_turn::resume(question)?,
+            None => {
+                tester_turn::forget(question);
+                None
+            }
+        };
+        match (answer, waiting) {
             (Some(answer), Some((session, turn))) => {
                 user_message = format!("Answer to your question:\n\n{}", answer.trim());
                 (session_name, tester) = (session, Some(turn));
             }
-            // A new question: a tester that waited for another answer is thrown away.
             _ => tester = Some(TesterTurn::start(config)?),
         }
         // In RAM, so that it can be resumed if it asks the reviewer.
         persistent = true;
     }
+    let context = tester
+        .as_ref()
+        .map_or_else(|| config.clone(), TesterTurn::context);
+    let config = &context;
     let output = run_delegate(
         config,
         tool,
@@ -74,7 +85,8 @@ pub async fn eval_delegate_tool(
     if output.is_ok() && crate::infra::harness::runtime::routing::is_caller_asked() {
         let mut output = output?;
         turn.bound_output(&mut output);
-        crate::infra::harness::agents::tester_turn::wait(&session_name, turn);
+        let question = arguments["question"].as_str().unwrap_or_default();
+        tester_turn::wait(question, &session_name, turn);
         return Ok(Some(output));
     }
     // Its conversation is not kept: the next question starts afresh.
@@ -120,7 +132,8 @@ async fn outline_task(
         return Ok(Some(closed));
     }
     loop {
-        let task = write_outline(config, &dir, task_id, abort_signal).await?;
+        let task =
+            write_outline(config, &dir, task_id, validate_dispatch_task, abort_signal).await?;
         let signal = abort_signal.clone();
         let closed = close_if_already_done(&config.settings, &dir, &task, signal).await?;
         if closed.is_some() || has_usable_outline(&project, &task) {
@@ -129,13 +142,30 @@ async fn outline_task(
     }
 }
 
+/// Writes the outline of `task` before its deliverable can start. It never runs its command.
+pub async fn trace_ahead(
+    config: &AppContext,
+    dir: &Path,
+    task: &BacklogTask,
+    abort_signal: AbortSignal,
+) -> Result<()> {
+    let subject = format!("{}/{}", task.deliverable, task.id);
+    let signal = Some(abort_signal);
+    let trace = write_outline(config, dir, &task.id, read_task, &signal);
+    let trace = crate::infra::harness::runtime::routing::scope_caller(trace);
+    crate::infra::harness::logs::activity::with_subject(subject, trace).await?;
+    Ok(())
+}
+
+/// `read` gives the task, or refuses it.
 async fn write_outline(
     config: &AppContext,
     dir: &Path,
     task_id: &str,
+    read: fn(&Path, &str) -> Result<BacklogTask>,
     abort_signal: &Option<AbortSignal>,
 ) -> Result<BacklogTask> {
-    let mut task = validate_dispatch_task(dir, task_id)?;
+    let mut task = read(dir, task_id)?;
     let project = std::env::current_dir()?;
     if has_usable_outline(&project, &task) {
         return Ok(task);
@@ -162,7 +192,7 @@ async fn write_outline(
         )
         .await?;
         crate::domain::ui_port::start_line();
-        task = validate_dispatch_task(dir, task_id)?;
+        task = read(dir, task_id)?;
         if is_outlined_in(&project, &task) {
             return Ok(task);
         }

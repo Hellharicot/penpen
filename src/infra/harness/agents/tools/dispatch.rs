@@ -1,6 +1,6 @@
 use super::actions::{delegate, edit, eval_control, eval_shell_command, rename};
 use super::backlog_prompt::{ask_backlog_change, backlog_change};
-use super::checks::{check_report, check_review};
+use super::checks::{check_report, check_review, run_check};
 use super::helpers::{
     SHARED_TOOLKITS, can_use_run_write, current_pilot, error_output, is_question, log_tool_event,
     preview, print_intervention_banner, record_seen, refuse_erasing, refuse_outside_role_cap,
@@ -16,6 +16,8 @@ use crate::infra::chat::{AppContext, NativeToolkit, NativeTools};
 use crate::infra::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};
 use crate::infra::harness::agents::control::is_control_tool;
 use crate::infra::harness::agents::delegate::is_delegate_tool;
+use crate::infra::harness::agents::handoff::locate_handoff;
+use crate::infra::harness::agents::tester_turn::current_copy;
 use crate::infra::harness::runtime::build::final_review_active;
 use crate::infra::harness::runtime::routing::ask_caller;
 use crate::infra::harness::sandbox::oracle::eval_git_diff;
@@ -25,6 +27,7 @@ use crate::infra::tools::lsp::{
     describe_code_tools, eval_code_tool, has_configured_language_servers, is_code_tool,
 };
 use crate::infra::tools::shell::{describe_listed_commands, is_oracle_tool};
+use anyhow::Result;
 use serde_json::{Value, json};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -84,10 +87,16 @@ impl NativeTools for HarnessTools {
             let cap = context.settings.harness.read().max_parallel_searches.max(1);
             return Some((crate::infra::chat::ParallelGroup::Search, cap));
         }
+        // An answer goes to the tester that waits for it.
+        if call.name == "ask_pentest" && str_argument(call, "answer").trim().is_empty() {
+            let cap = context.settings.harness.read().max_parallel_tests.max(1);
+            return Some((crate::infra::chat::ParallelGroup::Test, cap));
+        }
         None
     }
 
     fn isolate_call(&self, context: &AppContext, call: &ToolCall) -> AppContext {
+        // A tester takes a context of its own by itself, as it can wait for an answer.
         if call.name == "ask_pensearch" {
             // Each concurrent PenSearch gets its own conversation copy so SubagentPilotGuard
             // never clobbers the caller's or a sibling's pilot, while sharing TokenUsage.
@@ -105,7 +114,11 @@ impl NativeTools for HarnessTools {
     ) -> Option<Value> {
         // A delegation waits for its subagent, whose own tools take this lock: taking it here
         // too would deadlock. Pure reads share the read lock; mutating tools serialize with Git.
-        let (_read_guard, _write_guard) = if is_delegate_tool(&call.name) {
+        // A tester works in its own copy, so its tests run beside those of the others.
+        let is_in_copy =
+            (is_edit_tool(&call.name) || is_oracle_tool(&call.name) || call.name == "run_check")
+                && matches!(current_copy(context), Ok(Some(_)));
+        let (_read_guard, _write_guard) = if is_in_copy || is_delegate_tool(&call.name) {
             (None, None)
         } else if is_read_only_tool(&call.name) {
             (
@@ -178,6 +191,20 @@ async fn eval_control_tool(
     }
 }
 
+async fn eval_blackboard(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let role = current_pilot(context);
+    if call.name != "write_outline" {
+        return eval_blackboard_tool(&call.name, &call.arguments, role.as_deref());
+    }
+    let (settings, root) = (&context.settings, context.project()?);
+    let arguments = locate_handoff(settings, &root, &call.arguments, abort_signal).await?;
+    eval_blackboard_tool(&call.name, &arguments, role.as_deref())
+}
+
 /// `None` if it is not a tool of the harness.
 async fn eval_tool(
     context: &AppContext,
@@ -233,9 +260,12 @@ async fn eval_tool(
         return Some(eval_control_tool(context, call, abort_signal).await);
     }
     if is_blackboard_tool(&call.name) {
-        let role = current_pilot(context);
-        let output = eval_blackboard_tool(&call.name, &call.arguments, role.as_deref());
-        return Some(to_output(output));
+        return Some(to_output(
+            eval_blackboard(context, call, abort_signal).await,
+        ));
+    }
+    if call.name == "run_check" {
+        return Some(to_output(run_check(context, call, abort_signal).await));
     }
     if is_oracle_tool(&call.name) {
         let result = match call.name.as_str() {

@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 const MAX_SEARCHED_FILES: usize = 100;
 
-/// Those of the running agent(s) of each lane, which stop once the last session on that lane
-/// ends: they can take gigabytes. An agent of one lane that ends does not stop those of the
+/// Those of each lane, which stop once nothing on that lane holds a `ServersGuard`: they can
+/// take gigabytes. An agent of one lane that ends does not stop those of the
 /// other lanes or of concurrent siblings on the same lane.
 static SERVERS: [Mutex<(usize, Vec<LanguageServer>)>; crate::infra::tools::slot::SLOT_COUNT] = [
     Mutex::new((0, vec![])),
@@ -37,7 +37,7 @@ fn running_servers() -> MutexGuard<'static, (usize, Vec<LanguageServer>)> {
     SERVERS[lane].lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// Held while an agent runs. Its servers start when it first needs them and stop when the last
+/// Held while an agent runs, and by the build from its first task to its last. The servers start when it first needs them and stop when the last
 /// active guard on the same lane is dropped.
 pub struct ServersGuard {
     lane: usize,
@@ -89,6 +89,22 @@ pub async fn eval_code_tool(
     })
     .await?;
     Ok(json!({"output": truncate_tool_output_with(output, max_chars)}))
+}
+
+/// The first and last lines, from 1, of each `(file, symbol)`, or why they are not known.
+pub async fn locate_symbols(
+    settings: &Settings,
+    root: &Path,
+    wanted: Vec<(String, String)>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Vec<Result<(usize, usize)>>> {
+    with_reader(settings, root, abort_signal, move |reader| {
+        let located = wanted
+            .iter()
+            .map(|(file, symbol)| reader.locate(file, symbol));
+        Ok(located.collect())
+    })
+    .await
 }
 
 /// What `rename_symbol` would change, for the user to accept.
@@ -198,6 +214,23 @@ impl<'a> CodeReader<'a> {
             _ => bail!("Unknown tool `{name}`"),
         };
         Ok(output + &found.warning())
+    }
+
+    fn locate(&mut self, file: &str, symbol: &str) -> Result<(usize, usize)> {
+        let arguments = json!({"file": file, "symbol": symbol});
+        let (_, found) = self.search(&arguments)?;
+        match &found.definitions[..] {
+            [] => bail!("`{symbol}` is not defined in `{file}`"),
+            [definition] => Ok((definition.symbol.start + 1, definition.symbol.end + 1)),
+            several => {
+                let lines: Vec<String> = several.iter().map(|v| line_range(&v.symbol)).collect();
+                bail!(
+                    "`{symbol}` is defined {} times in `{file}`, at lines {}",
+                    lines.len(),
+                    lines.join(", ")
+                )
+            }
+        }
     }
 
     fn prepare_rename(&mut self, arguments: &Value) -> Result<Rename> {
@@ -701,6 +734,32 @@ mod tests {
             let missing = json!({"symbol": "nowhere"});
             let output = project.call("find_symbol", missing).unwrap();
             assert!(output.contains("is in no file"), "{output}");
+        }
+
+        #[test]
+        fn a_symbol_is_located_in_its_file() {
+            let mut project = Project::new("locate", 60.0);
+            project.write("c.py", "def twice():\n    pass\ndef twice():\n    pass\n");
+            let limit = Limit {
+                deadline: Instant::now() + project.timeout,
+                cancelled: &project.cancelled,
+            };
+            let configs = [project.config.clone()];
+            let mut reader =
+                CodeReader::new(&configs, &project.dir, &mut project.servers, &limit).unwrap();
+            assert_eq!(reader.locate("b.py", "main").unwrap(), (2, 3));
+            for (file, symbol, expected) in [
+                ("b.py", "hello", "not defined in `b.py`"),
+                (
+                    "c.py",
+                    "twice",
+                    "defined 2 times in `c.py`, at lines 1-2, 3-4",
+                ),
+                ("d.py", "main", "cannot be read"),
+            ] {
+                let error = reader.locate(file, symbol).unwrap_err().to_string();
+                assert!(error.contains(expected), "{error}");
+            }
         }
 
         fn trace(project: &mut Project, direction: &str) -> Result<String> {

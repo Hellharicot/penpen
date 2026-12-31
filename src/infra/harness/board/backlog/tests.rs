@@ -959,6 +959,7 @@ fn update_task_freezes_closed_and_started_task_fields() {
         crate::infra::harness::board::run::Outline {
             files: vec!["src/lib.rs".into()],
             body: "plan".into(),
+            handoff: vec![],
             already_done: false,
             commit: "abc".into(),
             blobs: Default::default(),

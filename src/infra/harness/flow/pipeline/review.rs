@@ -28,6 +28,7 @@ pub(super) async fn start_review(config: &AppContext, dir: &Path, id: &str) -> R
     // Each review has its own tests, and its own conversation.
     crate::infra::harness::board::state::set_tester_ran_tests(dir, false)?;
     lead::forget_review(dir, id);
+    crate::infra::harness::agents::tester_turn::forget_waiting();
     Ok(true)
 }
 

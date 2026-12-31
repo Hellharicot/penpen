@@ -1,9 +1,9 @@
 name = "write_outline"
-description = "Records the outline of a task in the backlog, in place of the previous one. The developer gets it with the task, and cannot finish it with changes to files that are not listed here."
+description = "Records the outline of a task in the backlog, in place of the previous one. The developer gets it with the task and the current code of `handoff`, and cannot finish it with changes to files that are not listed here."
 
 [parameters]
 type = "object"
-required = ["task_id", "files", "body"]
+required = ["task_id", "files", "handoff", "body"]
 
 [parameters.properties.task_id]
 type = "string"
@@ -18,6 +18,30 @@ items = { type = "string" }
 type = "array"
 description = "(Optional) Files that the task has to create, from the project root."
 items = { type = "string" }
+
+[parameters.properties.handoff]
+type = "array"
+description = "The code that the developer starts from, in order: what to change, then what the new code uses, then a test to write the new one like. The harness gives its current text, so name it without copying it. Only what is needed to write the change. Empty when the task only creates files, or is already done."
+
+[parameters.properties.handoff.items]
+type = "object"
+required = ["file"]
+
+[parameters.properties.handoff.items.properties.file]
+type = "string"
+description = "Path of the file, from the project root."
+
+[parameters.properties.handoff.items.properties.symbol]
+type = "string"
+description = "Function, type or other symbol of this file, qualified when several have this name (e.g. `Config::parse`)."
+
+[parameters.properties.handoff.items.properties.lines]
+type = "string"
+description = "Lines such as `10-25`, in place of `symbol`: for a part of a long symbol, code outside any symbol, or a language without symbol tools."
+
+[parameters.properties.handoff.items.properties.why]
+type = "string"
+description = "What it is for, in a few words (e.g. to change, helper, test to follow)."
 
 [parameters.properties.body]
 type = "string"

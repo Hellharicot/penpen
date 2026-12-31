@@ -3,6 +3,7 @@
 pub mod blackboard_tools;
 pub mod control;
 pub mod delegate;
+pub mod handoff;
 pub mod lead;
 pub mod outline;
 pub mod tester_turn;

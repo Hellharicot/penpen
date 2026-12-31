@@ -12,16 +12,17 @@ use crate::infra::harness::board::backlog::{
     Deliverable, all_deliverables_finished, has_pending_plan_deliverables, load_backlog,
     load_deliverables, next_deliverable, waiting_tasks,
 };
-use crate::infra::harness::board::folders::execution_file;
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::run::DeliverableStatus;
-use crate::infra::harness::sandbox::oracle::run_acceptance_command;
 use crate::infra::harness::workspace::git::head_commit;
 use crate::infra::harness::workspace::project::project_harness_dir;
+use crate::infra::tools::lsp::ServersGuard;
 
 use anyhow::{Result, bail};
 use tokio::task::spawn_blocking;
 
+use super::acceptance::check_acceptance;
+use super::closing::{self, defers_closing, should_review_deliverable, summarize_deliverable};
 use super::escalation::Next;
 use super::escalation::ask_user_acceptance;
 use super::escalation::choose_route;
@@ -32,7 +33,6 @@ use super::review::correct_defects;
 use super::review::review_deliverable;
 use super::review::start_review;
 use super::task::run_tasks;
-use super::turn::run_pilot_turn;
 use std::path::Path;
 
 async fn run_single_deliverable(
@@ -81,6 +81,8 @@ async fn run_single_deliverable(
             }
             DeliverableStatus::Built => {
                 if should_review_deliverable(config, dir)? {
+                    // The plan may have grown since it was built.
+                    closing::close_deferred(config, dir, abort_signal).await?;
                     start_review(config, dir, id).await?
                 } else {
                     finish_deliverable_without_review(config, dir, id)?
@@ -133,6 +135,8 @@ pub async fn run_deliverables(
     mut route: Option<Route>,
 ) -> Result<bool> {
     crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");
+    // Or each PenTrace would start them again, and wait for the project to be indexed.
+    let _servers = ServersGuard::acquire();
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;
@@ -160,24 +164,6 @@ pub async fn run_deliverables(
         show!("  {task} waits for {}", waits.join(", "));
     }
     Ok(false)
-}
-
-/// Whether a built deliverable should go through a per-deliverable review.
-/// Skipped when `review_deliverables = false`, OR when there is only a single deliverable in the
-/// backlog (and Plan is no longer adding more) and the global review will run instead.
-fn should_review_deliverable(config: &AppContext, dir: &Path) -> Result<bool> {
-    let harness = config.settings.harness.read();
-    if !harness.review_deliverables {
-        return Ok(false);
-    }
-    let planning_more = crate::infra::harness::runtime::plan::is_running()
-        || has_pending_plan_deliverables(dir)?
-        || crate::infra::harness::board::increments::current(dir)?.is_some_and(|inc| !inc.planned);
-    Ok(
-        !(!planning_more
-            && harness.effective_review_global()
-            && load_deliverables(dir)?.len() == 1),
-    )
 }
 
 /// Merges what `penpen` has into the branch of the user, once the deliverable is finished
@@ -265,13 +251,8 @@ async fn build_deliverable(
                 Acceptance::Stopped => return Ok(false),
             }
         }
-        let project = std::env::current_dir()?;
-        let signal = Some(abort_signal.clone());
         about(id);
-        let result = {
-            let _worktree = crate::infra::harness::board::lock::WORKTREE.write().await;
-            run_acceptance_command(&config.settings, &project, &deliverable, signal).await?
-        };
+        let result = check_acceptance(config, &deliverable, abort_signal).await?;
         let command = deliverable.acceptance_command();
         let exit = result["exit_code"].to_string();
         note(
@@ -280,9 +261,13 @@ async fn build_deliverable(
             &format!("`{command}` exit {exit}"),
         );
         if result["exit_code"] == 0 {
-            super::tag::tag_deliverable(config, dir, &deliverable, abort_signal).await?;
-            super::trim::trim_deliverable(config, dir, &deliverable, abort_signal).await?;
-            summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
+            if defers_closing(config, dir)? {
+                closing::defer(dir, id)?;
+            } else {
+                super::tag::tag_deliverable(config, dir, &deliverable, abort_signal).await?;
+                super::trim::trim_deliverable(config, dir, &deliverable, abort_signal).await?;
+                summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
+            }
             finish_deliverable(dir, id, false)?;
             note(
                 config,
@@ -386,106 +371,4 @@ fn finish_deliverable(dir: &Path, id: &str, accepted: bool) -> Result<()> {
     run::finish_deliverable(dir, id, accepted, &head_commit())?;
     attempts::forget_task(id);
     Ok(())
-}
-
-/// The lead writes, for the review, what happened on the deliverable. It is still building:
-/// `outcome` is how it ends.
-async fn summarize_deliverable(
-    config: &AppContext,
-    dir: &Path,
-    subject: &lead::Subject,
-    accepted: bool,
-    abort_signal: &AbortSignal,
-) -> Result<()> {
-    let id = &subject.id;
-    let file = execution_file(id);
-    if dir.join(&file).exists() {
-        return Ok(());
-    }
-    let base = run::deliverable_run(dir, id)?.base;
-    let commits = commits_since(&base);
-    let max_chars = config.settings.tools.read().max_tool_output_chars;
-    let request = lead::build_summary_request(dir, id, &commits, max_chars)?;
-    say!(Next, "PenBuild sums up {id}");
-    // Interrupted, it may still have written it.
-    let signal = abort_signal.clone();
-    run_pilot_turn(config, signal, "PenBuild", Some(subject), &request, false).await?;
-    if dir.join(&file).exists() {
-        note(config, "summary_written", &file);
-        return Ok(());
-    }
-    note(config, "summary_plain", "the lead wrote none");
-    say!(
-        Warning,
-        "PenBuild wrote no summary: `{file}` only has the facts."
-    );
-    let plain = lead::plain_summary(dir, id, accepted, &commits)?;
-    crate::infra::harness::agents::control::finish_execution(dir, &plain).map(|_| ())
-}
-
-/// The subjects of the commits after `base`, oldest first.
-fn commits_since(base: &str) -> Vec<String> {
-    if base.is_empty() {
-        return vec![];
-    }
-    let range = format!("{base}..HEAD");
-    match crate::infra::sys::git(&["log", "--reverse", "--no-merges", "--format=%s", &range]) {
-        Ok((true, out, _)) => out.lines().map(String::from).collect(),
-        _ => vec![],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-
-    fn tmp_bb(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "penpen-repl-{tag}-{}-{}",
-            std::process::id(),
-            crate::base::timestamp()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    #[test]
-    fn single_deliverable_skips_deliverable_review_when_global_review_runs() {
-        use super::should_review_deliverable;
-        use crate::domain::config::settings::MergeAfter;
-        use crate::infra::chat::AppContext;
-        use crate::infra::harness::board::backlog::{Deliverable, save_deliverables};
-
-        let dir = tmp_bb("single-deliv-review");
-        let make = |id: &str| Deliverable {
-            id: id.into(),
-            title: id.into(),
-            ..Default::default()
-        };
-        let config = AppContext::default();
-
-        // Single deliverable + both reviews on -> skip per-deliverable review (global runs instead).
-        save_deliverables(&dir, &[make("D-1")]).unwrap();
-        assert!(!should_review_deliverable(&config, &dir).unwrap());
-
-        // Single deliverable + global review off -> per-deliverable review runs.
-        config.settings.harness.write().review_global = false;
-        assert!(should_review_deliverable(&config, &dir).unwrap());
-
-        // Single deliverable + merge_after: deliverable (no global review) -> per-deliverable review runs.
-        config.settings.harness.write().review_global = true;
-        config.settings.harness.write().merge_after = MergeAfter::Deliverable;
-        assert!(should_review_deliverable(&config, &dir).unwrap());
-
-        // Two deliverables + both reviews on -> per-deliverable review runs.
-        config.settings.harness.write().merge_after = MergeAfter::Feature;
-        save_deliverables(&dir, &[make("D-1"), make("D-2")]).unwrap();
-        assert!(should_review_deliverable(&config, &dir).unwrap());
-
-        // review_deliverables: false -> never runs per-deliverable review.
-        config.settings.harness.write().review_deliverables = false;
-        assert!(!should_review_deliverable(&config, &dir).unwrap());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

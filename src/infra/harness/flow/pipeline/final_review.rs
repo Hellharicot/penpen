@@ -8,6 +8,7 @@ use crate::base::AbortSignal;
 use crate::base::icons::{COMMENT, NEXT, READ};
 use crate::domain::ui_port::{choose, edit_text, say, show};
 use crate::infra::chat::AppContext;
+use crate::infra::harness::board::backlog::load_deliverables;
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::state::Verdict;
 use crate::infra::harness::flow::close::current_review_verdict;
@@ -106,9 +107,60 @@ async fn ask_fix_defects(
     Ok(make)
 }
 
+/// The commit that the last final review judged, when it asked for changes and the branch goes
+/// on from there.
+fn reviewed_before(dir: &Path) -> Result<Option<String>> {
+    let commit = run::final_reviewed(dir)?;
+    if commit.is_empty() || run::final_rejections(dir)? == 0 {
+        return Ok(None);
+    }
+    Ok(is_ancestor(&commit, "HEAD").then_some(commit))
+}
+
+fn is_ancestor(commit: &str, of: &str) -> bool {
+    let args = ["merge-base", "--is-ancestor", commit, of];
+    matches!(crate::infra::sys::git(&args), Ok((true, ..)))
+}
+
+/// What the reviewer is asked once its last review was answered: the changes since, and what
+/// they can have broken.
+fn describe_later_round(dir: &Path, base: &str) -> Result<String> {
+    let runs = run::load_deliverable_runs(dir)?;
+    let mut built = load_deliverables(dir)?;
+    built.retain(|d| {
+        let run = runs.get(&d.id);
+        run.is_some_and(|v| v.status.is_finished() && is_ancestor(base, &v.base))
+    });
+    let built: String = built
+        .iter()
+        .map(|d| {
+            format!(
+                "\n### {}: {}\n\nCovers {}.\n\n{}\n",
+                d.id,
+                d.title,
+                d.covers.join(", "),
+                d.description.trim()
+            )
+        })
+        .collect();
+    Ok(format!(
+        "This is a new round of the final review. Your last review judged the branch at commit \
+         `{base}`, and asked for changes. Review what changed since: `get_git_diff` now gives \
+         these changes only.\n\n\
+         1. For each defect below, check that it is fixed on every path its rule covers.\n\
+         2. From the changes, find the objectives whose code they touch, and check those that \
+         the changes can have broken.\n\
+         3. Run the whole test suite of the project once, with `run_oracle`. It stands for the \
+         rest of the branch.\n\n\
+         The other objectives keep the verdict of your last review (`read_review`): copy it, and \
+         do not have them tested again. Then write the review with `write_review`, and give the \
+         verdict with `finish_review`.\n\n## Built since your last review\n{built}"
+    ))
+}
+
 /// The final review of the whole branch, in the build: its questions wait for `:answer`.
 /// Returns whether it gave its verdict.
-pub(super) async fn final_review(
+pub async fn final_review(
     config: &AppContext,
     dir: &Path,
     abort_signal: &AbortSignal,
@@ -137,7 +189,12 @@ pub(super) async fn final_review(
     about("");
     note(config, "final_review_start", "");
     say!(Next, "PenCare reviews the whole branch");
-    let mut message = crate::infra::harness::flow::phases::phase_kickoff("review").to_string();
+    let since = reviewed_before(dir)?;
+    run::set_final_review_base(dir, since.as_deref().unwrap_or_default())?;
+    let mut message = match &since {
+        Some(base) => describe_later_round(dir, base)?,
+        None => crate::infra::harness::flow::phases::phase_kickoff("review").to_string(),
+    };
     if crate::infra::harness::board::increments::current(dir)?.is_some_and(|v| !v.planned) {
         message += " A newer increment is being designed meanwhile: review what was built.";
     }
@@ -149,6 +206,7 @@ pub(super) async fn final_review(
             bail!("interrupted (CTRL+C)");
         };
         if final_review_settled(dir)? {
+            crate::infra::harness::agents::tester_turn::forget_waiting();
             return Ok(true);
         }
         let question = format!(

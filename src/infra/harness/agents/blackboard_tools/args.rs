@@ -70,7 +70,9 @@ pub(crate) fn ensure_lead_deliverable_scope(
     deliverable_id: &str,
 ) -> Result<()> {
     if role == Some("PenBuild")
-        && let Some(active) = crate::infra::harness::board::run::building_deliverable(dir)?
+        && let Some(active) = crate::infra::harness::agents::control::summarized_deliverable().or(
+            crate::infra::harness::board::run::building_deliverable(dir)?,
+        )
         && deliverable_id != active
     {
         bail!("Deliverable `{deliverable_id}` is outside the current deliverable `{active}`");

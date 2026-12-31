@@ -12,4 +12,4 @@ pub use self::discovery::{
     CODE_TOOLS, describe_code_tools, has_configured_language_servers, is_code_tool,
 };
 pub use self::server::real_path;
-pub use self::tools::{ServersGuard, eval_code_tool, prepare_rename};
+pub use self::tools::{ServersGuard, eval_code_tool, locate_symbols, prepare_rename};

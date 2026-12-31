@@ -16,7 +16,7 @@ pub use self::phases::{
 };
 pub use self::phases::{
     architecture_approved, architecture_approved_for_deliverable, architecture_approved_for_task,
-    finish_execution,
+    finish_execution, summarized_deliverable, summarizing,
 };
 pub use self::review::settle_final_defects;
 #[cfg(test)]

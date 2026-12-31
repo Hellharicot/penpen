@@ -88,6 +88,7 @@ max_output_chars = 8
 keep_last_turns = 3
 read_commands = ["jq"]
 test_commands = ["cargo test"]
+check_commands = { rs = "cargo check" }
 read_dotfiles = true
 oracle_timeout_secs = 7
 max_command_length = 9
@@ -167,6 +168,7 @@ languages = { rs = "rust" }
     let code = settings.harness.read();
     assert_eq!(code.read_commands, ["jq"]);
     assert_eq!(code.test_commands, ["cargo test"]);
+    assert_eq!(code.check_commands["rs"], "cargo check");
     assert!(code.read_dotfiles);
     assert_eq!((code.oracle_timeout_secs, code.max_command_length), (7, 9));
     assert_eq!(code.language_servers[0].command, "rust-analyzer");

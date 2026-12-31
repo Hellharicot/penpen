@@ -3,12 +3,12 @@
 use crate::base::AbortSignal;
 use crate::domain::config::settings::Settings;
 use crate::domain::harness::scope::is_always_in_scope;
+use crate::infra::harness::agents::handoff::parse_handoff;
 use crate::infra::harness::board::attempts;
 use crate::infra::harness::board::backlog::{
     BacklogTask, build_task_context, mark_task_done, read_task,
 };
-use crate::infra::harness::board::run::Outline;
-use crate::infra::harness::board::run::save_outline;
+use crate::infra::harness::board::run::{CodeSpan, Outline, save_outline};
 use crate::infra::harness::sandbox::oracle::run_success_command;
 use crate::infra::harness::workspace::git::head_commit;
 use crate::infra::sys::{git, git_in_folder};
@@ -72,10 +72,11 @@ fn hash_worktree_file(project: &Path, rel: &str) -> String {
 fn snapshot_blobs(
     project: &Path,
     files: &BTreeSet<String>,
+    handoff: &[CodeSpan],
     body: &str,
 ) -> BTreeMap<String, String> {
     let mut blobs = BTreeMap::new();
-    for file in files {
+    for file in files.iter().chain(handoff.iter().map(|v| &v.file)) {
         blobs.insert(file.clone(), hash_worktree_file(project, file));
     }
     for file in body
@@ -165,10 +166,12 @@ pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Resu
     if already_done && !files.is_empty() {
         bail!("With `already_done`, there is no file to change: leave `files` empty");
     }
-    let blobs = snapshot_blobs(project, &files, body);
+    let handoff = parse_handoff(project, arguments)?;
+    let blobs = snapshot_blobs(project, &files, &handoff, body);
     let outline = Outline {
         files: files.into_iter().collect(),
         body: body.to_string(),
+        handoff,
         already_done,
         commit: head_commit(),
         blobs,

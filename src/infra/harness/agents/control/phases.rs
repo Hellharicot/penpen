@@ -213,14 +213,30 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     Ok(Vec::new())
 }
 
-/// Written by the lead once the deliverable that is building has passed its acceptance,
-/// or the user accepted it. Returns the file it went to.
+tokio::task_local! {
+    static SUMMARIZED: String;
+}
+
+/// Runs `turn`, in which the lead sums up the deliverable `id`, maybe once others are built.
+pub async fn summarizing<F: std::future::Future>(id: &str, turn: F) -> F::Output {
+    SUMMARIZED.scope(id.to_string(), turn).await
+}
+
+/// The deliverable currently being summed up inside [`summarizing`], if any.
+pub fn summarized_deliverable() -> Option<String> {
+    SUMMARIZED.try_with(Clone::clone).ok()
+}
+
+/// Written by the lead once the deliverable, by default the one that is building, has passed
+/// its acceptance, or the user accepted it. Returns the file it went to.
 pub fn finish_execution(dir: &Path, summary: &str) -> Result<String> {
     if summary.trim().is_empty() {
         bail!("`summary` is empty: write the summary of the deliverable, for the reviewer");
     }
-    let Some(id) = crate::infra::harness::board::run::building_deliverable(dir)? else {
-        bail!("`finish_execution` rejected: no deliverable is being built");
+    let id = match summarized_deliverable() {
+        Some(id) => id,
+        None => crate::infra::harness::board::run::building_deliverable(dir)?
+            .context("`finish_execution` rejected: no deliverable is being built")?,
     };
     let tasks = crate::infra::harness::board::backlog::load_backlog(dir)?;
     let pending: Vec<&str> = tasks

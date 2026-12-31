@@ -609,6 +609,7 @@ fn the_tester_works_in_its_copy() {
         config.settings.harness.write().test_commands = vec!["sh -c".into()];
         crate::infra::harness::workspace::project::keep_out_of_git(dir).unwrap();
         let turn = crate::infra::harness::agents::tester_turn::TesterTurn::start(&config).unwrap();
+        let config = turn.context();
         dev_state_mut(&mut config.conversation.write()).pilot = Some("PenTest".to_string());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let run = |tool: &str, arguments: Value| {
@@ -818,6 +819,7 @@ fn what_makes_a_task_easier_to_finish_needs_approval() {
         crate::infra::harness::board::run::Outline {
             files: vec!["src/lib.rs".into()],
             body: "plan".into(),
+            handoff: vec![],
             already_done: false,
             commit: "abc".into(),
             blobs: Default::default(),
@@ -875,7 +877,7 @@ fn all_51_harness_tools_are_dispatched_internally() {
             || crate::infra::harness::agents::delegate::is_delegate_tool(name)
             || is_edit_tool(name)
             || crate::infra::tools::lsp::is_code_tool(name)
-            || ["web_search", "web_fetch"].contains(&name);
+            || ["web_search", "web_fetch", "run_check"].contains(&name);
         assert!(internal, "harness tool `{name}` not dispatched internally");
     }
 }

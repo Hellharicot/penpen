@@ -5,22 +5,21 @@ use serde_json::Value;
 
 use super::journal::note;
 use super::tag_objectives::{TagObjectives, deliverable_objectives};
-use super::trim::{
-    DiffEntry, SubjectGuard, diff_status_since, git_show_at, inline_test_files_since,
-};
+use super::trim::{DiffEntry, diff_status_between, git_show_at, inline_test_files_between};
 use crate::base::AbortSignal;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::delegate::run_subagent_session_with_abort;
 use crate::infra::harness::board::backlog::Deliverable;
 use crate::infra::harness::board::run::{self, ReportedTest, TestChange, TestFlag, TestKind};
+use crate::infra::harness::logs::activity::with_subject;
 use crate::infra::harness::sandbox::test_scope::{is_test_file, isolate_inline_tests};
 use crate::infra::sys::git::git;
 
 const MAX_TAG_TEST_DIFF_CHARS: usize = 36_000;
 const MAX_TAG_PROD_DIFF_CHARS: usize = 12_000;
 
-fn git_diff_entry(base: &str, entry: &DiffEntry) -> Option<String> {
-    let range = format!("{base}..HEAD");
+fn git_diff_entry(base: &str, head: &str, entry: &DiffEntry) -> Option<String> {
+    let range = format!("{base}..{head}");
     let mut args = vec!["--literal-pathspecs", "diff", "-M", range.as_str(), "--"];
     if let Some(old_path) = entry.old_path.as_deref() {
         args.push(old_path);
@@ -32,11 +31,11 @@ fn git_diff_entry(base: &str, entry: &DiffEntry) -> Option<String> {
     }
 }
 
-fn git_diff_stat(base: &str, entries: &[&DiffEntry]) -> String {
+fn git_diff_stat(base: &str, head: &str, entries: &[&DiffEntry]) -> String {
     if entries.is_empty() {
         return String::new();
     }
-    let range = format!("{base}..HEAD");
+    let range = format!("{base}..{head}");
     let mut args = vec![
         "--literal-pathspecs",
         "diff",
@@ -255,7 +254,7 @@ fn parse_test_flags(raw: Option<&Value>) -> Result<Vec<TestFlag>> {
 
 pub(super) fn build_tag_prompt(
     deliverable: &Deliverable,
-    base: &str,
+    range: &str,
     objectives: &TagObjectives,
     prod_stat: &str,
     prod_diff: &str,
@@ -264,7 +263,7 @@ pub(super) fn build_tag_prompt(
 ) -> String {
     let mut lines = vec![
         format!("Deliverable: {} — {}", deliverable.id, deliverable.title),
-        format!("Diff range: `{base}..HEAD`"),
+        format!("Diff range: `{range}`"),
         String::new(),
         "Objectives covered by this deliverable:".to_string(),
     ];
@@ -326,11 +325,15 @@ struct TagDiffInputs {
     test_diff: String,
 }
 
-fn collect_tag_diff_inputs(base: &str, id: &str) -> std::result::Result<TagDiffInputs, String> {
-    let Some(entries) = diff_status_since(base) else {
+fn collect_tag_diff_inputs(
+    base: &str,
+    head: &str,
+    id: &str,
+) -> std::result::Result<TagDiffInputs, String> {
+    let Some(entries) = diff_status_between(base, head) else {
         return Err(format!("{id}: could not diff against {base}"));
     };
-    let inline_entries = inline_test_files_since(base, &entries);
+    let inline_entries = inline_test_files_between(base, head, &entries);
     let inline_paths: std::collections::BTreeSet<&str> =
         inline_entries.iter().map(|e| e.path.as_str()).collect();
 
@@ -347,17 +350,17 @@ fn collect_tag_diff_inputs(base: &str, id: &str) -> std::result::Result<TagDiffI
     let mut test_diffs: Vec<(String, String)> = entries
         .iter()
         .filter(|e| !e.deleted && is_test_file(&e.path))
-        .filter_map(|e| git_diff_entry(base, e).map(|d| (e.path.clone(), d)))
+        .filter_map(|e| git_diff_entry(base, head, e).map(|d| (e.path.clone(), d)))
         .collect();
     let mut prod_diffs: Vec<(String, String)> = entries
         .iter()
         .filter(|e| !is_test_file(&e.path) && !inline_paths.contains(e.path.as_str()))
-        .filter_map(|e| git_diff_entry(base, e).map(|d| (e.path.clone(), d)))
+        .filter_map(|e| git_diff_entry(base, head, e).map(|d| (e.path.clone(), d)))
         .collect();
 
     for entry in &inline_entries {
         let before = git_show_at(base, entry.base_path()).unwrap_or_default();
-        let after = git_show_at("HEAD", &entry.path).unwrap_or_default();
+        let after = git_show_at(head, &entry.path).unwrap_or_default();
         if let (Some((b_prod, b_test)), Some((a_prod, a_test))) = (
             isolate_inline_tests(&entry.path, &before),
             isolate_inline_tests(&entry.path, &after),
@@ -377,7 +380,7 @@ fn collect_tag_diff_inputs(base: &str, id: &str) -> std::result::Result<TagDiffI
     }
     let prod_stat_entries: Vec<&DiffEntry> =
         entries.iter().filter(|e| !is_test_file(&e.path)).collect();
-    let prod_stat = git_diff_stat(base, &prod_stat_entries);
+    let prod_stat = git_diff_stat(base, head, &prod_stat_entries);
     let prod_diff = format_per_file_diffs(&prod_diffs, MAX_TAG_PROD_DIFF_CHARS);
     Ok(TagDiffInputs {
         prod_stat,
@@ -417,15 +420,29 @@ pub(super) async fn tag_deliverable(
     deliverable: &Deliverable,
     abort_signal: &AbortSignal,
 ) -> Result<()> {
+    let subject = format!("{}/tag", deliverable.id);
+    with_subject(subject, tag(config, dir, deliverable, abort_signal)).await
+}
+
+async fn tag(
+    config: &AppContext,
+    dir: &Path,
+    deliverable: &Deliverable,
+    abort_signal: &AbortSignal,
+) -> Result<()> {
     let id = &deliverable.id;
-    let base = run::deliverable_run(dir, id)
-        .map(|r| r.base)
-        .unwrap_or_default();
+    let run = run::deliverable_run(dir, id).unwrap_or_default();
+    let base = run.base;
+    // Once built, what comes after it is not its own.
+    let head = match run.closing {
+        true => run.head,
+        false => "HEAD".to_string(),
+    };
     if base.is_empty() {
         note(config, "tag_skipped", &format!("{id}: no base commit"));
         return Ok(());
     }
-    let inputs = match collect_tag_diff_inputs(&base, id) {
+    let inputs = match collect_tag_diff_inputs(&base, &head, id) {
         Ok(inputs) => inputs,
         Err(reason) => {
             let _ = save_tags(dir, id, Vec::new());
@@ -435,10 +452,9 @@ pub(super) async fn tag_deliverable(
     };
     let objectives = deliverable_objectives(dir, deliverable);
 
-    let _subject_guard = SubjectGuard::set(&format!("{id}/tag"));
     let prompt = build_tag_prompt(
         deliverable,
-        &base,
+        &format!("{base}..{head}"),
         &objectives,
         &inputs.prod_stat,
         &inputs.prod_diff,
@@ -618,7 +634,7 @@ mod tests {
         };
         let prompt = build_tag_prompt(
             &d,
-            "abc123",
+            "abc123..HEAD",
             &TagObjectives {
                 covered: vec![("OBJ-2".into(), "Hide cursor in chat focus".into())],
                 others: vec![("OBJ-8".into(), "Emacs Ctrl+K is unchanged".into())],

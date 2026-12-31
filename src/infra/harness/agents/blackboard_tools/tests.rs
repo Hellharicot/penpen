@@ -790,6 +790,103 @@ fn lead_reads_only_current_deliverable_not_full_backlog() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn read_deliverable_uses_summarized_scope_when_closing() {
+    use crate::infra::harness::board::backlog::{
+        Deliverable, PlannedTask, add_deliverable, add_task,
+    };
+    let dir = temp_harness_dir("read-deliverable-summarized");
+    write_blackboard_file(
+        &crate::infra::harness::runtime::actor::capture(),
+        &dir,
+        "architecture.md",
+        "status: APPROVED",
+        "# Arch\n",
+    )
+    .unwrap();
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let d1 = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            title: "First".into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "cargo test first".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let d2 = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            title: "Second".into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "cargo test second".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let t1 = add_task(
+        &actor,
+        &dir,
+        &d1,
+        PlannedTask {
+            title: "Task one".into(),
+            oracle: "true".into(),
+            covers: vec!["OBJ-1".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let t2 = add_task(
+        &actor,
+        &dir,
+        &d2,
+        PlannedTask {
+            title: "Task two".into(),
+            oracle: "true".into(),
+            covers: vec!["OBJ-1".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Outside `summarizing`, no deliverable is building.
+    let err = eval_blackboard_tool_in_with_role(&dir, "read_deliverable", &json!({}), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("No deliverable is currently building"),
+        "{err}"
+    );
+
+    crate::infra::harness::agents::control::summarizing(&d2, async {
+        let out = eval_blackboard_tool_in_with_role(
+            &dir,
+            "read_deliverable",
+            &json!({}),
+            Some("PenBuild"),
+        )
+        .unwrap();
+        assert_eq!(out["deliverable"], d2);
+        assert!(out["status"].get(&t2).is_some());
+        assert!(out["status"].get(&t1).is_none());
+        let err = eval_blackboard_tool_in_with_role(
+            &dir,
+            "read_task",
+            &json!({"task_id": t1}),
+            Some("PenBuild"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&d2) && err.contains(&d1), "{err}");
+    })
+    .await;
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn update_task_rejects_unknown_keys_and_reports_changed_fields() {
     use crate::infra::harness::board::backlog::{

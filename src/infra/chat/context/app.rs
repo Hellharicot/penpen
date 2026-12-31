@@ -26,6 +26,8 @@ pub enum ParallelGroup {
     Read,
     /// Concurrent `ask_pensearch` delegations sharing the provider rate-limit gate.
     Search,
+    /// Concurrent `ask_pentest` delegations, each in its own copy of the branch.
+    Test,
 }
 
 /// Tools implemented in Rust by a module above `chat`. The entry point plugs an

@@ -84,8 +84,11 @@ pub(super) fn maybe_increment_template_response(
 }
 
 pub(super) fn eval_read_deliverable_in(dir: &std::path::Path) -> Result<Value> {
-    let id = crate::infra::harness::board::run::building_deliverable(dir)?
-        .ok_or_else(|| anyhow::anyhow!("No deliverable is currently building"))?;
+    let id = match crate::infra::harness::agents::control::summarized_deliverable() {
+        Some(id) => id,
+        None => crate::infra::harness::board::run::building_deliverable(dir)?
+            .ok_or_else(|| anyhow::anyhow!("No deliverable is currently building"))?,
+    };
     let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
     let deliverable = deliverables
         .into_iter()

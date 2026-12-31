@@ -76,7 +76,7 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 63] = [
+pub const HARNESS_TOOLS: [&str; 64] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -123,6 +123,7 @@ pub const HARNESS_TOOLS: [&str; 63] = [
     "run_read",
     "run_write",
     "run_oracle",
+    "run_check",
     "edit_file",
     "write_file",
     "move_file",
@@ -188,6 +189,7 @@ harness_asset!(TOOL_READ_INCREMENT, "tools/read_increment.toml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.toml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.toml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.toml");
+harness_asset!(TOOL_RUN_CHECK, "tools/run_check.toml");
 harness_asset!(TOOL_EDIT_FILE, "tools/edit_file.toml");
 harness_asset!(TOOL_WRITE_FILE, "tools/write_file.toml");
 harness_asset!(TOOL_MOVE_FILE, "tools/move_file.toml");
@@ -254,6 +256,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "run_read" => Some(TOOL_RUN_READ),
         "run_write" => Some(TOOL_RUN_WRITE),
         "run_oracle" => Some(TOOL_RUN_ORACLE),
+        "run_check" => Some(TOOL_RUN_CHECK),
         "edit_file" => Some(TOOL_EDIT_FILE),
         "write_file" => Some(TOOL_WRITE_FILE),
         "move_file" => Some(TOOL_MOVE_FILE),
@@ -403,6 +406,7 @@ const DEV_TOOLS: &[&str] = &[
     "move_file",
     "delete_file",
     "rename_symbol",
+    "run_check",
     "report_task",
 ];
 
@@ -437,6 +441,7 @@ const TESTER_TOOLS: &[&str] = &[
     "run_read",
     "edit_file",
     "write_file",
+    "run_check",
     "run_oracle",
     "request_info",
 ];
@@ -642,6 +647,8 @@ mod tests {
                 "run_oracle",
                 &["PenCheck", "PenTest", "PenFix", "PenCare", "PenTrim"],
             ),
+            // Only whether the code compiles: the harness runs the tests.
+            ("run_check", &["PenDev", "PenTest"]),
             ("get_git_diff", &["PenCare", "PenFix"]),
             ("web_search", &["PenSearch"]),
             ("web_fetch", &["PenSearch"]),

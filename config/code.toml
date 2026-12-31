@@ -18,6 +18,7 @@ commit_mascot = true                      # Signed by the penguin
 
 # ── Speed ────────────────────────────────────────────────
 max_parallel_searches = 3
+max_parallel_tests = 3                    # In a review. Each one keeps a build of your project on disk
 max_parallel_reads = 8
 async_oracle = false                      # Check each commit in the background
 

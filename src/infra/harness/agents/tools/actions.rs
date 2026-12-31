@@ -414,6 +414,10 @@ fn record_shell_copy_output(
     Ok(())
 }
 
+/// Serializes compile checks and oracle runs across concurrent `PenTest` copies so parallel
+/// test authoring never spawns multiple `rustc`/test suites at once.
+pub(super) static TESTER_BUILD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(super) async fn eval_shell_command(
     context: &AppContext,
     call: &ToolCall,
@@ -482,6 +486,11 @@ pub(super) async fn eval_shell_command(
             Some(_) => Job::unattended(line, cwd),
             None => Job::Approved { line, cwd, env },
         },
+    };
+    let _tester_build_guard = if copy.is_some() && call.name == "run_oracle" {
+        Some(TESTER_BUILD_LOCK.lock().await)
+    } else {
+        None
     };
     let result = match call.name.as_str() {
         "run_oracle" => run_checking_command(settings, job, timeout_secs, abort_signal).await,

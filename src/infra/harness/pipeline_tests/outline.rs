@@ -60,8 +60,14 @@ struct Step {
 
 fn outline(task_id: &str, files: &[&str], body: &str) -> Option<(&'static str, Value)> {
     let already_done = files.is_empty();
-    let arguments =
-        json!({"task_id": task_id, "files": files, "body": body, "already_done": already_done});
+    let handoff: Vec<Value> = files
+        .iter()
+        .map(|v| json!({"file": v, "lines": "1"}))
+        .collect();
+    let arguments = json!({
+        "task_id": task_id, "files": files, "handoff": handoff, "body": body,
+        "already_done": already_done,
+    });
     Some(("write_outline", arguments))
 }
 
@@ -72,6 +78,10 @@ fn done(task_id: &str) -> Option<(&'static str, Value)> {
     Some(("report_task", arguments))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "test scenario kept intact for readability"
+)]
 fn script() -> Vec<Step> {
     let step = |agent, sees, writes, call| Step {
         agent,
@@ -86,7 +96,13 @@ fn script() -> Vec<Step> {
     vec![
         // The outline misses a file, then is completed. Nobody looks for a cause.
         step("PenTrace", "T-1", &[], outline("T-1", &["a.txt"], "first")),
-        step("PenDev", "first", &[], Some(("report_task", missing))),
+        // The developer starts from the code itself.
+        step(
+            "PenDev",
+            "## Code to start from\n\nAs it is now in the project.\n\n`a.txt:1-1`\n\n```\nold\n```",
+            &[],
+            Some(("report_task", missing)),
+        ),
         step("PenDev", "outline is completed", &[], None),
         step(
             "PenTrace",
@@ -124,7 +140,15 @@ fn script() -> Vec<Step> {
             &[],
             outline("T-3", &["b.txt"], "right"),
         ),
-        step("PenDev", "right", &[("b.txt", "later")], done("T-3")),
+        // Nothing is committed while the code check fails.
+        step("PenDev", "right", &[("b.txt", "later broken")], done("T-3")),
+        step(
+            "PenDev",
+            "nothing is committed: `git grep -qv broken b.txt` fails",
+            &[("b.txt", "later")],
+            Some(("run_check", json!({}))),
+        ),
+        step("PenDev", r#""status":"passed""#, &[], done("T-3")),
         step("PenDev", "committed", &[], None),
         // Built, the deliverable is reviewed at once, with the evidence of the tester.
         step(
@@ -180,6 +204,37 @@ fn script() -> Vec<Step> {
     ]
 }
 
+/// `PenTrace` first looks at a file with a language server, in the sessions of two tasks.
+#[cfg(unix)]
+fn look_with_a_server(steps: &mut Vec<Step>) {
+    for task in ["T-1", "T-3"] {
+        let is_first = |v: &Step| v.agent == "PenTrace" && v.sees == task;
+        let index = steps.iter().position(is_first).unwrap();
+        steps[index].sees = "a.txt (1 lines)";
+        let look = Step {
+            agent: "PenTrace",
+            sees: task,
+            writes: &[],
+            call: Some(("outline_file", json!({"file": "a.txt"}))),
+        };
+        steps.insert(index, look);
+    }
+}
+
+/// It notes each of its starts in `starts`, next to the project.
+#[cfg(unix)]
+fn list_a_server(config: &AppContext) {
+    let server = include_str!("../../tools/lsp/fake_server.py");
+    let note = "open('../starts', 'a').write('x')\n";
+    fs::write("../server.py", format!("{note}{server}")).unwrap();
+    config.settings.harness.write().language_servers =
+        vec![crate::domain::config::settings::LanguageServerConfig {
+            command: "python3 ../server.py".into(),
+            languages: [("txt".to_string(), "python".to_string())].into(),
+            initialization_options: json!({"indexing_secs": 0.0, "has_calls": true}),
+        }];
+}
+
 #[tokio::test]
 #[ignore = "run by the test above"]
 async fn in_its_own_process() {
@@ -227,7 +282,11 @@ async fn in_its_own_process() {
     .unwrap();
 
     let problems = Arc::new(Mutex::new(vec![]));
-    let steps_left = Arc::new(Mutex::new(script()));
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only changed on Unix"))]
+    let mut steps = script();
+    #[cfg(unix)]
+    look_with_a_server(&mut steps);
+    let steps_left = Arc::new(Mutex::new(steps));
     let url = serve(steps_left.clone(), problems.clone());
     let config =
         AppContext::default().with_native_tools(Arc::new(HarnessTools::with_release_hook(
@@ -235,6 +294,8 @@ async fn in_its_own_process() {
         )));
     config.conversation.write().client_runtime = Arc::new(crate::infra::client::InfraClientRuntime);
     config.settings.harness.write().test_commands = vec!["git grep".into()];
+    config.settings.harness.write().check_commands =
+        [("txt".to_string(), "git grep -qv broken b.txt".to_string())].into();
     // There is no one to ask; disable global review for `run_deliverables` so the single
     // deliverable exercises its per-deliverable review, then re-enable before `check_approval`.
     config.settings.harness.write().ask_before = AskBefore::Merge;
@@ -246,7 +307,15 @@ async fn in_its_own_process() {
     .unwrap();
     config.conversation.write().code_model = Some("fake:model".into());
 
+    #[cfg(unix)]
+    list_a_server(&config);
     let result = run_deliverables(&config, create_abort_signal(), None).await;
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_to_string("../starts").unwrap(),
+        "x",
+        "the language server starts once for the build, not once for each agent"
+    );
     let found = problems.lock().unwrap().clone();
     assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(result.unwrap() && all_tasks_done(&dir).unwrap());

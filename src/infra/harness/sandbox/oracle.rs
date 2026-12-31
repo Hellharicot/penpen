@@ -116,6 +116,26 @@ pub async fn run_acceptance_command(
     }
 }
 
+/// As `run_acceptance_command`, in a copy of the branch, with its `env`. `None` if only the
+/// user can allow the command.
+pub async fn run_acceptance_in_copy(
+    settings: &Settings,
+    copy: &Path,
+    env: Vec<(String, String)>,
+    deliverable: &Deliverable,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let line = deliverable.acceptance_command();
+    let decision = decide(&settings.harness.read(), copy, "run_oracle", line);
+    let Decision::Run(mut plan) = decision else {
+        return Ok(None);
+    };
+    plan.env = env;
+    let what = format!("{} as a whole", deliverable.id);
+    let result = run_check(settings, &what, line, plan, abort_signal).await?;
+    Ok(Some(result))
+}
+
 async fn run_check(
     settings: &Settings,
     what: &str,
@@ -170,9 +190,9 @@ pub fn eval_git_diff(
     get_git_diff_in(&cwd, file, &base, from_line, max_chars)
 }
 
-/// `HEAD` while tasks are running; the base branch for the final review.
-/// During the review of a deliverable, what changed since it started. During the final
-/// review, what changed since the base branch.
+/// `HEAD` while tasks are running. During the review of a deliverable, what changed since it
+/// started. During the final review, what changed since the base branch, or since the last
+/// final review when there was one.
 fn diff_base_for_current_phase(final_review_active: bool) -> String {
     if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir() {
         return diff_base_in(&dir, final_review_active);
@@ -187,6 +207,12 @@ fn diff_base_in(dir: &std::path::Path, final_review_active: bool) -> String {
         && !run.base.is_empty()
     {
         return run.base;
+    }
+    if final_review_active
+        && let Ok(base) = crate::infra::harness::board::run::final_review_base(dir)
+        && !base.is_empty()
+    {
+        return base;
     }
     let in_final_review =
         final_review_active || matches!(current_phase(dir), Ok(Phase::Phase5Review));

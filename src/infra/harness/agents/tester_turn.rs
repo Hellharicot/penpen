@@ -3,11 +3,12 @@ use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
+use crate::infra::harness::runtime::lanes::lane_context;
 use crate::infra::harness::sandbox::tester::TesterCopy;
 use crate::infra::harness::workspace::project::project_root;
 use crate::infra::tools::snapshot::{Snapshot, git_in};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use std::path::{Path, PathBuf};
@@ -26,13 +27,20 @@ impl TesterTurn {
         let project = project_root()?;
         let copy = Arc::new(TesterCopy::create(&project)?);
         let before = state_of(&project)?;
+        // One of its own: others can run, or wait, at the same time.
+        let config = lane_context(config);
         dev_state_mut(&mut config.conversation.write()).tester_copy = Some(copy.clone());
         Ok(Self {
-            config: config.clone(),
+            config,
             copy,
             project,
             before,
         })
+    }
+
+    /// Where its conversation and its copy are.
+    pub fn context(&self) -> AppContext {
+        self.config.clone()
     }
 
     pub fn bound_output(&self, output: &mut Value) {
@@ -60,38 +68,59 @@ impl TesterTurn {
     }
 }
 
-impl Drop for TesterTurn {
-    fn drop(&mut self) {
-        dev_state_mut(&mut self.config.conversation.write()).tester_copy = None;
-    }
-}
-
 /// A tester that asked the reviewer, with its copy and its conversation, until the answer.
 struct Waiting {
+    /// What the reviewer had asked it.
+    question: String,
     session: String,
     turn: TesterTurn,
 }
 
-static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
+static WAITING: Mutex<Vec<Waiting>> = Mutex::new(vec![]);
 
-fn waiting() -> MutexGuard<'static, Option<Waiting>> {
+fn waiting() -> MutexGuard<'static, Vec<Waiting>> {
     WAITING.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 /// Keeps the tester until the reviewer answers its question.
-pub fn wait(session: &str, turn: TesterTurn) {
-    let session = session.to_string();
-    *waiting() = Some(Waiting { session, turn });
+pub fn wait(question: &str, session: &str, turn: TesterTurn) {
+    waiting().push(Waiting {
+        question: question.trim().to_string(),
+        session: session.to_string(),
+        turn,
+    });
 }
 
-/// The tester that waits for an answer, and the name of its conversation.
-pub fn resume() -> Option<(String, TesterTurn)> {
-    waiting().take().map(|v| (v.session, v.turn))
+/// The tester that waits for an answer about `question`, and the name of its conversation.
+/// When only one waits, the answer is for it, even if the question is worded otherwise.
+pub fn resume(question: &str) -> Result<Option<(String, TesterTurn)>> {
+    let mut waiting = waiting();
+    let found = waiting.iter().position(|v| v.question == question.trim());
+    let index = match (found, waiting.len()) {
+        (Some(index), _) => index,
+        (None, 0) => return Ok(None),
+        (None, 1) => 0,
+        (None, _) => {
+            let questions: Vec<&str> = waiting.iter().map(|v| v.question.as_str()).collect();
+            bail!(
+                "Several testers wait for an answer. Give the `question` of the one you answer, \
+                 as you wrote it:\n\n- {}",
+                questions.join("\n- ")
+            )
+        }
+    };
+    let found = waiting.remove(index);
+    Ok(Some((found.session, found.turn)))
 }
 
-/// Deletes its copy: the reviewer asked something else, or the phase changed.
+/// The reviewer asks the same again, without an answer: the tester that waited is thrown away.
+pub fn forget(question: &str) {
+    waiting().retain(|v| v.question != question.trim());
+}
+
+/// Deletes the copies: the review is over, or the phase changed.
 pub fn forget_waiting() {
-    waiting().take();
+    waiting().clear();
 }
 
 /// Its files, commit and branch.

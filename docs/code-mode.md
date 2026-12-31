@@ -138,7 +138,7 @@ The rest of what the agents of the build say is in their conversations and, when
 
 ## Each Deliverable
 
-A deliverable starts once the deliverables it depends on are built. Its tasks run one by one, as in [Each Task](#each-task). Once they are all closed, PenPen runs its acceptance command. If you did not list that command, you are asked before it runs.
+A deliverable starts once the deliverables it depends on are built. Its tasks run one by one, as in [Each Task](#each-task). Once they are all closed, PenPen runs its acceptance command. With `code.async_oracle`, it runs in the copy that has just checked the tasks, and again in the project if it fails there. While the last checks run, `_outliner` already traces the first task of the next deliverable. If you did not list that command, you are asked before it runs.
 
 When the acceptance command passes, the deliverable is built. When it fails, no developer works on it: `_lead` gets the output in a conversation of its own for the deliverable, and chooses who goes on:
 
@@ -148,7 +148,7 @@ When the acceptance command passes, the deliverable is built. When it fails, no 
 
 Each failure counts as a failed attempt (`code.limits.task_failures`). After the last one, you decide: tell `_lead` how to go on, change the acceptance command, accept the deliverable without it, or stop.
 
-Once a deliverable is built or accepted, `_lead` writes its summary: what each task changed, what failed, who helped, what you accepted without its check, how the acceptance went, and what stays fragile. `_reviewer` reads it first. It is in the folder of the deliverable, with the `fix.md` and the explorations of its tasks.
+Once a deliverable is built or accepted, `_lead` writes its summary (once all of them are built, unless its own review or merge comes first, so that the next deliverable does not wait): what each task changed, what failed, who helped, what you accepted without its check, how the acceptance went, and what stays fragile. `_reviewer` reads it first. It is in the folder of the deliverable, with the `fix.md` and the explorations of its tasks.
 
 ### Its Review
 
@@ -157,7 +157,7 @@ Review is an optional assurance layer controlled by two independent settings in 
 - `code.review_deliverables` (default `true`): reviews each deliverable as soon as it is built, before the next one starts. When there is only a single deliverable and `code.review_global` will run instead, the per-deliverable review is skipped so the same diff is not reviewed twice.
 - `code.review_global` (default `true`): runs a global review of the whole branch once all deliverables finish (ignored with a warning when `code.merge_after: deliverable`).
 
-PenTrim goes over the tests of the whole branch once all deliverables finish: before the global review when there is one, before the closing menu otherwise. With `code.merge_after: deliverable`, there is no such pass, as all is merged by then. PenTrim never changes a test that PenTag found to be a required guard, which checks behavior that an objective asks to keep: such an edit is refused.
+PenTrim goes over the tests of the whole branch once all deliverables finish: before the global review when there is one, before the closing menu otherwise. Just before, PenTag says what the tests of each deliverable are for, all deliverables at once. When each deliverable has its own review or merge, PenTag and PenTrim also go over its tests first. With `code.merge_after: deliverable`, there is no such pass, as all is merged by then. PenTrim never changes a test that PenTag found to be a required guard, which checks behavior that an objective asks to keep: such an edit is refused.
 
 When a deliverable finishes without a per-deliverable review, its status is recorded as `done` (not `reviewed`) and commits omit any AI review line unless a review actually ran.
 
@@ -174,7 +174,9 @@ After `code.limits.review_rounds` reviews that asked for changes, you decide: ha
 
 A test command that runs no test fails, as most runners succeed when a name matches nothing: the success command of a task, the acceptance command of a deliverable and `run_oracle` alike. PenPen knows this from the summaries of Cargo, Go, pytest, unittest, Jest, Vitest and Mocha, and does not judge other runners. In a shell line that you approved, it cannot judge what goes through a pipe or to a file either.
 
-Before a task starts, `_outliner` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `_dev` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
+Before a task starts, `_outliner` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `_dev` gets this outline with the task, and the code to start from: `_outliner` names the functions and types that matter, [language servers](tools.md#language-servers) find their lines, and PenPen gives `_dev` their current code. So `_dev` starts from a function rather than a file. Without a language server, `_outliner` gives lines. `_dev` does not get the explorations of the deliverable: `_outliner` keeps from them the facts that the task needs. `_dev` changes only the files that the outline lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
+
+With [`check_commands`](tools.md#checking-that-the-code-compiles), `_dev` can check that its changes compile, and no task is committed while they do not.
 
 When `_dev` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task (`code.limits.outline_gaps`), then it counts as a failed attempt.
 
@@ -204,6 +206,10 @@ The review of a deliverable gives no verdict before `_tester` has run a test —
 The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
 ### What the Final Review Finds
+
+In the final review, `_tester` can check several groups of objectives at the same time, up to `code.max_parallel_tests` (3 by default). Each one has its own copy of the branch and its own build, kept in the cache of PenPen for the next review: this takes disk space, and the first build of each copy takes longer.
+
+When a final review asked for changes, the next one reads only what changed since: it checks the fixes and what they can have broken, runs the whole test suite once, and keeps the earlier verdict of the other objectives.
 
 The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". With `code.ask_before_corrections = true`, you are asked first: if you decline, you decide with the menu below. It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `_backlogger` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `_specifier`.
 
@@ -252,7 +258,7 @@ When `code.activity_log = true` is set, each run keeps an activity log, `logs.cs
 | `event`, `tool`, `detail` | What happened |
 | `model`, tokens, `cost_usd` | For the calls to a model |
 
-The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
+The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `code_check_passed` and `code_check_failed` (with how long they took), `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
 
 `run.json`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable. Explorations are kept until the feature closes. Spec, Plan and Build read those of one another, and `traces/index.json` keeps what the outlines said of each file. Both are checked against the code when read.
 

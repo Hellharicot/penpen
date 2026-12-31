@@ -44,11 +44,25 @@ impl TaskStatus {
     }
 }
 
+/// Lines of a file, from 1, both included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSpan {
+    pub file: String,
+    pub start: usize,
+    pub end: usize,
+    /// What it is for, in a few words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outline {
     /// What the task may change or create, from the project root.
     pub files: Vec<String>,
     pub body: String,
+    /// The code that the developer starts from. See `agents::handoff`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoff: Vec<CodeSpan>,
     /// The code already does what the task asks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub already_done: bool,
@@ -330,6 +344,10 @@ impl DeliverableStatus {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about a deliverable, saved in run.json"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliverableRun {
     #[serde(default)]
@@ -359,6 +377,9 @@ pub struct DeliverableRun {
     /// What the last review found, until corrective tasks are asked for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defects: Vec<String>,
+    /// Built, but its tests are not tagged and its summary only has the facts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closing: bool,
     /// Neutral test classifications produced by `PenTag` for this deliverable's diff.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tagged_tests: Vec<ReportedTest>,
@@ -385,6 +406,12 @@ pub(super) struct Run {
     /// Final reviews that asked for changes.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) final_rejections: usize,
+    /// The commit that the last final review judged.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) final_reviewed: String,
+    /// The commit from which the final review reads the changes. Empty for the whole branch.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) final_review_base: String,
     /// The commit of the work branch up to which all is on the branch of the user.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(super) integrated: String,
