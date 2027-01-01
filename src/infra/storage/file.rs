@@ -153,6 +153,7 @@ impl PartFile {
                     read_commands: tools.read_commands,
                     test_commands: tools.test_commands,
                     check_commands: tools.check_commands,
+                    command_env: tools.command_env,
                     read_dotfiles: tools.read_dotfiles,
                     oracle_timeout_secs: tools.oracle_timeout_secs,
                     max_command_length: tools.max_command_length,
@@ -233,6 +234,7 @@ pub(crate) struct ToolsFile {
     read_commands: Vec<String>,
     test_commands: Vec<String>,
     check_commands: IndexMap<String, String>,
+    command_env: IndexMap<String, String>,
     read_dotfiles: bool,
     oracle_timeout_secs: u64,
     max_command_length: usize,
@@ -254,6 +256,7 @@ impl Default for ToolsFile {
             read_commands: harness.read_commands,
             test_commands: harness.test_commands,
             check_commands: harness.check_commands,
+            command_env: harness.command_env,
             read_dotfiles: harness.read_dotfiles,
             oracle_timeout_secs: harness.oracle_timeout_secs,
             max_command_length: harness.max_command_length,
@@ -283,6 +286,7 @@ impl ToolsFile {
         harness.read_commands = self.read_commands;
         harness.test_commands = self.test_commands;
         harness.check_commands = self.check_commands;
+        harness.command_env = self.command_env;
         harness.read_dotfiles = self.read_dotfiles;
         harness.oracle_timeout_secs = self.oracle_timeout_secs;
         harness.max_command_length = self.max_command_length;

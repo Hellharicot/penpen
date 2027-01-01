@@ -89,6 +89,7 @@ keep_last_turns = 3
 read_commands = ["jq"]
 test_commands = ["cargo test"]
 check_commands = { rs = "cargo check" }
+command_env = { CARGO_BUILD_JOBS = "2" }
 read_dotfiles = true
 oracle_timeout_secs = 7
 max_command_length = 9
@@ -169,6 +170,7 @@ languages = { rs = "rust" }
     assert_eq!(code.read_commands, ["jq"]);
     assert_eq!(code.test_commands, ["cargo test"]);
     assert_eq!(code.check_commands["rs"], "cargo check");
+    assert_eq!(code.command_env["CARGO_BUILD_JOBS"], "2");
     assert!(code.read_dotfiles);
     assert_eq!((code.oracle_timeout_secs, code.max_command_length), (7, 9));
     assert_eq!(code.language_servers[0].command, "rust-analyzer");

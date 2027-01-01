@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn a_file_only_changes_what_it_decides() {
         let (folder, settings) = (Folder::new(), Settings::default());
-        let tools = "oracle_timeout_secs = 7\nread_commands = [\"jq\"]\n";
+        let tools = "oracle_timeout_secs = 7\nread_commands = [\"jq\"]\ncommand_env = { CARGO_BUILD_JOBS = \"2\" }\n";
         folder.reload(ConfigPart::Tools, tools, &settings);
         let code = "audit = \"never\"\n[limits]\ntask_failures = 5\n";
         folder.reload(ConfigPart::Code, code, &settings);
@@ -283,12 +283,14 @@ mod tests {
             assert_eq!(harness.audit, Default::default(), "no longer in its file");
             assert_eq!(harness.oracle_timeout_secs, 7);
             assert_eq!(harness.read_commands, ["jq"]);
+            assert_eq!(harness.command_env["CARGO_BUILD_JOBS"], "2");
         }
         assert!(!settings.display.read().show_tools);
         assert_eq!(settings.tools.read().use_tools.as_deref(), Some("read"));
 
         folder.reload(ConfigPart::Tools, "oracle_timeout_secs = 8\n", &settings);
         assert_eq!(settings.harness.read().oracle_timeout_secs, 8);
+        assert!(settings.harness.read().command_env.is_empty());
         assert_eq!(settings.harness.read().limits.task_failures, 4);
         assert_eq!(settings.tools.read().use_tools, None);
 

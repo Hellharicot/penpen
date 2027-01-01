@@ -293,6 +293,10 @@ pub struct HarnessSettings {
     /// `rs = "cargo check --tests"`. `PenDev` can run it, and no task is committed while it fails.
     #[serde(skip)]
     pub check_commands: IndexMap<String, String>,
+    /// Extra environment variables passed to test commands (`run_oracle`, acceptance checks,
+    /// and async oracles). Explicit harness variables (such as `CARGO_TARGET_DIR`) take precedence.
+    #[serde(skip)]
+    pub command_env: IndexMap<String, String>,
     #[serde(skip)]
     pub oracle_timeout_secs: u64,
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
@@ -416,6 +420,7 @@ impl Default for HarnessSettings {
             read_commands: vec![],
             test_commands: vec![],
             check_commands: IndexMap::new(),
+            command_env: IndexMap::new(),
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             language_servers: vec![],
             language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,

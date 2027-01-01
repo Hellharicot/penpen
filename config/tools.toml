@@ -14,6 +14,9 @@ test_commands = []                        # Such as "cargo test". They run the a
 # What says that the code compiles, by file extension, such as { rs = "cargo check --tests" } or
 # { ts = "npx tsc --noEmit" }. In CODE, a task is not committed while it fails.
 check_commands = {}
+# Environment variables passed only to test commands (run_oracle, acceptance checks, async oracles),
+# such as { CARGO_BUILD_JOBS = "2" } or { MAKEFLAGS = "-j2" }. Explicit harness vars win.
+command_env = {}
 read_dotfiles = false                     # Never PenPen's own files, nor .env
 oracle_timeout_secs = 600                 # The longest a test command can run
 max_command_length = 500                  # In characters
