@@ -522,6 +522,7 @@ fn deliverable(title: &str, covers: &[&str], depends_on: &[&str]) -> Deliverable
 
 fn covering(title: &str, covers: &[&str], depends_on: &[&str]) -> PlannedTask {
     PlannedTask {
+        oracle: "true".into(),
         covers: covers.iter().map(|v| v.to_string()).collect(),
         ..planned("", title, depends_on)
     }
@@ -718,13 +719,19 @@ fn the_plan_is_locked_only_when_complete() {
     first.covers = vec!["OBJ-1".into()];
     first.tasks[0] = PlannedTask {
         id: "T-1".into(),
+        oracle: String::new(),
         ..covering("a", &["OBJ-1"], &[])
     };
     let errors = check_plan(&[first.clone()], &objectives);
     assert_eq!(
         errors,
-        ["no deliverable covers OBJ-2", "no deliverable covers OBJ-3"]
+        [
+            "T-1 has no `oracle` command",
+            "no deliverable covers OBJ-2",
+            "no deliverable covers OBJ-3",
+        ]
     );
+    first.tasks[0].oracle = "true".into();
     assert!(check_plan(&[first], &objectives[..1]).is_empty());
     assert!(!check_plan(&[], &[]).is_empty());
 }
@@ -1158,7 +1165,10 @@ fn task_covers_checks_empty_limit_and_deliverable_scope() {
     );
     add_deliverable(&actor, &dir, d.clone()).unwrap();
 
-    let empty = planned("", "missing covers", &[]);
+    let empty = PlannedTask {
+        oracle: "true".into(),
+        ..planned("", "missing covers", &[])
+    };
     let err = add_task(&actor, &dir, "D-1", empty)
         .unwrap_err()
         .to_string();
@@ -1239,6 +1249,39 @@ fn task_covers_checks_empty_limit_and_deliverable_scope() {
         "T-1",
     );
     assert!(dupes.is_empty(), "{dupes:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn task_oracle_must_be_non_empty() {
+    let dir = tmp_dir("task-oracle-required");
+    let actor = crate::infra::harness::runtime::actor::capture();
+    add_deliverable(&actor, &dir, deliverable("feature", &["OBJ-1"], &[])).unwrap();
+
+    let no_oracle = PlannedTask {
+        oracle: "   ".into(),
+        ..covering("missing oracle", &["OBJ-1"], &[])
+    };
+    let err = add_task(&actor, &dir, "D-1", no_oracle)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("non-empty `oracle`"), "{err}");
+
+    let id = add_task(&actor, &dir, "D-1", covering("valid", &["OBJ-1"], &[])).unwrap();
+    assert_eq!(id, "T-1");
+
+    let err = update_task(
+        &actor,
+        &dir,
+        "T-1",
+        super::TaskChange {
+            oracle: Some("   ".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("`oracle` cannot be empty"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
 

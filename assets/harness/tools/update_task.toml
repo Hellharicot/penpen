@@ -29,7 +29,7 @@ items = { type = "string" }
 
 [parameters.properties.oracle]
 type = "string"
-description = "New success command, when the current one is wrong. It must check as much as before. Once the backlog is approved, the user has to accept the change."
+description = "New non-empty success command, when the current one is wrong. It must check as much as before. Once the backlog is approved, the user has to accept the change."
 
 [parameters.properties.notes]
 type = "string"

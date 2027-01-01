@@ -679,7 +679,7 @@ mod tests {
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"deliverable": "D-1", "title": "partial task", "covers": ["OBJ-1"]}),
+            &serde_json::json!({"deliverable": "D-1", "title": "partial task", "oracle": "true", "covers": ["OBJ-1"]}),
         )
         .unwrap();
         let err = crate::infra::harness::agents::control::finish_backlog(&bb).unwrap_err();

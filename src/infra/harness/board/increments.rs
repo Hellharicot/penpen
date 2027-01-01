@@ -729,6 +729,7 @@ mod tests {
         )
         .unwrap();
         let task = PlannedTask {
+            oracle: "true".into(),
             covers: vec!["OBJ-1".into()],
             ..crate::infra::harness::board::backlog::planned("", "take it out", &[])
         };

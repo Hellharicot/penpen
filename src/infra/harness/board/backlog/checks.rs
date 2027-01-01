@@ -229,6 +229,9 @@ fn check_deliverable_fields(
                 errors.push(format!("{} depends on superseded `{dep}`", task.id));
             }
         }
+        if task.oracle.trim().is_empty() {
+            errors.push(format!("{} has no `oracle` command", task.id));
+        }
         errors.extend(check_task_covers(
             deliverable,
             &task.covers,

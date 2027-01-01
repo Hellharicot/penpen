@@ -707,6 +707,7 @@ fn add_task_stays_unlocked_for_planned_increment_after_open_next_increment() {
 
     // Build-lane backlogger can still add a task to I-1's deliverable.
     let mut task = crate::infra::harness::board::backlog::planned("", "follow-up task", &[]);
+    task.oracle = "true".into();
     task.covers = vec!["OBJ-1".into()];
     let t_id = add_task(&dir, &d_id, task).unwrap();
     assert!(architecture_approved_for_task(&dir, &t_id).unwrap());
@@ -872,6 +873,7 @@ fn add_task_rejects_non_boolean_validation_only() {
         &serde_json::json!({
             "deliverable": "D-1",
             "title": "check",
+            "oracle": "true",
             "covers": ["OBJ-1"],
             "validation_only": true
         }),

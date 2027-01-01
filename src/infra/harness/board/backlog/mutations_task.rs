@@ -46,6 +46,9 @@ pub fn add_task(
     if task.title.trim().is_empty() {
         bail!("`add_task` requires a non-empty `title`");
     }
+    if task.oracle.trim().is_empty() {
+        bail!("`add_task` requires a non-empty `oracle`");
+    }
     let status = run::deliverable_run(dir, deliverable_id)?.status;
     ensure_plan_target(actor, dir, deliverable_id, status)?;
     let plan_lane = actor.lane == crate::infra::harness::lane::Lane::Plan;
@@ -85,6 +88,7 @@ pub fn add_task(
     })?;
     deliverable.tasks.push(PlannedTask {
         id: id.clone(),
+        oracle: task.oracle.trim().to_string(),
         ..task
     });
     save_deliverables(dir, &deliverables)?;
@@ -145,6 +149,42 @@ fn locate(deliverables: &[Deliverable], task_id: &str) -> Result<(usize, usize)>
     bail!("Task `{task_id}` not found in `backlog.toml`")
 }
 
+fn validate_task_change(
+    dir: &Path,
+    deliverable: &Deliverable,
+    task_id: &str,
+    existing_depends_on: &[String],
+    change: &TaskChange,
+) -> Result<()> {
+    if let Some(title) = change.title.as_deref()
+        && title.trim().is_empty()
+    {
+        bail!("Task `{task_id}`: `title` cannot be empty");
+    }
+    if let Some(oracle) = change.oracle.as_deref()
+        && oracle.trim().is_empty()
+    {
+        bail!("Task `{task_id}`: `oracle` cannot be empty");
+    }
+    if let Some(depends_on) = &change.depends_on
+        && depends_on.as_slice() != existing_depends_on
+    {
+        check_task_dependencies(dir, deliverable, task_id, depends_on)?;
+    }
+    if let Some(covers) = &change.covers {
+        let cover_errors = check_task_covers(
+            deliverable,
+            covers,
+            attempts::limits().max_covers_per_task,
+            &format!("Task `{task_id}`"),
+        );
+        if !cover_errors.is_empty() {
+            bail!("{}", cover_errors.join("; "));
+        }
+    }
+    Ok(())
+}
+
 /// Updates a pending, unstarted task and returns the names of the fields that actually changed.
 pub fn update_task(
     actor: &Actor,
@@ -166,29 +206,15 @@ pub fn update_task(
     }
     let status = run::deliverable_run(dir, &task.deliverable)?.status;
     ensure_plan_target(actor, dir, &task.deliverable, status)?;
-    if let Some(title) = change.title.as_deref()
-        && title.trim().is_empty()
-    {
-        bail!("Task `{task_id}`: `title` cannot be empty");
-    }
     let mut deliverables = load_deliverables(dir)?;
     let (d, t) = locate(&deliverables, task_id)?;
-    if let Some(depends_on) = &change.depends_on
-        && *depends_on != deliverables[d].tasks[t].depends_on
-    {
-        check_task_dependencies(dir, &deliverables[d], task_id, depends_on)?;
-    }
-    if let Some(covers) = &change.covers {
-        let cover_errors = check_task_covers(
-            &deliverables[d],
-            covers,
-            attempts::limits().max_covers_per_task,
-            &format!("Task `{task_id}`"),
-        );
-        if !cover_errors.is_empty() {
-            bail!("{}", cover_errors.join("; "));
-        }
-    }
+    validate_task_change(
+        dir,
+        &deliverables[d],
+        task_id,
+        &deliverables[d].tasks[t].depends_on,
+        &change,
+    )?;
     let task_entry = &mut deliverables[d].tasks[t];
     let mut changed = Vec::new();
     if let Some(title) = change.title.as_deref().map(str::trim)

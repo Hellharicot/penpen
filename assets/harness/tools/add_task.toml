@@ -3,7 +3,7 @@ description = "Adds an atomic task to a deliverable of the backlog (backlog.toml
 
 [parameters]
 type = "object"
-required = ["deliverable", "title", "covers"]
+required = ["deliverable", "title", "oracle", "covers"]
 
 [parameters.properties.deliverable]
 type = "string"
