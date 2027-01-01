@@ -83,6 +83,9 @@ fn push_overlay_task(
 
 fn deliverable_meta_parts(d: &DeliverableProgress) -> Vec<String> {
     let mut meta_parts: Vec<String> = Vec::new();
+    if !d.story.is_empty() {
+        meta_parts.push(format!("Story: {}", d.story));
+    }
     if !d.increment.is_empty() {
         meta_parts.push(format!("Increment: {}", d.increment));
     }

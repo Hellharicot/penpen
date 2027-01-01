@@ -1,4 +1,13 @@
-//! Pure macro progress snapshot types for the CODE harness (Objectives, Plan, and Build backlog).
+//! Pure macro progress snapshot types for the CODE harness (Stories, Objectives, Plan, and Build backlog).
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoryProgress {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub objectives: Vec<String>,
+    pub stage: ObjectiveStage,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ObjectiveStage {
@@ -94,6 +103,7 @@ impl DeliverableStage {
 pub struct DeliverableProgress {
     pub id: String,
     pub title: String,
+    pub story: String,
     pub increment: String,
     pub description: String,
     pub covers: Vec<String>,
@@ -121,6 +131,7 @@ pub enum FinalReviewStage {
 pub struct HarnessProgress {
     pub specs_objectives: usize,
     pub specs_locked: bool,
+    pub stories: Vec<StoryProgress>,
     pub objectives: Vec<ObjectiveProgress>,
     pub increments: Vec<IncrementProgress>,
     pub deliverables: Vec<DeliverableProgress>,
@@ -128,6 +139,15 @@ pub struct HarnessProgress {
 }
 
 impl HarnessProgress {
+    pub fn stories_counts(&self) -> (usize, usize) {
+        let done = self
+            .stories
+            .iter()
+            .filter(|s| s.stage == ObjectiveStage::Done)
+            .count();
+        (done, self.stories.len())
+    }
+
     pub fn objectives_counts(&self) -> (usize, usize) {
         let done = self
             .objectives

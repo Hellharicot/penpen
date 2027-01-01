@@ -16,6 +16,88 @@ use ratatui::widgets::{
 
 /// Renders the full, untruncated, word-wrapped Plan & Backlog overlay window (opened via
 /// `Alt+P` or clicking the synthetic Plan & Backlog sidebar).
+fn push_overlay_stories(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    inner_w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
+    let (done, total) = progress.stories_counts();
+    let ratio = if total == 0 {
+        0.0
+    } else {
+        done as f32 / total as f32
+    };
+    let counter = if total == 0 {
+        "empty".to_string()
+    } else if progress.specs_locked {
+        format!("{done}/{total} locked")
+    } else {
+        format!("{done}/{total} draft")
+    };
+    lines.push(progress_header_line(
+        "STORIES",
+        ratio,
+        bar_w,
+        counter,
+        !progress.specs_locked && total > 0,
+        st,
+    ));
+    if progress.stories.is_empty() {
+        lines.push(RatLine::from(RatSpan::styled(
+            format!("  {AVAILABLE} No stories yet"),
+            st.dim,
+        )));
+        return;
+    }
+    for story in &progress.stories {
+        let (glyph, g_style) = match story.stage {
+            ObjectiveStage::Done => (OK, st.ok),
+            ObjectiveStage::InProgress => (WORKING, st.accent),
+            ObjectiveStage::Planned => (NEXT, st.text),
+            ObjectiveStage::Draft => (AVAILABLE, st.dim),
+        };
+        let title = if story.title.is_empty() {
+            "(untitled story)"
+        } else {
+            story.title.as_str()
+        };
+        let title_style = if story.stage == ObjectiveStage::Done {
+            st.dim
+        } else {
+            st.bold_text
+        };
+        push_wrapped_item_header(
+            lines,
+            inner_w,
+            ItemHeader {
+                glyph: (format!(" {glyph} "), g_style),
+                id: (format!("{} — ", story.id), st.dim),
+                body: (title, title_style),
+                cont_indent: "   ",
+            },
+        );
+        if !story.summary.trim().is_empty() {
+            push_wrapped_field(lines, inner_w, "    ", "", &story.summary, st.dim, st.text);
+        }
+        let objectives = if story.objectives.is_empty() {
+            "none yet".to_string()
+        } else {
+            story.objectives.join(", ")
+        };
+        push_wrapped_field(
+            lines,
+            inner_w,
+            "    ",
+            "Objectives: ",
+            &objectives,
+            st.dim,
+            st.dim,
+        );
+    }
+}
+
 fn push_overlay_objectives(
     lines: &mut Vec<RatLine<'static>>,
     progress: &HarnessProgress,
@@ -239,6 +321,8 @@ pub(super) fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect)
     let bar_w = inner_w.saturating_sub(24).clamp(6, 18);
 
     let mut lines: Vec<RatLine<'static>> = Vec::new();
+    push_overlay_stories(&mut lines, progress, inner_w, bar_w, st);
+    lines.push(RatLine::default());
     push_overlay_objectives(&mut lines, progress, inner_w, bar_w, st);
     lines.push(RatLine::default());
     push_overlay_increments(

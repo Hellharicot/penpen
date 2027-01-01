@@ -469,8 +469,8 @@ fn chat_mode_renders_multiple_tabs_badges_banner_and_handles_narrow_overflow() {
 fn code_mode_renders_macro_progress_sidebar_for_plan_and_build() {
     use crate::domain::harness::progress::{
         DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
-        IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress,
-        TaskStage,
+        IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, StoryProgress,
+        TaskProgress, TaskStage,
     };
 
     let mut app = TuiApp::new(EditStyle::Emacs, true, true);
@@ -480,6 +480,22 @@ fn code_mode_renders_macro_progress_sidebar_for_plan_and_build() {
     app.status.progress = Some(HarnessProgress {
         specs_objectives: 2,
         specs_locked: true,
+        stories: vec![
+            StoryProgress {
+                id: "US-1".into(),
+                title: "Welcome flow".into(),
+                summary: "Greet users clearly".into(),
+                objectives: vec!["OBJ-1".into()],
+                stage: ObjectiveStage::Done,
+            },
+            StoryProgress {
+                id: "US-2".into(),
+                title: "Custom flag".into(),
+                summary: "Accept a name flag".into(),
+                objectives: vec!["OBJ-2".into()],
+                stage: ObjectiveStage::InProgress,
+            },
+        ],
         objectives: vec![
             ObjectiveProgress {
                 id: "OBJ-1".into(),
@@ -559,6 +575,9 @@ fn code_mode_renders_macro_progress_sidebar_for_plan_and_build() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(rendered.contains("Plan & Backlog"), "{rendered}");
+    assert!(rendered.contains("STORIES"), "{rendered}");
+    assert!(rendered.contains("US-1"), "{rendered}");
+    assert!(rendered.contains("Welcome flow"), "{rendered}");
     assert!(rendered.contains("OBJECTIVES"), "{rendered}");
     assert!(rendered.contains("OBJ-1"), "{rendered}");
     assert!(rendered.contains("Greet user"), "{rendered}");
@@ -612,8 +631,8 @@ fn mascot_only_turns_red_on_error_and_stays_normal_when_celebrating_or_happy() {
 fn plan_overlay_renders_full_untruncated_objectives_deliverables_and_tasks() {
     use crate::domain::harness::progress::{
         DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
-        IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress,
-        TaskStage,
+        IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, StoryProgress,
+        TaskProgress, TaskStage,
     };
 
     let mut app = TuiApp::new(EditStyle::Emacs, true, true);
@@ -622,6 +641,13 @@ fn plan_overlay_renders_full_untruncated_objectives_deliverables_and_tasks() {
     app.status.progress = Some(HarnessProgress {
         specs_objectives: 1,
         specs_locked: true,
+        stories: vec![StoryProgress {
+            id: "US-1".into(),
+            title: "Plan overlay story".into(),
+            summary: "See the whole backlog without truncation.".into(),
+            objectives: vec!["OBJ-1".into()],
+            stage: ObjectiveStage::InProgress,
+        }],
         objectives: vec![ObjectiveProgress {
             id: "OBJ-1".into(),
             title:
@@ -644,6 +670,7 @@ fn plan_overlay_renders_full_untruncated_objectives_deliverables_and_tasks() {
         deliverables: vec![DeliverableProgress {
             id: "D-1".into(),
             title: "Full untruncated deliverable title with complete acceptance command".into(),
+            story: "US-1".into(),
             increment: "I-1".into(),
             description: "Renders the full plan overlay with word wrapping.".into(),
             covers: vec!["OBJ-1".into()],
@@ -675,29 +702,23 @@ fn plan_overlay_renders_full_untruncated_objectives_deliverables_and_tasks() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    assert!(rendered.contains("Plan & Backlog (Full"), "{rendered}");
-    assert!(rendered.contains("narrow sidebar"), "{rendered}");
-    assert!(
-        rendered.contains("Given: An initialized workspace"),
-        "{rendered}"
-    );
-    assert!(rendered.contains("Alt+P opens full view"), "{rendered}");
-    assert!(
-        rendered.contains("complete acceptance command"),
-        "{rendered}"
-    );
-    assert!(
-        rendered.contains("cargo test plan_overlay_renders_full"),
-        "{rendered}"
-    );
-    assert!(
-        rendered.contains("cargo test --lib tui::view"),
-        "{rendered}"
-    );
-    assert!(
-        rendered.contains("Keep the synthetic sidebar alongside."),
-        "{rendered}"
-    );
+    for needle in [
+        "Plan & Backlog (Full",
+        "STORIES",
+        "US-1 — Plan overlay story",
+        "See the whole backlog without truncation.",
+        "Objectives: OBJ-1",
+        "Story: US-1",
+        "narrow sidebar",
+        "Given: An initialized workspace",
+        "Alt+P opens full view",
+        "complete acceptance command",
+        "cargo test plan_overlay_renders_full",
+        "cargo test --lib tui::view",
+        "Keep the synthetic sidebar alongside.",
+    ] {
+        assert!(rendered.contains(needle), "{needle} missing:\n{rendered}");
+    }
     assert!(app.regions.plan_window.width > 60);
 }
 

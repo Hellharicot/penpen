@@ -230,8 +230,8 @@ pub(super) fn eval_stories_tool_in(
         "add_story" => {
             let title = str_arg("title")?;
             let summary = opt_str_arg(arguments, "summary").unwrap_or_default();
-            let objectives = opt_strict_str_vec_arg(arguments, tool, "objectives")?
-                .ok_or_else(|| anyhow::anyhow!("`{tool}` requires string array `objectives`"))?;
+            let objectives =
+                opt_strict_str_vec_arg(arguments, tool, "objectives")?.unwrap_or_default();
             let id = hs::add_story(dir, &title, &summary, &objectives)?;
             let story = hs::read_story(dir, &id)?;
             with_limit_info(

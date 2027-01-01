@@ -144,9 +144,6 @@ pub fn add_story(dir: &Path, title: &str, summary: &str, objectives: &[String]) 
         bail!("A user story requires a non-empty `title`");
     }
     let objectives = validate_objective_ids(dir, objectives)?;
-    if objectives.is_empty() {
-        bail!("A user story must cover at least one `OBJ-x` objective");
-    }
     let mut doc = load_stories(dir)?;
     let id = doc.allocate_id();
     doc.stories.push(UserStory {
@@ -176,13 +173,7 @@ pub fn update_story(
         bail!("A user story `title` cannot be empty");
     }
     let validated_objectives = match objectives {
-        Some(list) => {
-            let cleaned = validate_objective_ids(dir, list)?;
-            if cleaned.is_empty() {
-                bail!("A user story must cover at least one `OBJ-x` objective");
-            }
-            Some(cleaned)
-        }
+        Some(list) => Some(validate_objective_ids(dir, list)?),
         None => None,
     };
     let mut doc = load_stories(dir)?;
@@ -384,15 +375,22 @@ mod tests {
     }
 
     #[test]
-    fn add_story_rejects_unknown_or_empty_objectives() {
+    fn add_story_allows_empty_draft_and_rejects_unknown_or_duplicate_objectives() {
         let dir = tmp_dir("reject");
         add_spec(&dir, "One", "g", "w", "t", &[], &[]).unwrap();
         assert!(add_story(&dir, "  ", "sum", &["OBJ-1".into()]).is_err());
-        assert!(add_story(&dir, "Empty", "sum", &[]).is_err());
         assert!(add_story(&dir, "Bad", "sum", &["OBJ-42".into()]).is_err());
         assert!(add_story(&dir, "Dup", "sum", &["OBJ-1".into(), "OBJ-1".into()]).is_err());
-        let s1 = add_story(&dir, "Valid", "sum", &["OBJ-1".into()]).unwrap();
-        assert!(update_story(&dir, &s1, Some("   "), None, None).is_err());
+        let draft = add_story(&dir, "Draft", "sum", &[]).unwrap();
+        assert!(read_story(&dir, &draft).unwrap().objectives.is_empty());
+        // Still blocked at finish_specs time until every story covers at least one objective.
+        let err = validate_stories_cover_specs(&dir).unwrap_err().to_string();
+        assert!(err.contains("empty stories"), "{err}");
+        update_story(&dir, &draft, None, None, Some(&["OBJ-1".into()])).unwrap();
+        validate_stories_cover_specs(&dir).unwrap();
+        assert!(update_story(&dir, &draft, Some("   "), None, None).is_err());
+        update_story(&dir, &draft, None, None, Some(&[])).unwrap();
+        assert!(read_story(&dir, &draft).unwrap().objectives.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

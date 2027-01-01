@@ -1288,3 +1288,27 @@ fn add_specs_appends_batch_with_sequential_ids() {
     assert_eq!(specs[1].covers, vec!["c2"]);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn add_story_accepts_omitted_or_empty_objectives_for_drafting() {
+    let dir = temp_harness_dir("story-draft");
+    let first = eval_blackboard_tool_in(
+        &dir,
+        "add_story",
+        &json!({"title": "Draft story", "summary": "Defined before specs"}),
+    )
+    .unwrap();
+    assert_eq!(first["id"], "US-1");
+    let second = eval_blackboard_tool_in(
+        &dir,
+        "add_story",
+        &json!({"title": "Second draft", "objectives": []}),
+    )
+    .unwrap();
+    assert_eq!(second["id"], "US-2");
+    let stories = crate::infra::harness::board::stories::read_stories(&dir).unwrap();
+    assert_eq!(stories.len(), 2);
+    assert!(stories[0].objectives.is_empty());
+    assert!(stories[1].objectives.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}

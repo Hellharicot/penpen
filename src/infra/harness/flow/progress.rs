@@ -1,16 +1,17 @@
-//! Macro progress snapshot for the CODE harness (Objectives, Plan, and Build backlog).
+//! Macro progress snapshot for the CODE harness (Stories, Objectives, Plan, and Build backlog).
 //!
 //! Read-only summary of `.penpen/harness/` state used by the TUI Plan & Backlog sidebar so
-//! the user sees every objective, increment, deliverable, and task by name and status.
+//! the user sees every user story, objective, increment, deliverable, and task by name and status.
 pub use crate::domain::harness::progress::{
     DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress, IncrementProgress,
-    IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress, TaskStage,
+    IncrementStage, ObjectiveProgress, ObjectiveStage, StoryProgress, TaskProgress, TaskStage,
 };
 use crate::infra::harness::board::backlog::load_deliverables;
 use crate::infra::harness::board::increments::load_increments;
 use crate::infra::harness::board::run::{DeliverableStatus, load_deliverable_runs, load_runs};
 use crate::infra::harness::board::specs::load_specs;
 use crate::infra::harness::board::state::{Gate, Status, Verdict, load_state};
+use crate::infra::harness::board::stories::load_stories;
 
 use std::path::Path;
 
@@ -132,6 +133,7 @@ fn build_deliverable_progress(dir: &Path) -> Vec<DeliverableProgress> {
             DeliverableProgress {
                 id: d.id,
                 title: d.title,
+                story: d.story,
                 increment: d.increment,
                 description: d.description,
                 covers: d.covers,
@@ -186,6 +188,45 @@ fn build_objective_progress(
         .collect()
 }
 
+fn build_story_progress(
+    stories: Vec<crate::infra::harness::board::stories::UserStory>,
+    objectives: &[ObjectiveProgress],
+) -> Vec<StoryProgress> {
+    stories
+        .into_iter()
+        .map(|s| {
+            let member_stages: Vec<Option<ObjectiveStage>> = s
+                .objectives
+                .iter()
+                .map(|id| objectives.iter().find(|o| &o.id == id).map(|o| o.stage))
+                .collect();
+            let has_missing = member_stages.iter().any(Option::is_none);
+            let known: Vec<ObjectiveStage> = member_stages.into_iter().flatten().collect();
+            let stage = if known.is_empty() {
+                ObjectiveStage::Draft
+            } else if !has_missing && known.iter().all(|st| *st == ObjectiveStage::Done) {
+                ObjectiveStage::Done
+            } else if known
+                .iter()
+                .any(|st| matches!(st, ObjectiveStage::InProgress | ObjectiveStage::Done))
+            {
+                ObjectiveStage::InProgress
+            } else if !has_missing && known.iter().all(|st| *st == ObjectiveStage::Planned) {
+                ObjectiveStage::Planned
+            } else {
+                ObjectiveStage::Draft
+            };
+            StoryProgress {
+                id: s.id,
+                title: s.title,
+                summary: s.summary,
+                objectives: s.objectives,
+                stage,
+            }
+        })
+        .collect()
+}
+
 pub fn snapshot_from(
     dir: &Path,
     plan_running: bool,
@@ -193,6 +234,7 @@ pub fn snapshot_from(
     build_running: bool,
 ) -> HarnessProgress {
     let specs = load_specs(dir).unwrap_or_default();
+    let raw_stories = load_stories(dir).unwrap_or_default();
     let specs_objectives = specs.objectives.len();
     let state = load_state(dir).unwrap_or_default();
     let specs_locked = state.specs.as_ref().and_then(|s| s.status) == Some(Status::Locked);
@@ -205,6 +247,7 @@ pub fn snapshot_from(
     let increments = build_increment_progress(dir, plan_running, active_increment, audit_passed);
     let deliverables = build_deliverable_progress(dir);
     let objectives = build_objective_progress(specs.objectives, &deliverables);
+    let stories = build_story_progress(raw_stories.stories, &objectives);
 
     let review_verdict = state.review.as_ref().and_then(|r| r.verdict);
     let all_deliverables_done =
@@ -219,6 +262,7 @@ pub fn snapshot_from(
     HarnessProgress {
         specs_objectives,
         specs_locked,
+        stories,
         objectives,
         increments,
         deliverables,
@@ -255,6 +299,13 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            dir.join("stories.toml"),
+            "next_id = 3\n\
+             [US-1]\ntitle = \"Greet user\"\nsummary = \"Say hello\"\nobjectives = [\"OBJ-1\"]\n\
+             [US-2]\ntitle = \"Custom name\"\nsummary = \"Accept name flag\"\nobjectives = [\"OBJ-2\"]\n",
+        )
+        .unwrap();
+        fs::write(
             dir.join("state.json"),
             r#"{"specs": {"status": "LOCKED"}, "audit": {"verdict": "GO", "gate": "APPROVED"},
                 "review": {"verdict": "PENDING"}}"#,
@@ -272,24 +323,10 @@ mod tests {
         .unwrap();
         fs::write(
             dir.join("backlog.toml"),
-            r#"
-[D-1]
-title = "First"
-covers = ["OBJ-1"]
-
-[D-1.T-1]
-title = "A"
-
-[D-2]
-title = "Second"
-covers = ["OBJ-2"]
-
-[D-2.T-2]
-title = "B"
-
-[D-2.T-3]
-title = "C"
-"#,
+            "[D-1]\ntitle = \"First\"\nstory = \"US-1\"\ncovers = [\"OBJ-1\"]\n\
+             [D-1.T-1]\ntitle = \"A\"\n\
+             [D-2]\ntitle = \"Second\"\nstory = \"US-2\"\ncovers = [\"OBJ-2\"]\n\
+             [D-2.T-2]\ntitle = \"B\"\n[D-2.T-3]\ntitle = \"C\"\n",
         )
         .unwrap();
         fs::write(
@@ -306,6 +343,14 @@ title = "C"
         let snap = snapshot_from(&dir, true, Some("I-2"), true);
         assert_eq!(snap.specs_objectives, 3);
         assert!(snap.specs_locked);
+        assert_eq!(snap.stories.len(), 2);
+        assert_eq!(snap.stories[0].id, "US-1");
+        assert_eq!(snap.stories[0].title, "Greet user");
+        assert_eq!(snap.stories[0].stage, ObjectiveStage::Done);
+        assert_eq!(snap.stories[1].stage, ObjectiveStage::InProgress);
+        assert_eq!(snap.stories_counts(), (1, 2));
+        assert_eq!(snap.deliverables[0].story, "US-1");
+        assert_eq!(snap.deliverables[1].story, "US-2");
         assert_eq!(snap.objectives.len(), 3);
         assert_eq!(snap.objectives[0].title, "Hello greeting");
         assert_eq!(snap.objectives[0].stage, ObjectiveStage::Done);
@@ -330,6 +375,46 @@ title = "C"
         assert_eq!(snap.final_review, FinalReviewStage::Pending);
         assert!(snap.build_ratio() > 0.4 && snap.build_ratio() < 0.8);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn story_stage_stays_draft_for_empty_draft_or_dangling_objectives() {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-progress-story-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("specs.toml"),
+            "next_id = 3\n[OBJ-1]\ntitle = \"Done\"\n[OBJ-2]\ntitle = \"Draft\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("stories.toml"),
+            "next_id = 4\n\
+             [US-1]\ntitle = \"Empty\"\nsummary = \"\"\nobjectives = []\n\
+             [US-2]\ntitle = \"Unplanned\"\nsummary = \"\"\nobjectives = [\"OBJ-2\"]\n\
+             [US-3]\ntitle = \"Dangling\"\nsummary = \"\"\nobjectives = [\"OBJ-1\", \"OBJ-99\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("backlog.toml"),
+            "[D-1]\ntitle = \"Done\"\nstory = \"US-3\"\ncovers = [\"OBJ-1\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("run.json"),
+            r#"{"deliverables": {"D-1": {"status": "reviewed"}}, "tasks": {}}"#,
+        )
+        .unwrap();
+        let snap = snapshot_from(&dir, false, None, false);
+        assert_eq!(snap.stories[0].stage, ObjectiveStage::Draft);
+        assert_eq!(snap.stories[1].stage, ObjectiveStage::Draft);
+        assert_eq!(snap.stories[2].stage, ObjectiveStage::InProgress);
+        assert_eq!(snap.stories_counts(), (0, 3));
         let _ = fs::remove_dir_all(&dir);
     }
 }

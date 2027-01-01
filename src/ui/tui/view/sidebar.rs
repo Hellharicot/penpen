@@ -130,6 +130,84 @@ pub(super) fn deliverable_badge(
     }
 }
 
+fn push_sidebar_stories(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
+    let (done, total) = progress.stories_counts();
+    let ratio = if total == 0 {
+        0.0
+    } else {
+        done as f32 / total as f32
+    };
+    let counter = if total == 0 {
+        "empty".to_string()
+    } else if progress.specs_locked {
+        format!("{done}/{total}")
+    } else {
+        format!("{done}/{total} draft")
+    };
+    lines.push(progress_header_line(
+        "STORIES",
+        ratio,
+        bar_w,
+        counter,
+        !progress.specs_locked && total > 0,
+        st,
+    ));
+    if progress.stories.is_empty() {
+        lines.push(RatLine::from(RatSpan::styled(
+            truncate_cells(&format!("  {AVAILABLE} No stories yet"), w),
+            st.dim,
+        )));
+        return;
+    }
+    for story in &progress.stories {
+        let (glyph, style) = match story.stage {
+            ObjectiveStage::Done => (OK, st.ok),
+            ObjectiveStage::InProgress => (WORKING, st.accent),
+            ObjectiveStage::Planned => (NEXT, st.text),
+            ObjectiveStage::Draft => (AVAILABLE, st.dim),
+        };
+        let title = if story.title.is_empty() {
+            "(untitled story)"
+        } else {
+            story.title.as_str()
+        };
+        let raw_suffix = if story.objectives.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", story.objectives.len())
+        };
+        let id_prefix = format!(" {glyph} {} ", story.id);
+        let suffix = if id_prefix.width() + raw_suffix.width() <= w {
+            raw_suffix
+        } else {
+            String::new()
+        };
+        let title_w = w.saturating_sub(id_prefix.width() + suffix.width());
+        let mut spans = vec![
+            RatSpan::styled(format!(" {glyph} "), style),
+            RatSpan::styled(format!("{} ", story.id), st.dim),
+            RatSpan::styled(
+                truncate_cells(title, title_w),
+                if story.stage == ObjectiveStage::Done {
+                    st.dim
+                } else {
+                    st.text
+                },
+            ),
+        ];
+        if !suffix.is_empty() {
+            spans.push(RatSpan::styled(suffix, st.dim));
+        }
+        lines.push(RatLine::from(spans));
+    }
+}
+
 fn push_sidebar_objectives(
     lines: &mut Vec<RatLine<'static>>,
     progress: &HarnessProgress,
@@ -367,6 +445,8 @@ pub(super) fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: R
     let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
     let bar_w = w.saturating_sub(18).clamp(4, 10);
     let mut lines: Vec<RatLine<'static>> = Vec::new();
+    push_sidebar_stories(&mut lines, progress, w, bar_w, st);
+    lines.push(RatLine::default());
     push_sidebar_objectives(&mut lines, progress, w, bar_w, st);
     lines.push(RatLine::default());
     push_sidebar_increments(&mut lines, progress, app.status.plan_running, w, bar_w, st);
