@@ -466,7 +466,7 @@ pub(in crate::infra::harness) fn describe_suite(project: &Path) -> Result<Option
         lines.push(format!("- {} ({objs}): {what}", entry.deliverable));
     }
     lines.push(
-        "They will be pre-loaded into `ask_pentest`'s copy automatically so you can compile and run them together in one grouped check."
+        "They are all pre-loaded into `ask_pentest`'s copy automatically: make one single `ask_pentest` call covering all objectives to verify so they compile and run together once."
             .into(),
     );
     Ok(Some(lines.join("\n")))
