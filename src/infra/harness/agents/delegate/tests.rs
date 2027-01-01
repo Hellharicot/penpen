@@ -1167,3 +1167,66 @@ fn is_transient_llm_error_retries_mid_stream_interruptions() {
         "unexpected schema mismatch"
     )));
 }
+
+#[test]
+fn is_transient_llm_error_retries_transient_io_errors() {
+    for kind in [
+        std::io::ErrorKind::ConnectionReset,
+        std::io::ErrorKind::ConnectionAborted,
+        std::io::ErrorKind::BrokenPipe,
+        std::io::ErrorKind::UnexpectedEof,
+        std::io::ErrorKind::TimedOut,
+    ] {
+        let err = anyhow::Error::new(std::io::Error::new(kind, "boom"))
+            .context("Sub-agent chat-completions streaming call failed");
+        assert!(
+            super::stream::is_transient_llm_error(&err),
+            "expected {kind:?} to be transient"
+        );
+    }
+
+    let non_transient = anyhow::Error::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "bad payload",
+    ))
+    .context("Sub-agent chat-completions streaming call failed");
+    assert!(!super::stream::is_transient_llm_error(&non_transient));
+}
+
+#[tokio::test]
+async fn is_transient_llm_error_matches_truncated_reqwest_body_stream() {
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = socket.read(&mut buf).await;
+        let _ = socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+            .await;
+        let _ = socket.shutdown().await;
+    });
+
+    let url = format!("http://{addr}/stream");
+    let response = reqwest::get(&url).await.unwrap();
+    let mut stream = response.bytes_stream();
+    let mut stream_err = None;
+    while let Some(item) = stream.next().await {
+        if let Err(err) = item {
+            stream_err = Some(err);
+            break;
+        }
+    }
+    server.await.unwrap();
+
+    let err = anyhow::Error::new(stream_err.expect("expected body stream error"))
+        .context("Sub-agent chat-completions streaming call failed");
+    assert!(
+        super::stream::is_transient_llm_error(&err),
+        "expected reqwest truncated body error to be transient: {err:#}"
+    );
+}

@@ -26,6 +26,11 @@ pub(super) fn is_transient_llm_error(err: &anyhow::Error) -> bool {
         {
             return true; // network / timeout
         }
+        if let Some(io_err) = cause.downcast_ref::<std::io::Error>()
+            && is_transient_io_error(io_err.kind())
+        {
+            return true; // connection reset / dropped mid-body
+        }
         let msg = cause.to_string();
         match classify_http_status(&msg) {
             Some(false) => return false, // 4xx: never retry
@@ -34,6 +39,17 @@ pub(super) fn is_transient_llm_error(err: &anyhow::Error) -> bool {
         }
     }
     saw_5xx
+}
+
+fn is_transient_io_error(kind: std::io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::TimedOut
+    )
 }
 
 /// Returns `Some(true)` if a 5xx status was found, `Some(false)` on 4xx, or `None`.
