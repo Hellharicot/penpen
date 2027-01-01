@@ -264,9 +264,16 @@ pub(super) fn build_tag_prompt(
     let mut lines = vec![
         format!("Deliverable: {} — {}", deliverable.id, deliverable.title),
         format!("Diff range: `{range}`"),
-        String::new(),
-        "Objectives covered by this deliverable:".to_string(),
     ];
+    if let Some((_, head)) = range.split_once("..")
+        && head != "HEAD"
+    {
+        lines.push(format!(
+            "If you inspect extra context with `run_read`, read from pinned commit `{head}` via `git show {head}:<path>` rather than the live working tree (later deliverables may already be editing it)."
+        ));
+    }
+    lines.push(String::new());
+    lines.push("Objectives covered by this deliverable:".to_string());
     if objectives.covered.is_empty() {
         lines.push("- (none listed)".to_string());
     }

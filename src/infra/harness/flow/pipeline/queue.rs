@@ -89,6 +89,7 @@ pub(super) fn reset_deferred_work() {
     let _handoff = handoff_lock();
     clear_deferred_plan();
     clear_pending_build_wake();
+    super::closing::reset_tags();
     set_build_finished(false);
 }
 

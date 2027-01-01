@@ -259,12 +259,9 @@ pub struct HarnessSettings {
     pub agents: HashMap<String, AgentSettings>,
     /// Whether `_auditor` runs before `_planner`: `never`, `ask` (default), or `always`.
     pub audit: AuditMode,
-    /// Review each deliverable after its acceptance passes (default: `true`).
-    /// Skipped when there is only one deliverable and `review_global` will run instead.
-    pub review_deliverables: bool,
-    /// Run a global review of the whole branch once all deliverables finish (default: `true`).
-    /// Ignored with a warning when `merge_after = "deliverable"`.
-    pub review_global: bool,
+    /// Run `PenCare` and `PenTest` review (default: `true`): per deliverable when
+    /// `merge_after = "deliverable"`, or once over the whole branch when `merge_after = "feature"`.
+    pub review: bool,
     /// Which CODE-mode panes appear side by side in split view (`Alt+S`), in order.
     /// Does not affect the tab bar (which always shows Spec, Plan, Build, and Review when enabled).
     pub split: Vec<CodePane>,
@@ -369,9 +366,9 @@ impl HarnessSettings {
             .unwrap_or(fallback)
     }
 
-    /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
+    /// Whether review is enabled (`code.review`).
     pub fn reviews_enabled(&self) -> bool {
-        self.review_deliverables || self.effective_review_global()
+        self.review
     }
 
     /// With `merge_after = "deliverable"`.
@@ -379,17 +376,16 @@ impl HarnessSettings {
         self.merge_after == MergeAfter::Deliverable
     }
 
-    /// Whether a global review of the whole branch will run at the end.
-    /// Always `false` with `merge_after = "deliverable"` (deliverables are merged one by one).
-    pub fn effective_review_global(&self) -> bool {
-        self.review_global && self.merge_after != MergeAfter::Deliverable
+    /// Whether each deliverable is reviewed before it is merged (`review = true` with
+    /// `merge_after = "deliverable"`).
+    pub fn reviews_deliverable(&self) -> bool {
+        self.review && self.merges_each()
     }
 
-    /// Warning when `merge_after = "deliverable"` and `review_global = true` are both set.
-    pub fn merge_review_warning(&self) -> Option<&'static str> {
-        (self.merge_after == MergeAfter::Deliverable && self.review_global).then_some(
-            "`review_global = true` has no effect with `merge_after = \"deliverable\"` in code.toml: each deliverable is merged as it finishes, so no global review runs.",
-        )
+    /// Whether a final global review of the whole branch will run at the end
+    /// (`review = true` with `merge_after = "feature"`).
+    pub fn reviews_branch(&self) -> bool {
+        self.review && !self.merges_each()
     }
 }
 
@@ -401,8 +397,7 @@ impl Default for HarnessSettings {
             history: History::default(),
             agents: HashMap::new(),
             audit: AuditMode::default(),
-            review_deliverables: true,
-            review_global: true,
+            review: true,
             split: CodePane::DEFAULT_SPLIT.to_vec(),
             ask_before_corrections: false,
             commit_scopes: vec![],

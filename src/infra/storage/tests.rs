@@ -605,42 +605,44 @@ fn what_penpen_keeps_is_for_its_owner_only() {
 }
 
 #[test]
-fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
+fn audit_and_review_settings_parse() {
     use crate::domain::config::settings::{AuditMode, MergeAfter};
 
     let defaults = load_files(&[]).unwrap();
     let h = defaults.harness.read();
     assert_eq!(h.audit, AuditMode::Ask);
-    assert!(h.review_deliverables);
-    assert!(h.review_global);
+    assert!(h.review);
     assert!(h.reviews_enabled());
-    assert!(h.effective_review_global());
-    assert!(h.merge_review_warning().is_none());
+    assert!(h.reviews_branch());
+    assert!(!h.reviews_deliverable());
     drop(h);
 
-    let off = "audit = \"never\"\nreview_deliverables = false\nreview_global = false\n";
+    let off = "audit = \"never\"\nreview = false\n";
     let off = load(ConfigPart::Code, off);
     let h = off.harness.read();
     assert_eq!(h.audit, AuditMode::Never);
+    assert!(!h.review);
     assert!(!h.reviews_enabled());
-    assert!(!h.effective_review_global());
+    assert!(!h.reviews_branch());
+    assert!(!h.reviews_deliverable());
     drop(h);
 
-    let always = load(
+    let per_deliverable = load(
         ConfigPart::Code,
-        "audit = \"always\"\nmerge_after = \"deliverable\"\nreview_deliverables = false\n\
-         review_global = true\n",
+        "audit = \"always\"\nmerge_after = \"deliverable\"\nreview = true\n",
     );
-    let h = always.harness.read();
+    let h = per_deliverable.harness.read();
     assert_eq!(h.audit, AuditMode::Always);
     assert_eq!(h.merge_after, MergeAfter::Deliverable);
-    assert!(!h.effective_review_global());
-    assert!(!h.reviews_enabled());
-    assert!(h.merge_review_warning().is_some());
+    assert!(h.reviews_enabled());
+    assert!(h.reviews_deliverable());
+    assert!(!h.reviews_branch());
     drop(h);
 
-    // Removed `ask_before_review` must be rejected by `deny_unknown_fields`.
+    // Removed review keys must be rejected by `deny_unknown_fields`.
     assert!(PartFile::parse(ConfigPart::Code, "ask_before_review = true\n").is_err());
+    assert!(PartFile::parse(ConfigPart::Code, "review_deliverables = true\n").is_err());
+    assert!(PartFile::parse(ConfigPart::Code, "review_global = true\n").is_err());
 }
 
 #[test]

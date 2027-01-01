@@ -1,6 +1,7 @@
-//! What looks back at a built deliverable: the tags of its tests, and its summary. Nothing that
-//! is built next needs them, only the trim of the branch and the final review. So they wait for
-//! the last deliverable, then run side by side.
+//! What looks back at a built deliverable: the tags of its tests, and its summary. When closing
+//! is deferred (`merge_after = "feature"`), `PenTag` starts read-only in the background right
+//! after acceptance while Build continues; summaries wait for the end of Build, where both join
+//! before the review and the final branch trim.
 use super::journal::note;
 use super::tag::tag_deliverable;
 use super::turn::run_pilot_turn;
@@ -8,9 +9,7 @@ use crate::base::AbortSignal;
 use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::lead;
-use crate::infra::harness::board::backlog::{
-    Deliverable, has_pending_plan_deliverables, load_backlog, load_deliverables,
-};
+use crate::infra::harness::board::backlog::{Deliverable, load_backlog, load_deliverables};
 use crate::infra::harness::board::folders::execution_file;
 use crate::infra::harness::board::run;
 use crate::infra::harness::logs::activity::with_subject;
@@ -19,32 +18,77 @@ use crate::infra::harness::workspace::git::head_commit;
 
 use anyhow::Result;
 use futures_util::future::join_all;
+use tokio::task::JoinHandle;
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
+
+static TAG_TASKS: LazyLock<Mutex<HashMap<String, JoinHandle<Result<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static TAG_DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Starts read-only `PenTag` in the background for a built deliverable whose closing is deferred.
+/// Must be called after `finish_deliverable` so `run.head` and `run.closing` are already stored.
+pub(super) fn spawn_tag(
+    config: &AppContext,
+    dir: &Path,
+    deliverable: &Deliverable,
+    abort_signal: &AbortSignal,
+) {
+    let id = deliverable.id.clone();
+    let done_id = id.clone();
+    TAG_DONE.lock().unwrap().remove(&id);
+    let tagging = lane_context(config);
+    let dir = dir.to_path_buf();
+    let deliverable = deliverable.clone();
+    let abort_signal = abort_signal.clone();
+    let handle = tokio::spawn(async move {
+        let result = tag_deliverable(&tagging, &dir, &deliverable, &abort_signal).await;
+        if result.is_ok() {
+            TAG_DONE.lock().unwrap().insert(done_id);
+        }
+        result
+    });
+    if let Some(previous) = TAG_TASKS.lock().unwrap().insert(id, handle) {
+        previous.abort();
+    }
+}
+
+fn take_tag_handle(id: &str) -> Option<JoinHandle<Result<()>>> {
+    TAG_TASKS.lock().unwrap().remove(id)
+}
+
+/// Aborts and clears any in-flight background `PenTag` tasks before the Build runtime drops.
+/// Completed IDs stay in `TAG_DONE` so `:resume` does not re-tag deliverables already finished.
+pub(super) fn abort_background_tags() {
+    let handles: Vec<JoinHandle<Result<()>>> = TAG_TASKS
+        .lock()
+        .unwrap()
+        .drain()
+        .map(|(_, handle)| handle)
+        .collect();
+    for handle in handles {
+        handle.abort();
+    }
+}
+
+/// Aborts in-flight background `PenTag` tasks and clears completed markers (full reset).
+pub(super) fn reset_tags() {
+    abort_background_tags();
+    TAG_DONE.lock().unwrap().clear();
+}
 
 /// Whether a built deliverable should go through a per-deliverable review.
-/// Skipped when `review_deliverables = false`, OR when there is only a single deliverable in the
-/// backlog (and Plan is no longer adding more) and the global review will run instead.
-pub(super) fn should_review_deliverable(config: &AppContext, dir: &Path) -> Result<bool> {
-    let harness = config.settings.harness.read();
-    if !harness.review_deliverables {
-        return Ok(false);
-    }
-    let planning_more = crate::infra::harness::runtime::plan::is_running()
-        || has_pending_plan_deliverables(dir)?
-        || crate::infra::harness::board::increments::current(dir)?.is_some_and(|inc| !inc.planned);
-    Ok(
-        !(!planning_more
-            && harness.effective_review_global()
-            && load_deliverables(dir)?.len() == 1),
-    )
+/// True only when `code.review = true` and `code.merge_after = "deliverable"`.
+pub(super) fn should_review_deliverable(config: &AppContext, _dir: &Path) -> Result<bool> {
+    Ok(config.settings.harness.read().reviews_deliverable())
 }
 
 /// Whether a built deliverable is only looked back at once all are built. Not when its review,
 /// or its merge, comes first and needs it.
-pub(super) fn defers_closing(config: &AppContext, dir: &Path) -> Result<bool> {
-    let merges_each = config.settings.harness.read().merges_each();
-    Ok(!merges_each && !should_review_deliverable(config, dir)?)
+pub(super) fn defers_closing(config: &AppContext, _dir: &Path) -> Result<bool> {
+    Ok(!config.settings.harness.read().merges_each())
 }
 
 /// `id` is built. Until its closing, its summary only has the facts, for whoever reads it
@@ -87,10 +131,31 @@ async fn close(
     abort_signal: &AbortSignal,
 ) -> Result<()> {
     let id = &deliverable.id;
+    let tag_handle = take_tag_handle(id);
     // Each agent is the pilot of its own context.
-    let (tagging, summarizing) = (lane_context(config), lane_context(config));
+    let summarizing = lane_context(config);
+    let tag_future = async {
+        match tag_handle {
+            Some(handle) => match handle.await {
+                Ok(result) => result,
+                // If an earlier Build runtime dropped and cancelled the handle, rerun cleanly.
+                Err(err) if err.is_cancelled() => {
+                    let tagging = lane_context(config);
+                    tag_deliverable(&tagging, dir, deliverable, abort_signal).await
+                }
+                Err(err) => Err(anyhow::anyhow!(
+                    "background PenTag task failed for {id}: {err}"
+                )),
+            },
+            None if TAG_DONE.lock().unwrap().contains(id) => Ok(()),
+            None => {
+                let tagging = lane_context(config);
+                tag_deliverable(&tagging, dir, deliverable, abort_signal).await
+            }
+        }
+    };
     let (tagged, summarized) = tokio::join!(
-        tag_deliverable(&tagging, dir, deliverable, abort_signal),
+        tag_future,
         with_subject(
             id.clone(),
             summarize(&summarizing, dir, deliverable, abort_signal)
@@ -98,7 +163,9 @@ async fn close(
     );
     tagged?;
     summarized?;
-    run::set_closing(dir, id, false)
+    run::set_closing(dir, id, false)?;
+    TAG_DONE.lock().unwrap().remove(id);
+    Ok(())
 }
 
 async fn summarize(
@@ -201,7 +268,7 @@ mod tests {
 
     #[test]
     fn single_deliverable_skips_deliverable_review_when_global_review_runs() {
-        use super::should_review_deliverable;
+        use super::{defers_closing, should_review_deliverable};
         use crate::domain::config::settings::MergeAfter;
         use crate::infra::chat::AppContext;
         use crate::infra::harness::board::backlog::{Deliverable, save_deliverables};
@@ -214,27 +281,22 @@ mod tests {
         };
         let config = AppContext::default();
 
-        // Single deliverable + both reviews on -> skip per-deliverable review (global runs instead).
-        save_deliverables(&dir, &[make("D-1")]).unwrap();
+        // Default (review = true, merge_after = feature): branch review runs, not per-deliverable.
+        save_deliverables(&dir, &[make("D-1"), make("D-2")]).unwrap();
         assert!(!should_review_deliverable(&config, &dir).unwrap());
+        assert!(defers_closing(&config, &dir).unwrap());
 
-        // Single deliverable + global review off -> per-deliverable review runs.
-        config.settings.harness.write().review_global = false;
-        assert!(should_review_deliverable(&config, &dir).unwrap());
-
-        // Single deliverable + merge_after: deliverable (no global review) -> per-deliverable review runs.
-        config.settings.harness.write().review_global = true;
+        // review = true + merge_after = deliverable: per-deliverable review runs.
         config.settings.harness.write().merge_after = MergeAfter::Deliverable;
         assert!(should_review_deliverable(&config, &dir).unwrap());
+        assert!(!defers_closing(&config, &dir).unwrap());
 
-        // Two deliverables + both reviews on -> per-deliverable review runs.
-        config.settings.harness.write().merge_after = MergeAfter::Feature;
-        save_deliverables(&dir, &[make("D-1"), make("D-2")]).unwrap();
-        assert!(should_review_deliverable(&config, &dir).unwrap());
-
-        // review_deliverables: false -> never runs per-deliverable review.
-        config.settings.harness.write().review_deliverables = false;
+        // review = false: neither per-deliverable nor branch review runs.
+        config.settings.harness.write().review = false;
         assert!(!should_review_deliverable(&config, &dir).unwrap());
+        config.settings.harness.write().merge_after = MergeAfter::Feature;
+        assert!(!should_review_deliverable(&config, &dir).unwrap());
+        assert!(defers_closing(&config, &dir).unwrap());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

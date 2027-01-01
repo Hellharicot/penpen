@@ -125,10 +125,19 @@ fn finish_if_idle() {
     }
 }
 
+struct AbortTagsGuard;
+
+impl Drop for AbortTagsGuard {
+    fn drop(&mut self) {
+        super::closing::abort_background_tags();
+    }
+}
+
 /// The build, until each deliverable is reviewed, the user stops it, or it fails. When the
 /// user stops a task, they say how the lead goes on, and it goes on from there.
 async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: Option<Route>) {
     use crate::infra::harness::runtime::build::{step, take_stopped_on};
+    let _abort_tags = AbortTagsGuard;
     loop {
         let result = run_deliverables(config, abort_signal.clone(), route.take()).await;
         crate::infra::harness::workspace::setup::record_repo_state();
@@ -197,22 +206,14 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
 async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Result<FinishOutcome> {
     let dir = project_harness_dir()?;
     let merges_each = config.settings.harness.read().merges_each();
+    let reviews_branch = config.settings.harness.read().reviews_branch();
     let is_unreviewed = !merges_each && current_review_verdict(&dir)? == Verdict::Pending;
-    // The trim needs the tags, and the review the summaries.
+    // Wait for background PenTag tasks and finish deferred summaries before review or trim.
     super::closing::close_deferred(config, &dir, abort_signal).await?;
     if merges_each {
         finish_deliverables(config)?;
-    } else if is_unreviewed {
-        // Before the closing menu, whether a final review follows or each deliverable had its own.
-        if !super::trim::trim_branch(config, &dir, abort_signal).await? {
-            crate::infra::harness::runtime::build::step(
-                "branch trimming paused because HEAD changed — inspect the tree and `:resume`",
-            );
-            clear_pending_build_wake();
-            return Ok(FinishOutcome::Waiting);
-        }
     }
-    if is_unreviewed && config.settings.harness.read().effective_review_global() {
+    if is_unreviewed && reviews_branch {
         if !final_review(config, &dir, abort_signal).await? {
             crate::infra::harness::runtime::build::step(
                 "the final review waits — `:resume` goes on",
@@ -251,6 +252,17 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
     };
     if let Some(outcome) = concurrent_work {
         return Ok(outcome);
+    }
+    // Trim once at the end, after review approves (or immediately when branch review is off).
+    if !merges_each
+        && (!reviews_branch || current_review_verdict(&dir)? == Verdict::Approved)
+        && !super::trim::trim_branch(config, &dir, abort_signal).await?
+    {
+        crate::infra::harness::runtime::build::step(
+            "branch trimming paused because HEAD changed — inspect the tree and `:resume`",
+        );
+        clear_pending_build_wake();
+        return Ok(FinishOutcome::Waiting);
     }
     let _ = close_pipeline_menu_raw(config, abort_signal.clone()).await?;
     Ok(FinishOutcome::Done)

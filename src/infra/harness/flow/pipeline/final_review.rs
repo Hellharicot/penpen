@@ -225,7 +225,7 @@ pub async fn final_review(
 /// so there is no final review.
 pub(super) fn finish_deliverables(config: &AppContext) -> Result<()> {
     if config.settings.harness.read().merges_each() {
-        let detail = if config.settings.harness.read().review_deliverables {
+        let detail = if config.settings.harness.read().reviews_deliverable() {
             "each deliverable was reviewed and merged"
         } else {
             "each deliverable was built and merged without review"

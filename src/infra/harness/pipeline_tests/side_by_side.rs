@@ -272,7 +272,7 @@ fn set_up(dir: &Path, url: String) -> AppContext {
         let mut harness = config.settings.harness.write();
         harness.test_commands = vec!["sh -c".into()];
         harness.ask_before = crate::domain::config::settings::AskBefore::Merge;
-        harness.review_deliverables = false;
+        harness.review = false;
         harness.async_oracle = true;
     }
     config.settings.providers.write().clients = serde_json::from_value(json!([{
@@ -308,8 +308,13 @@ async fn check_build(config: &AppContext, dir: &Path, log: &Log) {
     let log = log.lock().unwrap();
     let agents: Vec<&str> = log.iter().map(|v| v.agent.as_str()).collect();
     assert!(
-        !agents.contains(&"PenTag") && !agents.contains(&"PenBuild"),
-        "nothing looks back before the end: {agents:?}"
+        !agents.contains(&"PenBuild"),
+        "summaries still wait for the end: {agents:?}"
+    );
+    let tag_calls_during_build = agents.iter().filter(|a| **a == "PenTag").count();
+    assert!(
+        tag_calls_during_build >= 1,
+        "PenTag starts in the background during Build: {agents:?}"
     );
     let find = |agent: &str, task: &str| -> Vec<&Seen> {
         let is_asked = |v: &&Seen| v.agent == agent && v.first.contains(&format!("Task {task}"));
@@ -333,24 +338,46 @@ async fn check_build(config: &AppContext, dir: &Path, log: &Log) {
 
     let run = run::deliverable_run(dir, "D-1").unwrap();
     assert_eq!(run.status, DeliverableStatus::Done);
-    assert!(run.closing && run.tagged_tests.is_empty());
+    assert!(run.closing);
     let facts = fs::read_to_string(dir.join("deliverables/D-1/execution.md")).unwrap();
     assert!(facts.contains("T-1") && !facts.contains("The story"));
 }
 
-/// Each deliverable gets its own tags and summary, all at the same time.
+/// Each deliverable gets its own tags (started in background during Build) and summary side by side.
 async fn check_closing(config: &AppContext, dir: &Path, log: &Log) {
+    let mut tag_prompts: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|v| v.agent == "PenTag")
+        .map(|v| v.first.clone())
+        .collect();
     log.lock().unwrap().clear();
     close_deferred(config, dir, &create_abort_signal())
         .await
         .unwrap();
     {
         let log = log.lock().unwrap();
-        let is_first = |v: &&Seen| v.first == v.last || v.agent == "PenTag";
-        let turns: Vec<&Seen> = log.iter().filter(is_first).collect();
-        assert_eq!(turns.len(), 8, "two for each deliverable");
-        let first_end = turns.iter().map(|v| v.end).min().unwrap();
-        assert!(turns.iter().all(|v| v.start < first_end), "side by side");
+        let summaries: Vec<&Seen> = log
+            .iter()
+            .filter(|v| v.agent == "PenBuild" && v.first == v.last)
+            .collect();
+        assert_eq!(summaries.len(), 4, "one summary for each deliverable");
+        let first_end = summaries.iter().map(|v| v.end).min().unwrap();
+        assert!(
+            summaries.iter().all(|v| v.start < first_end),
+            "side by side"
+        );
+        tag_prompts.extend(
+            log.iter()
+                .filter(|v| v.agent == "PenTag")
+                .map(|v| v.first.clone()),
+        );
+        assert_eq!(
+            tag_prompts.len(),
+            4,
+            "PenTag runs exactly once per deliverable"
+        );
     }
     for (id, test, other) in [
         ("D-1", "tests/t-1.rs", "t-2"),
@@ -363,10 +390,11 @@ async fn check_closing(config: &AppContext, dir: &Path, log: &Log) {
         let files: Vec<&str> = run.tagged_tests.iter().map(|v| v.file.as_str()).collect();
         assert_eq!(files, [test]);
         // What was built after it is not its own.
-        let log = log.lock().unwrap();
-        let is_asked = |v: &&Seen| v.agent == "PenTag" && v.first.contains(&format!("{id} —"));
-        let asked = log.iter().find(is_asked).unwrap();
-        assert!(!asked.first.contains(other), "{}", asked.first);
+        let asked = tag_prompts
+            .iter()
+            .find(|first| first.contains(&format!("{id} —")))
+            .unwrap();
+        assert!(!asked.contains(other), "{asked}");
     }
 }
 

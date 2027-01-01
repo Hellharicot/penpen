@@ -296,10 +296,11 @@ async fn in_its_own_process() {
     config.settings.harness.write().test_commands = vec!["git grep".into()];
     config.settings.harness.write().check_commands =
         [("txt".to_string(), "git grep -qv broken b.txt".to_string())].into();
-    // There is no one to ask; disable global review for `run_deliverables` so the single
-    // deliverable exercises its per-deliverable review, then re-enable before `check_approval`.
+    // There is no one to ask; `merge_after = Deliverable` exercises the per-deliverable review
+    // path in `run_deliverables`, then switch back to `Feature` before `check_approval`.
     config.settings.harness.write().ask_before = AskBefore::Merge;
-    config.settings.harness.write().review_global = false;
+    config.settings.harness.write().merge_after =
+        crate::domain::config::settings::MergeAfter::Deliverable;
     config.settings.providers.write().clients = serde_json::from_value(json!([{
         "type": "openai", "name": "fake", "api_base": url, "api_key": "x",
         "models": [{"name": "model", "supports_function_calling": true}],
@@ -339,7 +340,8 @@ async fn in_its_own_process() {
     assert_eq!(log[2..6], first, "{log:?}");
 
     // Entering the final review starts its own tests.
-    config.settings.harness.write().review_global = true;
+    config.settings.harness.write().merge_after =
+        crate::domain::config::settings::MergeAfter::Feature;
     crate::infra::harness::board::state::set_tester_ran_tests(&dir, false).unwrap();
     check_approval(&config, &dir).await;
     let found = problems.lock().unwrap().clone();

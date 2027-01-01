@@ -113,16 +113,13 @@ async fn run_single_deliverable(
 fn finish_deliverable_without_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::finish_without_review(dir, id)?;
     note(config, "review_skipped", id);
-    if !config.settings.harness.read().review_deliverables {
+    if !config.settings.harness.read().review {
         say!(
             Dim,
-            "{id} is built — `review_deliverables = false` in code.toml: done, no deliverable review."
+            "{id} is built — `review = false` in code.toml: done, no review."
         );
     } else {
-        say!(
-            Dim,
-            "{id} is built — single deliverable: skipping per-deliverable review in favour of the global review."
-        );
+        say!(Dim, "{id} is built — deferred to the final branch review.");
     }
     Ok(true)
 }
@@ -261,7 +258,8 @@ async fn build_deliverable(
             &format!("`{command}` exit {exit}"),
         );
         if result["exit_code"] == 0 {
-            if defers_closing(config, dir)? {
+            let deferred = defers_closing(config, dir)?;
+            if deferred {
                 closing::defer(dir, id)?;
             } else {
                 super::tag::tag_deliverable(config, dir, &deliverable, abort_signal).await?;
@@ -269,6 +267,9 @@ async fn build_deliverable(
                 summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
             }
             finish_deliverable(dir, id, false)?;
+            if deferred {
+                closing::spawn_tag(config, dir, &deliverable, abort_signal);
+            }
             note(
                 config,
                 "deliverable_built",

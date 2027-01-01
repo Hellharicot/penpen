@@ -14,7 +14,7 @@ penpen -c        # or :code in the TUI
 
 The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.toml`, or the one you chat with. Each agent can have its own: see [Configuring the Agents](#configuring-the-agents).
 
-CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Build, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`_specifier`): you can keep drafting and refining specs at any time. **Plan** runs `_auditor` (optional, configured by `code.audit`) and `_planner` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `_lead` builds deliverables one at a time in **Exec**, while `_reviewer` and `_tester` stream in **Review** (hidden when both `code.review_deliverables` and `code.review_global` are `false`). `:chat` leaves CODE mode, and the work stays where it is.
+CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Build, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`_specifier`): you can keep drafting and refining specs at any time. **Plan** runs `_auditor` (optional, configured by `code.audit`) and `_planner` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `_lead` builds deliverables one at a time in **Exec**, while `_reviewer` and `_tester` stream in **Review** (hidden when `code.review` is `false`). `:chat` leaves CODE mode, and the work stays where it is.
 
 ## The Phases
 
@@ -152,12 +152,11 @@ Once a deliverable is built or accepted, `_lead` writes its summary (once all of
 
 ### Its Review
 
-Review is an optional assurance layer controlled by two independent settings in `code.toml`:
+Review is an optional assurance layer controlled by a single setting in `code.toml`:
 
-- `code.review_deliverables` (default `true`): reviews each deliverable as soon as it is built, before the next one starts. When there is only a single deliverable and `code.review_global` will run instead, the per-deliverable review is skipped so the same diff is not reviewed twice.
-- `code.review_global` (default `true`): runs a global review of the whole branch once all deliverables finish (ignored with a warning when `code.merge_after: deliverable`).
+- `code.review` (default `true`): enables `PenCare` and `PenTest` review. With `code.merge_after = "feature"`, runs one review over the whole branch after Build finishes; with `code.merge_after = "deliverable"`, reviews each deliverable before merging it.
 
-PenTrim goes over the tests of the whole branch once all deliverables finish: before the global review when there is one, before the closing menu otherwise. Just before, PenTag says what the tests of each deliverable are for, all deliverables at once. When each deliverable has its own review or merge, PenTag and PenTrim also go over its tests first. With `code.merge_after: deliverable`, there is no such pass, as all is merged by then. PenTrim never changes a test that PenTag found to be a required guard, which checks behavior that an objective asks to keep: such an edit is refused.
+When `code.merge_after = "feature"`, read-only `PenTag` starts classifying each deliverable's tests in the background as soon as its acceptance passes, reading from its pinned commit while subsequent deliverables build. Once all deliverables finish, deferred summaries complete alongside any remaining `PenTag` runs. `PenTrim` then trims the branch once after the final review approves (or immediately when branch review is disabled). With `code.merge_after = "deliverable"`, `PenTag` and `PenTrim` run on each deliverable before its review or merge, and there is no final branch pass. `PenTrim` never changes a test that `PenTag` found to be a required guard, which checks behavior that an objective asks to keep: such an edit is refused.
 
 When a deliverable finishes without a per-deliverable review, its status is recorded as `done` (not `reviewed`) and commits omit any AI review line unless a review actually ran.
 

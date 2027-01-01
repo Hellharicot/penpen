@@ -117,7 +117,6 @@ fn reload_part(part: ConfigPart, path: &Path, settings: &Settings) -> bool {
             return false;
         }
     };
-    let warning_before = settings.harness.read().merge_review_warning();
     file.apply(settings);
     match part {
         // Never asks the terminal for its theme: this runs in a background thread while
@@ -127,14 +126,7 @@ fn reload_part(part: ConfigPart, path: &Path, settings: &Settings) -> bool {
             crate::domain::ui_port::set_mascot(display.mascot);
             crate::base::style::set_palette(display.palette);
         }
-        ConfigPart::Code => {
-            let warning = settings.harness.read().merge_review_warning();
-            if let (Some(message), None) = (warning, warning_before) {
-                log::warn!("{message}");
-                announce(Kind::Warning, message);
-            }
-        }
-        ConfigPart::Config | ConfigPart::Clients | ConfigPart::Tools => {}
+        ConfigPart::Code | ConfigPart::Config | ConfigPart::Clients | ConfigPart::Tools => {}
     }
     log::info!("Reloaded {name}.toml");
     true

@@ -6,8 +6,7 @@ split = ["spec", "plan", "build"]         # Panes side by side with Alt+S. Also:
 
 # ── Reviews ──────────────────────────────────────────────
 audit = "ask"                             # Check the specs before planning: "never", "ask", "always"
-review_deliverables = true                # Not when there is only one, and review_global is on
-review_global = true                      # The whole branch, at the end
+review = true                             # Per deliverable if merge_after = "deliverable", else branch review
 
 # ── Commits ──────────────────────────────────────────────
 merge_after = "feature"                   # Or "deliverable": no global review then

@@ -247,8 +247,8 @@ pub(super) async fn run_close_action_locked(
 pub(super) fn ensure_close_menu_ready(config: &AppContext, dir: &Path) -> Result<(Verdict, bool)> {
     let global_verdict = current_review_verdict(dir).unwrap_or(Verdict::Pending);
     let global_review_ran = global_verdict != Verdict::Pending;
-    let ready_without_global = !config.settings.harness.read().effective_review_global()
-        && all_deliverables_finished(dir)?;
+    let ready_without_global =
+        !config.settings.harness.read().reviews_branch() && all_deliverables_finished(dir)?;
     if !global_review_ran && !ready_without_global {
         bail!("The review has no verdict yet");
     }

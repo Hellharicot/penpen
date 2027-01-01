@@ -27,9 +27,9 @@ pub(super) fn check_review(context: &AppContext, call: &ToolCall) -> Result<Opti
         return Ok(None);
     }
     // When a global review will run at the end, the tester requirement is enforced there;
-    // when there is no global review (`merge_after = "deliverable"` or `review_global = false`),
-    // each deliverable review is the only review and requires the tester to have run a test.
-    let has_global_review = context.settings.harness.read().effective_review_global();
+    // when `merge_after = "deliverable"`, each deliverable review is the only review and
+    // requires the tester to have run a test.
+    let has_global_review = context.settings.harness.read().reviews_branch();
     let reviewing =
         crate::infra::harness::board::run::reviewing_deliverable(&project_harness_dir()?)?;
     if reviewing.is_some() && has_global_review {
