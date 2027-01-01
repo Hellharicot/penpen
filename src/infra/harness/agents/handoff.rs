@@ -114,6 +114,15 @@ fn add_span(spans: &mut Vec<CodeSpan>, mut span: CodeSpan) {
     spans.insert(place, span);
 }
 
+/// Both, without giving twice what overlaps.
+pub fn join_handoff(first: Vec<CodeSpan>, then: Vec<CodeSpan>) -> Vec<CodeSpan> {
+    let mut spans = first;
+    for span in then {
+        add_span(&mut spans, span);
+    }
+    spans
+}
+
 /// As agents may read it: in the project, and not a dotfile. Also its name from the root.
 fn project_file(project: &Path, file: &str) -> Result<(PathBuf, String)> {
     let root = real_path(project)?;
@@ -179,7 +188,7 @@ pub fn describe_handoff(project: &Path, spans: &[CodeSpan]) -> String {
 }
 
 /// Longer than any in the code, such as in Markdown or doc comments.
-fn fence_for(body: &str) -> String {
+pub fn fence_for(body: &str) -> String {
     let mut longest = 0;
     let mut current = 0;
     for c in body.chars() {

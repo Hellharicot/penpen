@@ -21,6 +21,8 @@ pub const DEFAULT_TEST_RATIO_MAX: f64 = 1.5;
 pub const DEFAULT_MAX_PARALLEL_SEARCHES: usize = 3;
 /// Each test session has its own copy of the project and its own build of it, on disk.
 pub const DEFAULT_MAX_PARALLEL_TESTS: usize = 3;
+/// Default for `code.trace_ahead`.
+pub const DEFAULT_TRACE_AHEAD: usize = 1;
 /// Pure local reads (`run_read`, `read_spec`, `read_trace`, `read_exploration`) cost 0 LLM tokens.
 pub const DEFAULT_MAX_PARALLEL_READS: usize = 8;
 
@@ -317,6 +319,9 @@ pub struct HarnessSettings {
     /// Runs each committed task's `success_command` asynchronously in a sequential background
     /// worker on an isolated snapshot of that commit so `PenDev` can move on immediately.
     pub async_oracle: bool,
+    /// How many of the next tasks `PenTrace` traces, one at a time, while `PenDev` works (`0`
+    /// traces each task in its turn).
+    pub trace_ahead: usize,
 }
 
 impl HarnessSettings {
@@ -421,6 +426,7 @@ impl Default for HarnessSettings {
             max_parallel_tests: DEFAULT_MAX_PARALLEL_TESTS,
             max_parallel_reads: DEFAULT_MAX_PARALLEL_READS,
             async_oracle: false,
+            trace_ahead: DEFAULT_TRACE_AHEAD,
         }
     }
 }

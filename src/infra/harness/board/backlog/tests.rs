@@ -1303,3 +1303,72 @@ fn release_deliverable_rechecks_already_planned_deliverable() {
     assert!(err.contains("T-1 covers no objective"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_tasks_ahead_follow_the_order_of_the_build() {
+    use super::{Deliverable, PlannedTask, save_deliverables, tasks_ahead};
+
+    let dir = std::env::temp_dir().join(format!("penpen-tasks-ahead-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let task = |id: &str, needs: &[&str]| PlannedTask {
+        id: id.into(),
+        title: id.into(),
+        depends_on: needs.iter().map(|v| v.to_string()).collect(),
+        ..Default::default()
+    };
+    let deliverable = |id: &str, needs: &[&str], tasks| Deliverable {
+        id: id.into(),
+        title: id.into(),
+        depends_on: needs.iter().map(|v| v.to_string()).collect(),
+        tasks,
+        ..Default::default()
+    };
+    let planned = [
+        deliverable(
+            "D-1",
+            &[],
+            // T-2 waits for T-3, which waits for the one that is built.
+            vec![
+                task("T-1", &[]),
+                task("T-2", &["T-3"]),
+                task("T-3", &["T-1"]),
+            ],
+        ),
+        deliverable("D-2", &["D-1"], vec![task("T-4", &[])]),
+    ];
+    save_deliverables(&dir, &planned).unwrap();
+    let ahead = |current: &str, count, crosses| -> Vec<String> {
+        let tasks = tasks_ahead(&dir, current, count, crosses).unwrap();
+        tasks.into_iter().map(|v| v.id.clone()).collect()
+    };
+    assert_eq!(ahead("T-1", 1, true), ["T-3"]);
+    assert_eq!(ahead("T-1", 9, true), ["T-3", "T-2", "T-4"]);
+    assert_eq!(ahead("T-1", 9, false), ["T-3", "T-2"]);
+    // T-1 and T-2 come back before the next deliverable.
+    assert_eq!(ahead("T-3", 1, true), ["T-1"]);
+    assert!(ahead("T-4", 9, false).is_empty() && ahead("T-9", 9, true).is_empty());
+
+    // Those that only check the code come along, without taking the place of one to trace.
+    let check = |id: &str| PlannedTask {
+        validation_only: true,
+        ..task(id, &[])
+    };
+    let planned = [
+        deliverable(
+            "D-1",
+            &[],
+            vec![task("T-1", &[]), check("T-2"), check("T-3")],
+        ),
+        deliverable("D-2", &["D-1"], vec![task("T-4", &[]), task("T-5", &[])]),
+    ];
+    save_deliverables(&dir, &planned).unwrap();
+    let ahead = |count, crosses| -> Vec<String> {
+        let tasks = tasks_ahead(&dir, "T-1", count, crosses).unwrap();
+        tasks.iter().map(|v| v.id.clone()).collect()
+    };
+    assert_eq!(ahead(1, true), ["T-2", "T-3", "T-4"]);
+    assert_eq!(ahead(1, false), ["T-2", "T-3"]);
+    assert!(ahead(0, true).is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}

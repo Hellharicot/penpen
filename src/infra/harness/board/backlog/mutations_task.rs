@@ -201,7 +201,7 @@ pub fn update_task(
             live.status.as_str()
         );
     }
-    if live.outline.is_some() {
+    if live.has_started() {
         bail!("Task `{task_id}` has already started: a started task cannot be updated");
     }
     let status = run::deliverable_run(dir, &task.deliverable)?.status;

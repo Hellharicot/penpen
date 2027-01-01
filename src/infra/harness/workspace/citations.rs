@@ -44,6 +44,18 @@ impl Anchors {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
+
+    /// Nobody knows what the lines of `file` held: they are then never found again.
+    pub fn distrust(&mut self, file: &str) {
+        let Some(anchor) = self.files.get_mut(file) else {
+            return;
+        };
+        // As good as the hash of no text.
+        anchor.hash = 0;
+        for span in &mut anchor.spans {
+            (span.first, span.hash) = (0, 0);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +171,25 @@ impl<'a> Code<'a> {
     pub fn locate(&mut self, file: &str, was: &SpanAnchor) -> Option<(usize, usize)> {
         let start = find_again(was, self.lines(file)?)?;
         Some((start, start + was.end - was.start))
+    }
+
+    pub fn anchor(&mut self, file: &str, start: usize, end: usize) -> Option<SpanAnchor> {
+        let span = Span {
+            start,
+            end,
+            at: 0..0,
+        };
+        anchor_span(&span, self.lines(file)?)
+    }
+
+    /// Whether all that was cited in `file` is still in it. `None` when no lines were.
+    pub fn still_holds(&mut self, anchors: &Anchors, file: &str) -> Option<bool> {
+        let spans = &anchors
+            .files
+            .get(file)
+            .filter(|v| !v.spans.is_empty())?
+            .spans;
+        Some(spans.iter().all(|v| self.locate(file, v).is_some()))
     }
 
     /// What the code between these lines starts with.

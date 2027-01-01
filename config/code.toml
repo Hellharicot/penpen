@@ -20,6 +20,7 @@ max_parallel_searches = 3
 max_parallel_tests = 3                    # In a review. Each one keeps a build of your project on disk
 max_parallel_reads = 8
 async_oracle = false                      # Check each commit in the background
+trace_ahead = 1                           # Next tasks that PenTrace prepares while PenDev works. 0: none
 
 # ── Context ──────────────────────────────────────────────
 max_rounds_before_nudge = 0               # Then agents are told to wrap up. 0: never

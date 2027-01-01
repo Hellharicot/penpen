@@ -50,3 +50,7 @@ description = "The outline, in Markdown."
 [parameters.properties.already_done]
 type = "boolean"
 description = "(Optional) The code already does all that the task asks, so there is nothing to change, not even a test. `files` is then empty, and `body` gives the evidence. The success command of the task is run to confirm it. Default false."
+
+[parameters.properties.keep_previous]
+type = "boolean"
+description = "(Optional) Only when you are asked to bring an outline up to date: keeps it, and adds to it. `files`, `handoff` and `body` then only hold what is new or corrected, and can be empty. Default false."

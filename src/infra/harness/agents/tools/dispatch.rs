@@ -120,7 +120,7 @@ impl NativeTools for HarnessTools {
                 && matches!(current_copy(context), Ok(Some(_)));
         let (_read_guard, _write_guard) = if is_in_copy || is_delegate_tool(&call.name) {
             (None, None)
-        } else if is_read_only_tool(&call.name) {
+        } else if is_read_only_tool(&call.name) || is_code_search(&call.name) {
             (
                 Some(crate::infra::harness::board::lock::WORKTREE.read().await),
                 None,
@@ -161,6 +161,12 @@ fn is_read_only_tool(name: &str) -> bool {
         name,
         "run_read" | "read_spec" | "read_trace" | "read_exploration"
     )
+}
+
+/// They read the code through a language server. Beside the reads of other agents, but one after
+/// the other in a batch: they share the server, and the time it has to answer.
+fn is_code_search(name: &str) -> bool {
+    is_code_tool(name) && name != "rename_symbol"
 }
 
 async fn eval_control_tool(

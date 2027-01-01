@@ -5,6 +5,7 @@ use crate::domain::config::settings::AskBefore;
 use crate::domain::harness::decision::Decision;
 use crate::domain::ui_port::{Eye, say, show};
 use crate::infra::chat::AppContext;
+use crate::infra::harness::agents::delegate::outline_task;
 use crate::infra::harness::agents::lead;
 use crate::infra::harness::agents::lead::Route;
 use crate::infra::harness::board::attempts;
@@ -29,7 +30,7 @@ use super::escalation::choose_route;
 use super::escalation::follow_route;
 use super::journal::about;
 use super::journal::note;
-use super::trace_ahead::trace_next_during;
+use super::trace_ahead;
 use super::turn::ask_agent;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -228,6 +229,28 @@ async fn drain_oracle_queue(
     apply_oracle_outcome(config, dir, outcome, fix_wave, abort_signal).await
 }
 
+/// `PenDev` builds the task from its outline, while `PenTrace` prepares the next ones. Returns
+/// the last message.
+async fn build_task(
+    config: &AppContext,
+    dir: &Path,
+    task: &BacklogTask,
+    abort_signal: &AbortSignal,
+) -> Result<String> {
+    let waited = trace_ahead::wait_for(&task.id).await;
+    if waited.as_secs() > 0 {
+        note(config, "trace_waited", &format!("{}s", waited.as_secs()));
+    }
+    let signal = Some(abort_signal.clone());
+    if let Some(closed) = outline_task(config, &task.id, &signal).await? {
+        say!(Done, "{closed}");
+        return Ok(closed);
+    }
+    trace_ahead::start(config, dir, &task.id, abort_signal);
+    let args = json!({"task_id": task.id});
+    ask_agent(config, "dispatch_pendev", &args, abort_signal).await
+}
+
 async fn run_one_task(
     config: &AppContext,
     dir: &Path,
@@ -255,8 +278,7 @@ async fn run_one_task(
         return Ok(keep_going);
     }
     let failures_before = attempts::failure_count(&task.id);
-    let args = json!({"task_id": task.id});
-    let reply = ask_agent(config, "dispatch_pendev", &args, abort_signal).await?;
+    let reply = build_task(config, dir, task, abort_signal).await?;
     // With the outline it got meanwhile.
     let task = read_task(dir, &task.id)?;
     if task.status() == TaskStatus::Done {
@@ -357,10 +379,7 @@ pub async fn run_tasks(
             queue.enqueue(&oracle.project, &deferred)?;
         }
         let drain = drain_oracle_queue(config, &dir, queue, &mut oracle.fix_wave, &abort_signal);
-        let is_clear = |v: &DrainOutcome| matches!(v, DrainOutcome::Clear);
-        let drained =
-            trace_next_during(config, &dir, deliverable, &abort_signal, drain, is_clear).await?;
-        match drained {
+        match drain.await? {
             DrainOutcome::Clear => break,
             DrainOutcome::Paused => return Ok(false),
             DrainOutcome::Reopened => {

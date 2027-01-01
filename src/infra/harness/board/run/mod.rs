@@ -21,10 +21,11 @@ pub use self::deliverables::{
 #[cfg(test)]
 pub use self::deliverables::{build_and_approve, start_deliverable};
 pub use self::tasks::{
-    advance_outline_commits, allocate_task_id, forget_outline, load_runs, record, record_approval,
-    reopen, save_outline, set_lead_notes, set_status, set_task_tests, supersede_task, task_run,
+    advance_outline_commits, allocate_task_id, load_runs, record, record_approval, reopen,
+    save_outline, set_lead_notes, set_status, set_task_tests, start_trace, supersede_task,
+    task_run,
 };
 pub use self::types::{
     CodeSpan, DefectKind, DeliverableRun, DeliverableStatus, FinalDefect, Outline, RUN_FILE,
-    ReportedTest, TaskRun, TaskStatus, TestChange, TestFlag, TestKind,
+    ReportedTest, TaskRun, TaskStatus, TestChange, TestFlag, TestKind, Tracing,
 };

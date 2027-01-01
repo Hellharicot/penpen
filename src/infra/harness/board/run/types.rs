@@ -74,13 +74,41 @@ pub struct Outline {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub scope_commit: String,
     /// SHA-256 of each target and cited file when outlined (empty string when absent).
-    /// Lets speculative outlines survive commits that did not touch those files.
+    /// Lets outlines survive commits that did not touch those files.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blobs: BTreeMap<String, String>,
 }
 
 impl Outline {
     /// Returns the commit base used by scope checks, falling back to `commit`.
+    pub fn scope_base(&self) -> &str {
+        if self.scope_commit.is_empty() {
+            &self.commit
+        } else {
+            &self.scope_commit
+        }
+    }
+}
+
+/// What the last trace of a task started from. The code may change before it ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tracing {
+    pub commit: String,
+    /// See [`Outline::scope_commit`]: what the harness committed while it was traced.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scope_commit: String,
+    /// A hash of the task as it was planned, which can still change before it starts.
+    pub plan: String,
+    /// It was traced before its turn, and has not started yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_ahead: bool,
+    /// The outline before this trace can be kept, and added to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub amends: bool,
+}
+
+impl Tracing {
     pub fn scope_base(&self) -> &str {
         if self.scope_commit.is_empty() {
             &self.commit
@@ -301,9 +329,23 @@ pub struct TaskRun {
     pub lead_notes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Outline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracing: Option<Tracing>,
     /// Tests declared by PenDev when reporting the task done (Axis-C classification).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<ReportedTest>,
+}
+
+impl TaskRun {
+    /// Its outline was written before its turn: it must be checked against the code first.
+    pub fn is_ahead(&self) -> bool {
+        self.tracing.as_ref().is_some_and(|v| v.is_ahead)
+    }
+
+    /// From then on, its plan no longer changes.
+    pub fn has_started(&self) -> bool {
+        self.outline.is_some() && !self.is_ahead()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

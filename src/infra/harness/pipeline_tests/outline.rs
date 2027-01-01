@@ -1,7 +1,7 @@
 //! Tasks from their outline to their commit, with a scripted model.
 use crate::base::create_abort_signal;
 use crate::domain::client::ToolCall;
-use crate::domain::config::settings::AskBefore;
+use crate::domain::config::settings::{AskBefore, MergeAfter};
 use crate::infra::chat::{AppContext, eval_tool_calls};
 use crate::infra::harness::agents::tools::HarnessTools;
 use crate::infra::harness::board::backlog::{
@@ -235,6 +235,14 @@ fn list_a_server(config: &AppContext) {
         }];
 }
 
+fn follow_the_script(config: &AppContext) {
+    let mut harness = config.settings.harness.write();
+    harness.ask_before = AskBefore::Merge;
+    harness.merge_after = MergeAfter::Deliverable;
+    // It has one order. See `ahead` for the other way.
+    harness.trace_ahead = 0;
+}
+
 #[tokio::test]
 #[ignore = "run by the test above"]
 async fn in_its_own_process() {
@@ -298,9 +306,7 @@ async fn in_its_own_process() {
         [("txt".to_string(), "git grep -qv broken b.txt".to_string())].into();
     // There is no one to ask; `merge_after = Deliverable` exercises the per-deliverable review
     // path in `run_deliverables`, then switch back to `Feature` before `check_approval`.
-    config.settings.harness.write().ask_before = AskBefore::Merge;
-    config.settings.harness.write().merge_after =
-        crate::domain::config::settings::MergeAfter::Deliverable;
+    follow_the_script(&config);
     config.settings.providers.write().clients = serde_json::from_value(json!([{
         "type": "openai", "name": "fake", "api_base": url, "api_key": "x",
         "models": [{"name": "model", "supports_function_calling": true}],
@@ -340,8 +346,7 @@ async fn in_its_own_process() {
     assert_eq!(log[2..6], first, "{log:?}");
 
     // Entering the final review starts its own tests.
-    config.settings.harness.write().merge_after =
-        crate::domain::config::settings::MergeAfter::Feature;
+    config.settings.harness.write().merge_after = MergeAfter::Feature;
     crate::infra::harness::board::state::set_tester_ran_tests(&dir, false).unwrap();
     check_approval(&config, &dir).await;
     let found = problems.lock().unwrap().clone();

@@ -14,7 +14,7 @@ mod tests;
 mod waits;
 
 pub(crate) use self::compress::compress_after_code_turn;
-pub use self::eval::{eval_delegate_tool, trace_ahead};
+pub use self::eval::{eval_delegate_tool, outline_task, trace_ahead};
 #[cfg(test)]
 pub use self::prompt::build_delegate_user_message;
 pub(crate) use self::prompt::{build_subagent_system_prompt, is_delegate_tool, note_interruption};

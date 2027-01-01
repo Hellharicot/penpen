@@ -913,3 +913,29 @@ fn not_created_yet_status_is_counted_without_tool_error() {
     assert_eq!(summary.total_errors, 0);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_fates_of_outlines_are_counted() {
+    let mut rows = String::from(
+        "timestamp,lane,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd\n",
+    );
+    for (event, detail) in [
+        ("trace_full", "no outline yet"),
+        ("trace_moved", "a.rs"),
+        ("trace_waited", "12s"),
+        ("trace_moved", "b.rs"),
+        ("trace_waited", "3s"),
+    ] {
+        rows += &format!(
+            "2027-01-01T02-18-16,build,Phase 4 (Build),D-1/T-1,PenTrace,{event},,{detail},,0,0,0,0,0.0\n"
+        );
+    }
+    let dir = std::env::temp_dir().join(format!("penpen-fates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("logs.csv");
+    std::fs::write(&path, rows).unwrap();
+    let text = format_text(&summarize_files(&[path]).unwrap(), 5);
+    let line = "Outlines when their task started: moved=2, full=1 | waited for PenTrace: 15s";
+    assert!(text.contains(line), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -8,11 +8,15 @@ use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::outline::{
     close_if_already_done, close_if_validation_only, describe_request_with_cache,
-    has_usable_outline, is_outlined_in,
+    describe_tasks_before, has_usable_outline, is_outlined_in,
 };
 use crate::infra::harness::agents::tester_turn::{self, TesterTurn};
+use crate::infra::harness::agents::trace_renewal::{Renewal, plan_of, remember_anchors, renew};
 use crate::infra::harness::board::backlog::{BacklogTask, read_task, validate_dispatch_task};
+use crate::infra::harness::board::run;
+use crate::infra::harness::board::run::Tracing;
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
+use crate::infra::harness::workspace::git::head_commit;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -121,7 +125,7 @@ pub async fn eval_delegate_tool(
 
 /// Here rather than up to the lead, so that no task starts without its scope. Returns why
 /// the task needs no developer, if so.
-async fn outline_task(
+pub async fn outline_task(
     config: &AppContext,
     task_id: &str,
     abort_signal: &Option<AbortSignal>,
@@ -129,7 +133,7 @@ async fn outline_task(
     let dir = crate::infra::harness::workspace::project::project_harness_dir()?;
     let task = validate_dispatch_task(&dir, task_id)?;
     let project = std::env::current_dir()?;
-    if !has_usable_outline(&project, &task)
+    if !is_ready(&project, &task)
         && let Some(closed) = close_if_validation_only(
             &config.settings,
             &dir,
@@ -142,52 +146,132 @@ async fn outline_task(
         return Ok(Some(closed));
     }
     loop {
-        let task =
-            write_outline(config, &dir, task_id, validate_dispatch_task, abort_signal).await?;
+        let task = write_outline(config, &dir, task_id, abort_signal).await?;
         let signal = abort_signal.clone();
         let closed = close_if_already_done(&config.settings, &dir, &task, signal).await?;
-        if closed.is_some() || has_usable_outline(&project, &task) {
+        if closed.is_some() || is_ready(&project, &task) {
             return Ok(closed);
         }
     }
 }
 
-/// Writes the outline of `task` before its deliverable can start. It never runs its command.
+/// One that was written before its turn is first checked by `renew`, even at the same commit.
+fn is_ready(project: &Path, task: &BacklogTask) -> bool {
+    !task.run.is_ahead() && has_usable_outline(project, task)
+}
+
+fn log_trace(config: &AppContext, event: &str, detail: &str) {
+    crate::infra::harness::logs::activity::log_event(
+        &config.settings.harness,
+        &crate::infra::harness::logs::activity::HarnessEvent {
+            role: "PenTrace",
+            event,
+            detail,
+            ..Default::default()
+        },
+    );
+}
+
+fn tracing(task: &BacklogTask) -> Tracing {
+    Tracing {
+        commit: head_commit(),
+        plan: plan_of(task),
+        ..Default::default()
+    }
+}
+
+/// Writes the outline of `task` before its turn, while `before` are built or wait for it. It
+/// never runs its command.
 pub async fn trace_ahead(
     config: &AppContext,
     dir: &Path,
     task: &BacklogTask,
+    before: &[BacklogTask],
     abort_signal: AbortSignal,
 ) -> Result<()> {
     let subject = format!("{}/{}", task.deliverable, task.id);
-    let signal = Some(abort_signal);
-    let trace = write_outline(config, dir, &task.id, read_task, &signal);
+    let trace = async {
+        say!(Next, "PenTrace traces {} ahead", task.id);
+        let started = Tracing {
+            is_ahead: true,
+            ..tracing(task)
+        };
+        run::start_trace(dir, &task.id, started)?;
+        let request = describe_full_trace(dir, task)? + &describe_tasks_before(before);
+        let is_recorded = |v: &BacklogTask| v.run.outline.is_some();
+        let signal = Some(abort_signal);
+        run_trace(config, dir, task, request, is_recorded, &signal).await
+    };
     let trace = crate::infra::harness::runtime::routing::scope_caller(trace);
-    crate::infra::harness::logs::activity::with_subject(subject, trace).await?;
-    Ok(())
+    crate::infra::harness::logs::activity::with_subject(subject, trace).await
 }
 
-/// `read` gives the task, or refuses it.
+fn describe_full_trace(dir: &Path, task: &BacklogTask) -> Result<String> {
+    let project = std::env::current_dir()?;
+    let run = run::deliverable_run(dir, &task.deliverable)?;
+    let explorations =
+        crate::infra::harness::agents::blackboard_tools::describe_deliverable_explorations(
+            dir,
+            &task.deliverable,
+        );
+    Ok(describe_request_with_cache(dir, &project, task, &run.changed_since_plan) + &explorations)
+}
+
+/// The outline of `task_id`, which starts now: what is left of the one it has, or a new one.
 async fn write_outline(
     config: &AppContext,
     dir: &Path,
     task_id: &str,
-    read: fn(&Path, &str) -> Result<BacklogTask>,
     abort_signal: &Option<AbortSignal>,
 ) -> Result<BacklogTask> {
-    let mut task = read(dir, task_id)?;
+    let task = validate_dispatch_task(dir, task_id)?;
     let project = std::env::current_dir()?;
-    if has_usable_outline(&project, &task) {
+    if is_ready(&project, &task) {
         return Ok(task);
     }
-    say!(Next, "PenTrace traces the scope of {task_id}");
+    let (request, amends) = match renew(dir, &project, &task) {
+        Renewal::Kept { outline, moved } => {
+            remember_anchors(dir, &project, task_id, &outline);
+            run::save_outline(dir, task_id, outline)?;
+            run::start_trace(dir, task_id, tracing(&task))?;
+            match moved.is_empty() {
+                true => log_trace(config, "trace_reused", ""),
+                false => log_trace(config, "trace_moved", &moved.join(" ")),
+            }
+            say!(Dim, "The outline of {task_id} still holds.");
+            return validate_dispatch_task(dir, task_id);
+        }
+        Renewal::Amend { request, suspects } => {
+            log_trace(config, "trace_amended", &suspects.join(" "));
+            say!(Next, "PenTrace brings the outline of {task_id} up to date");
+            (request, true)
+        }
+        Renewal::Full(reason) => {
+            log_trace(config, "trace_full", reason);
+            say!(Next, "PenTrace traces the scope of {task_id}");
+            (describe_full_trace(dir, &task)?, false)
+        }
+    };
+    let started = Tracing {
+        amends,
+        ..tracing(&task)
+    };
+    run::start_trace(dir, task_id, started)?;
+    let is_recorded = |v: &BacklogTask| is_outlined_in(&project, v);
+    run_trace(config, dir, &task, request, is_recorded, abort_signal).await?;
+    validate_dispatch_task(dir, task_id)
+}
+
+async fn run_trace(
+    config: &AppContext,
+    dir: &Path,
+    task: &BacklogTask,
+    mut request: String,
+    is_recorded: impl Fn(&BacklogTask) -> bool,
+    abort_signal: &Option<AbortSignal>,
+) -> Result<()> {
+    let task_id = &task.id;
     let session_name = format!("outliner-{task_id}");
-    let run = crate::infra::harness::board::run::deliverable_run(dir, &task.deliverable)?;
-    let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan)
-        + &crate::infra::harness::agents::blackboard_tools::describe_deliverable_explorations(
-            dir,
-            &task.deliverable,
-        );
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
         let tool = "dispatch_pendev";
@@ -202,9 +286,8 @@ async fn write_outline(
         )
         .await?;
         crate::domain::ui_port::start_line();
-        task = read(dir, task_id)?;
-        if is_outlined_in(&project, &task) {
-            return Ok(task);
+        if is_recorded(&read_task(dir, task_id)?) {
+            return Ok(());
         }
         request = format!("The outline of {task_id} is not recorded: call `write_outline`.");
     }

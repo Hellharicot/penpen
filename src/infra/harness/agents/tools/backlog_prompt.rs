@@ -79,9 +79,7 @@ fn describe_task_change(dir: &Path, call: &ToolCall) -> Option<String> {
             .ok()?;
     let task = read_task(dir, &id).ok()?;
     let live = crate::infra::harness::board::run::task_run(dir, &id).ok()?;
-    if live.status != crate::infra::harness::board::run::TaskStatus::Pending
-        || live.outline.is_some()
-    {
+    if live.status != crate::infra::harness::board::run::TaskStatus::Pending || live.has_started() {
         return None;
     }
     if let Some(title) = change.title.as_deref()

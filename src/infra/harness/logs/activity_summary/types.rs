@@ -209,6 +209,10 @@ pub(super) struct Summary {
     pub(super) auto_by_mode: Vec<(String, u64)>,
     pub(super) auto_by_tool: Vec<(String, u64)>,
     pub(super) user_decisions: Vec<(String, u64)>,
+    /// What became of each outline when its task started, by event.
+    pub(super) traces: Vec<(String, u64)>,
+    /// The time that tasks waited for a trace in progress.
+    pub(super) trace_waited_seconds: u64,
     pub(super) anomalies: BTreeMap<&'static str, Vec<AnomalyEntry>>,
     pub(super) compress_deltas: CompressDeltaStats,
     pub(super) subjects: Vec<SubjectRow>,

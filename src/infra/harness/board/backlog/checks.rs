@@ -72,21 +72,49 @@ fn next_of<'a>(
     })
 }
 
-/// The first task to build once the deliverable `current` is finished.
-pub fn task_after(dir: &Path, current: &str) -> Result<Option<BacklogTask>> {
-    let mut runs = run::load_deliverable_runs(dir)?;
-    runs.entry(current.to_string()).or_default().status = DeliverableStatus::Done;
+/// The next tasks after `current`, if all goes well, up to `count` that need an outline: those
+/// that only check the code come along without being counted. Those of the next deliverables too
+/// when `crosses`.
+pub fn tasks_ahead(
+    dir: &Path,
+    current: &str,
+    count: usize,
+    crosses: bool,
+) -> Result<Vec<BacklogTask>> {
     let deliverables = load_deliverables(dir)?;
-    let Some(next) = next_of(&deliverables, &runs) else {
-        return Ok(None);
+    let mut runs = run::load_deliverable_runs(dir)?;
+    let mut tasks = load_backlog(dir)?;
+    let mut ahead = vec![];
+    let Some(task) = tasks.iter_mut().find(|t| t.id == current) else {
+        return Ok(ahead);
     };
-    let tasks = load_backlog(dir)?;
-    let first = tasks.iter().find(|t| {
-        t.deliverable == next.id
-            && t.status() == TaskStatus::Pending
-            && waits_for(t, &tasks, &deliverables, &runs).is_empty()
-    });
-    Ok(first.cloned())
+    task.run.status = TaskStatus::Done;
+    let mut deliverable = task.deliverable.clone();
+    let mut left = count;
+    while left > 0 {
+        let is_open = |t: &BacklogTask| t.deliverable == deliverable && !t.status().is_closed();
+        let next = tasks
+            .iter()
+            .position(|t| is_open(t) && waits_for(t, &tasks, &deliverables, &runs).is_empty());
+        if let Some(index) = next {
+            if !tasks[index].validation_only {
+                left -= 1;
+            }
+            ahead.push(tasks[index].clone());
+            tasks[index].run.status = TaskStatus::Done;
+            continue;
+        }
+        // What is left waits for something that nobody builds.
+        if !crosses || tasks.iter().any(is_open) {
+            break;
+        }
+        runs.entry(deliverable).or_default().status = DeliverableStatus::Done;
+        let Some(next) = next_of(&deliverables, &runs) else {
+            break;
+        };
+        deliverable = next.id.clone();
+    }
+    Ok(ahead)
 }
 
 /// The next task to run, in `deliverable` when given.

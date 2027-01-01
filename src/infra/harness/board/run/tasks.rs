@@ -1,4 +1,4 @@
-use super::types::{Outline, ReportedTest, TaskRun, TaskStatus, id_number, load, save};
+use super::types::{Outline, ReportedTest, TaskRun, TaskStatus, Tracing, id_number, load, save};
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -108,7 +108,12 @@ pub fn save_outline(dir: &Path, task_id: &str, outline: Outline) -> Result<()> {
     update(dir, task_id, |task| task.outline = Some(outline))
 }
 
-/// Advances every outline pinned at `prev_head` to `new_head` after the harness itself makes a
+/// Before `PenTrace` reads anything.
+pub fn start_trace(dir: &Path, task_id: &str, tracing: Tracing) -> Result<()> {
+    update(dir, task_id, |task| task.tracing = Some(tracing))
+}
+
+/// Advances every outline, and every trace in progress, pinned at `prev_head` to `new_head` after the harness itself makes a
 /// verified commit. Verifies `new_head` is the exact single-parent child of `prev_head` so a
 /// concurrent Git writer cannot slip an unverified commit in between. Outlines whose base commit
 /// does not match `prev_head` are left untouched so `changes_outside` still reports stray changes.
@@ -127,6 +132,12 @@ pub fn advance_outline_commits(dir: &Path, prev_head: &str, new_head: &str) -> R
             && outline.scope_base() == prev_head
         {
             outline.scope_commit = new_head.to_string();
+            changed = true;
+        }
+        if let Some(tracing) = task.tracing.as_mut()
+            && tracing.scope_base() == prev_head
+        {
+            tracing.scope_commit = new_head.to_string();
             changed = true;
         }
     }
@@ -151,11 +162,6 @@ fn is_direct_single_parent(parent: &str, child: &str) -> bool {
         crate::infra::sys::git::git(&["rev-parse", "-q", "--verify", &second_parent]),
         Ok((true, _, _))
     )
-}
-
-/// The task is as if it had never been traced.
-pub fn forget_outline(dir: &Path, task_id: &str) -> Result<()> {
-    update(dir, task_id, |task| task.outline = None)
 }
 
 /// What the user did when asked to approve the task, from `stamp`. A task can be asked

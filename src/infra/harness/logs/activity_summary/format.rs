@@ -431,6 +431,19 @@ fn push_summary_footer(lines: &mut Vec<String>, summary: &Summary, top: usize) {
         ));
     }
 
+    if !summary.traces.is_empty() {
+        let fates: Vec<String> = summary
+            .traces
+            .iter()
+            .map(|(fate, count)| format!("{fate}={count}"))
+            .collect();
+        lines.push(format!(
+            "Outlines when their task started: {} | waited for PenTrace: {}s",
+            fates.join(", "),
+            summary.trace_waited_seconds
+        ));
+    }
+
     if !summary.user_decisions.is_empty() {
         let dec_str = summary
             .user_decisions

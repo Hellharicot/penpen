@@ -94,6 +94,8 @@ struct SummaryAccumulator {
     auto_by_tool: IndexMap<String, u64>,
     auto_by_mode: IndexMap<String, u64>,
     user_decisions: IndexMap<String, u64>,
+    traces: IndexMap<String, u64>,
+    trace_waited_seconds: u64,
     anomalies: BTreeMap<&'static str, Vec<AnomalyEntry>>,
     subjects: HashMap<String, SubjectStats>,
     rss: Option<RssStats>,
@@ -132,6 +134,8 @@ impl Default for SummaryAccumulator {
             auto_by_tool: IndexMap::new(),
             auto_by_mode: IndexMap::new(),
             user_decisions: IndexMap::new(),
+            traces: IndexMap::new(),
+            trace_waited_seconds: 0,
             anomalies: BTreeMap::new(),
             subjects: HashMap::new(),
             rss: None,
@@ -187,6 +191,16 @@ impl SummaryAccumulator {
                     stats.max_event = label;
                 }
             }
+        }
+    }
+
+    fn record_trace(&mut self, event: &str, detail: &str) {
+        match event.strip_prefix("trace_") {
+            Some("waited") => self.trace_waited_seconds += safe_int(detail.trim_end_matches('s')),
+            Some(fate @ ("reused" | "moved" | "amended" | "full")) => {
+                *self.traces.entry(fate.to_string()).or_default() += 1;
+            }
+            _ => {}
         }
     }
 
@@ -356,6 +370,7 @@ impl SummaryAccumulator {
             "rss_kb" => self.record_rss(detail),
             _ => {}
         }
+        self.record_trace(event, detail);
         self.record_anomaly(event, ts_raw, subject, role, detail);
     }
 
@@ -509,6 +524,8 @@ impl SummaryAccumulator {
             auto_by_mode: sort_counts(self.auto_by_mode),
             auto_by_tool: sort_counts(self.auto_by_tool),
             user_decisions: sort_counts(self.user_decisions),
+            traces: sort_counts(self.traces),
+            trace_waited_seconds: self.trace_waited_seconds,
             anomalies: self.anomalies,
             compress_deltas: self.compress_deltas,
             subjects: subject_rows,

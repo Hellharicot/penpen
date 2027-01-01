@@ -5,11 +5,13 @@
 ### Added
 
 - `check_commands` in `tools.toml`: for each file extension, the command that says whether the code compiles, such as `rs = "cargo check --tests"`. In CODE mode, PenDev can run it, and no task is committed while it fails.
+- `trace_ahead` in `code.toml`: how many of the next tasks PenTrace prepares while PenDev works. It is 1 by default, and 0 traces each task in its turn.
 
 ### Changed
 
+- In CODE mode, PenTrace works on the next task while PenDev builds the one before, also within a deliverable and when one depends on the other. A commit no longer undoes an outline: what it cites is found again where it moved, and PenTrace only completes it where that code changed. `summary.txt` says how many were reused, moved, amended or traced in full.
 - In CODE mode, PenDev starts from the code it needs: PenTrace names the functions and types that matter, language servers find them, and PenPen gives their current code with the task. PenDev no longer gets whole explorations: PenTrace keeps the facts that the task needs.
-- The next deliverable starts sooner. Tags and summaries wait for the last one, then run at the same time, and only the trim of the whole branch is left. With `async_oracle`, the acceptance command runs in the copy that is already built, and PenTrace starts on the next deliverable meanwhile. Nothing changes when each deliverable has its own review or merge.
+- The next deliverable starts sooner. Tags and summaries wait for the last one, then run at the same time, and only the trim of the whole branch is left. With `async_oracle`, the acceptance command runs in the copy that is already built. Nothing changes when each deliverable has its own review or merge.
 - In a review, several PenTest run at the same time, each in its own copy: see `max_parallel_tests` in `code.toml`.
 - After a final review that asked for changes, the next one reads only what changed since, and runs the whole test suite once.
 - Language servers stay on during the whole build, instead of starting again for each task.

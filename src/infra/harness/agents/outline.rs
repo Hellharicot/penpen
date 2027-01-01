@@ -1,14 +1,18 @@
-//! The outline of a task: where the code has to change, and what it affects. `_outliner`
-//! writes it just before the task starts, as the previous ones have changed the code.
+//! The outline of a task: where the code has to change, and what it affects. `PenTrace` writes
+//! it while the previous task is built, or just before the task starts. See `trace_renewal` for
+//! what the previous ones have changed meanwhile.
 use crate::base::AbortSignal;
 use crate::domain::config::settings::Settings;
 use crate::domain::harness::scope::is_always_in_scope;
 use crate::infra::harness::agents::handoff::parse_handoff;
+use crate::infra::harness::agents::trace_renewal::{
+    amend, changed_since, hash_worktree_file, outline_to_keep, remember_anchors, snapshot_blobs,
+};
 use crate::infra::harness::board::attempts;
 use crate::infra::harness::board::backlog::{
     BacklogTask, build_task_context, mark_task_done, read_task,
 };
-use crate::infra::harness::board::run::{CodeSpan, Outline, save_outline};
+use crate::infra::harness::board::run::{Outline, save_outline};
 use crate::infra::harness::sandbox::oracle::run_success_command;
 use crate::infra::harness::workspace::git::head_commit;
 use crate::infra::sys::{git, git_in_folder};
@@ -16,7 +20,7 @@ use crate::infra::sys::{git, git_in_folder};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 /// Whether the task can start with the outline it has (commit check only).
@@ -63,33 +67,6 @@ fn blobs_match(project: &Path, outline: &Outline) -> bool {
         .all(|(file, expected)| hash_worktree_file(project, file) == *expected)
 }
 
-fn hash_worktree_file(project: &Path, rel: &str) -> String {
-    std::fs::read(project.join(rel))
-        .map(|bytes| crate::base::sha256_bytes(&bytes))
-        .unwrap_or_default()
-}
-
-fn snapshot_blobs(
-    project: &Path,
-    files: &BTreeSet<String>,
-    handoff: &[CodeSpan],
-    body: &str,
-) -> BTreeMap<String, String> {
-    let mut blobs = BTreeMap::new();
-    for file in files.iter().chain(handoff.iter().map(|v| &v.file)) {
-        blobs.insert(file.clone(), hash_worktree_file(project, file));
-    }
-    for file in body
-        .lines()
-        .flat_map(crate::infra::harness::workspace::citations::cited_files)
-    {
-        blobs
-            .entry(file.clone())
-            .or_insert_with(|| hash_worktree_file(project, &file));
-    }
-    blobs
-}
-
 /// What `_outliner` is asked. `changed` are the files that the build changed after the
 /// deliverable of the task was planned.
 pub fn describe_request(task: &BacklogTask, changed: &[String]) -> String {
@@ -124,6 +101,26 @@ pub fn describe_request(task: &BacklogTask, changed: &[String]) -> String {
     request
 }
 
+/// What `PenTrace` has to expect, when it works before its turn.
+pub fn describe_tasks_before(before: &[BacklogTask]) -> String {
+    if before.is_empty() {
+        return String::new();
+    }
+    let mut text = "\n## Done before this task\n\nThese tasks are being written while you trace, \
+                    some perhaps in the files that you read. They are finished when yours starts, \
+                    so trace it as it will be then: count on what they add, and leave their work \
+                    out of the outline. What they change is given to you later, so describe the \
+                    code that you find, without waiting for them or guessing their lines.\n\n"
+        .to_string();
+    for task in before {
+        text += &build_task_context(task)
+            .replace("\n## ", "\n### ")
+            .replacen("## ", "### ", 1);
+        text.push('\n');
+    }
+    text
+}
+
 /// Same as [`describe_request`], plus what earlier outlines said that still holds.
 pub fn describe_request_with_cache(
     dir: &Path,
@@ -135,16 +132,8 @@ pub fn describe_request_with_cache(
         + &crate::infra::harness::agents::trace_notes::describe_notes(dir, project, task)
 }
 
-pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Result<Value> {
-    let text = |key: &str| arguments[key].as_str().unwrap_or_default().trim();
-    let (task_id, body) = (text("task_id"), text("body"));
-    if body.is_empty() {
-        bail!("`write_outline` requires a non-empty `body`");
-    }
-    let status = read_task(dir, task_id)?.status();
-    if status.is_closed() {
-        bail!("{task_id} is already {}", status.as_str());
-    }
+/// The files of `write_outline`, as Git names them.
+fn outlined_files(project: &Path, arguments: &Value) -> Result<BTreeSet<String>> {
     let mut files = BTreeSet::new();
     for (key, must_exist) in [("files", true), ("new_files", false)] {
         for file in arguments[key].as_array().into_iter().flatten() {
@@ -156,8 +145,27 @@ pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Resu
             files.insert(name);
         }
     }
-    let already_done = arguments["already_done"].as_bool().unwrap_or_default();
-    if files.is_empty() && !already_done {
+    Ok(files)
+}
+
+pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Result<Value> {
+    let text = |key: &str| arguments[key].as_str().unwrap_or_default().trim();
+    let flag = |key: &str| arguments[key].as_bool().unwrap_or_default();
+    let (task_id, body) = (text("task_id"), text("body"));
+    let (already_done, keeps) = (flag("already_done"), flag("keep_previous"));
+    if body.is_empty() && !keeps {
+        bail!("`write_outline` requires a non-empty `body`");
+    }
+    if already_done && keeps {
+        bail!("With `already_done`, write the whole outline: leave `keep_previous` out");
+    }
+    let task = read_task(dir, task_id)?;
+    let status = task.status();
+    if status.is_closed() {
+        bail!("{task_id} is already {}", status.as_str());
+    }
+    let mut files = outlined_files(project, arguments)?;
+    if files.is_empty() && !already_done && !keeps {
         bail!(
             "`write_outline` requires the files to change in `files`, or in `new_files`. If the \
              code already does all that the task asks, set `already_done`"
@@ -166,20 +174,31 @@ pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Resu
     if already_done && !files.is_empty() {
         bail!("With `already_done`, there is no file to change: leave `files` empty");
     }
-    let handoff = parse_handoff(project, arguments)?;
-    let blobs = snapshot_blobs(project, &files, &handoff, body);
+    let mut handoff = parse_handoff(project, arguments)?;
+    let mut body = body.to_string();
+    if keeps {
+        let kept = outline_to_keep(dir, project, &task)?;
+        let amended = amend(kept, &mut files, handoff, &body);
+        (body, handoff) = (amended.body, amended.handoff);
+    }
+    // The code may have changed since it started.
+    let (commit, scope_commit) = match task.run.tracing {
+        Some(tracing) => (tracing.commit, tracing.scope_commit),
+        None => (head_commit(), String::new()),
+    };
     let outline = Outline {
+        blobs: snapshot_blobs(project, &files, &handoff, &body),
         files: files.into_iter().collect(),
-        body: body.to_string(),
+        body,
         handoff,
         already_done,
-        commit: head_commit(),
-        scope_commit: String::new(),
-        blobs,
+        commit,
+        scope_commit,
     };
-    save_outline(dir, task_id, outline)?;
+    remember_anchors(dir, project, task_id, &outline);
     // Also when it is already done: the evidence is code that stays as it is.
-    crate::infra::harness::agents::trace_notes::remember_outline(dir, project, body);
+    crate::infra::harness::agents::trace_notes::remember_outline(dir, project, &outline.body);
+    save_outline(dir, task_id, outline)?;
     attempts::close_scope_gap(task_id);
     Ok(json!({"task_id": task_id, "status": "written"}))
 }
@@ -228,29 +247,9 @@ pub fn changes_outside(task: &BacklogTask) -> Result<Vec<String>> {
     else {
         return Ok(vec![]);
     };
-    let changed = [
-        // Since the outline (advanced past verified harness commits), in case the developer commits.
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--relative",
-            "-z",
-            outline.scope_base(),
-        ][..],
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-    ];
-    let mut outside = BTreeSet::new();
-    for args in changed {
-        let (ok, files, stderr) = git(args)?;
-        if !ok {
-            bail!("`git {}` failed: {}", args[0], stderr.trim());
-        }
-        let is_outside = |v: &&str| {
-            !v.is_empty() && !is_always_in_scope(v) && !outline.files.iter().any(|file| file == v)
-        };
-        outside.extend(files.split('\0').filter(is_outside).map(str::to_string));
-    }
+    // Since the outline (advanced past verified harness commits), in case the developer commits.
+    let mut outside = changed_since(outline.scope_base())?;
+    outside.retain(|v| !is_always_in_scope(v) && !outline.files.contains(v));
     Ok(outside.into_iter().collect())
 }
 

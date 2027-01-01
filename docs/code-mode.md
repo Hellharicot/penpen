@@ -138,7 +138,7 @@ The rest of what the agents of the build say is in their conversations and, when
 
 ## Each Deliverable
 
-A deliverable starts once the deliverables it depends on are built. Its tasks run one by one, as in [Each Task](#each-task). Once they are all closed, PenPen runs its acceptance command. With `code.async_oracle`, it runs in the copy that has just checked the tasks, and again in the project if it fails there. While the last checks run, `_outliner` already traces the first task of the next deliverable. If you did not list that command, you are asked before it runs.
+A deliverable starts once the deliverables it depends on are built. Its tasks run one by one, as in [Each Task](#each-task). Once they are all closed, PenPen runs its acceptance command. With `code.async_oracle`, it runs in the copy that has just checked the tasks, and again in the project if it fails there. `_outliner` may already have traced the first task of the next deliverable: see [Each Task](#each-task). If you did not list that command, you are asked before it runs.
 
 When the acceptance command passes, the deliverable is built. When it fails, no developer works on it: `_lead` gets the output in a conversation of its own for the deliverable, and chooses who goes on:
 
@@ -177,6 +177,14 @@ Before a task starts, `_outliner` traces its scope in the current code: the crit
 
 With [`check_commands`](tools.md#checking-that-the-code-compiles), `_dev` can check that its changes compile, and no task is committed while they do not.
 
+`_outliner` does not wait for its turn: while `_dev` works on a task, it traces the next one, or as many as `code.trace_ahead` says (`1` by default, `0` for none), one at a time. Tasks that only check existing behavior need no outline, and do not count. It knows which tasks come before, and the language servers are those of the build, so none is started for it. When the task starts, PenPen compares its outline with what was committed meanwhile:
+
+- nothing that it cites changed, or only moved: it is used as it is, with the new line numbers;
+- some of the code that it cites changed, or was being changed while `_outliner` read it: `_outliner` gets the diff of these files, and completes its outline;
+- the task was planned again, or there are commits that are not from its tasks: it is traced from the start.
+
+The plan can still change a task that is only traced ahead. It starts, and is fixed, when its turn comes.
+
 When `_dev` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task (`code.limits.outline_gaps`), then it counts as a failed attempt.
 
 When `_outliner` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `_dev`.
@@ -191,6 +199,8 @@ After each failed attempt, `_lead` chooses who goes on:
 - `_explorer`, when facts about the code are missing;
 - `_fixer`, when the cause has to be found with commands;
 - you, when only you can decide.
+
+With `code.async_oracle`, the first time that the success command of a task fails, `_dev` tries again at once with its output. `_lead` chooses from the second failure on.
 
 After the third failure (`code.limits.task_failures`), you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `_lead` how to go on, and the task starts again from its choice.
 
@@ -257,7 +267,7 @@ When `code.activity_log = true` is set, each run keeps an activity log, `logs.cs
 | `event`, `tool`, `detail` | What happened |
 | `model`, tokens, `cost_usd` | For the calls to a model |
 
-The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `code_check_passed` and `code_check_failed` (with how long they took), `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
+The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `trace_reused`, `trace_moved`, `trace_amended` and `trace_full` (what became of the outline when its task started), `trace_waited` (how long the task waited for its trace), `code_check_passed` and `code_check_failed` (with how long they took), `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
 
 `run.json`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable. Explorations are kept until the feature closes. Spec, Plan and Build read those of one another, and `traces/index.json` keeps what the outlines said of each file. Both are checked against the code when read.
 

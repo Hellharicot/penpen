@@ -145,6 +145,16 @@ fn finish_deliverable_without_review(config: &AppContext, dir: &Path, id: &str) 
 pub async fn run_deliverables(
     config: &AppContext,
     abort_signal: AbortSignal,
+    route: Option<Route>,
+) -> Result<bool> {
+    let result = run_each_deliverable(config, abort_signal, route).await;
+    super::trace_ahead::stop().await;
+    result
+}
+
+async fn run_each_deliverable(
+    config: &AppContext,
+    abort_signal: AbortSignal,
     mut route: Option<Route>,
 ) -> Result<bool> {
     crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenBuild");

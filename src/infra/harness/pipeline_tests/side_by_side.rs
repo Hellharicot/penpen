@@ -52,17 +52,17 @@ fn the_build_and_the_review_do_not_wait_for_nothing() {
 }
 
 /// One request of an agent, from its first to its last moment.
-struct Seen {
-    agent: String,
-    first: String,
-    last: String,
+pub(super) struct Seen {
+    pub(super) agent: String,
+    pub(super) first: String,
+    pub(super) last: String,
     /// The deliverable that was building.
     building: Option<String>,
     start: Instant,
     end: Instant,
 }
 
-type Log = Arc<Mutex<Vec<Seen>>>;
+pub(super) type Log = Arc<Mutex<Vec<Seen>>>;
 
 /// A text, or a list of parts.
 fn text_of(message: &Value) -> String {
@@ -78,14 +78,16 @@ fn agent_of(system: &str) -> String {
     name.lines().next().unwrap_or_default().to_string()
 }
 
-fn tool(name: &str, arguments: Value) -> Value {
+pub(super) fn tool(name: &str, arguments: Value) -> Value {
     json!({"tool_calls": [{
         "index": 0, "id": format!("call-{name}-{}", arguments.to_string().len()),
         "type": "function", "function": {"name": name, "arguments": arguments.to_string()},
     }]})
 }
 
-/// What each agent answers, from what it was asked first and what it saw last.
+/// What an agent answers, from its name, what it was asked first and what it saw last.
+pub(super) type Answer = fn(&str, &str, &str) -> Value;
+
 fn answer(agent: &str, first: &str, last: &str) -> Value {
     let finished = json!({"content": "finished"});
     let id = |prefix: &str| {
@@ -164,19 +166,19 @@ fn test_answer(first: &str, last: &str) -> Value {
     tool("run_oracle", json!({"command": command}))
 }
 
-fn serve(log: Log) -> String {
+pub(super) fn serve(log: Log, answer: Answer) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     thread::spawn(move || {
         for stream in listener.incoming() {
             let (log, stream) = (log.clone(), stream.unwrap());
-            thread::spawn(move || reply(stream, &log));
+            thread::spawn(move || reply(stream, &log, answer));
         }
     });
     url
 }
 
-fn reply(mut stream: TcpStream, log: &Log) {
+fn reply(mut stream: TcpStream, log: &Log, answer: Answer) {
     let start = Instant::now();
     let mut reader = BufReader::new(&stream);
     let mut length = 0;
@@ -240,6 +242,19 @@ fn deliverable(id: &str, task: &str, needs: &[&str]) -> Deliverable {
 }
 
 fn set_up(dir: &Path, url: String) -> AppContext {
+    let planned = [
+        deliverable("D-1", "T-1", &[]),
+        deliverable("D-2", "T-2", &["D-1"]),
+        deliverable("D-3", "T-3", &["D-2"]),
+        deliverable("D-4", "T-4", &["D-3"]),
+    ];
+    let config = set_up_plan(dir, url, &planned);
+    config.settings.harness.write().async_oracle = true;
+    config
+}
+
+/// A repository, and a build that can start.
+pub(super) fn set_up_plan(dir: &Path, url: String, planned: &[Deliverable]) -> AppContext {
     for file in ["t-1.txt", "t-2.txt", "t-3.txt", "t-4.txt"] {
         fs::write(file, "old").unwrap();
     }
@@ -257,13 +272,7 @@ fn set_up(dir: &Path, url: String) -> AppContext {
     add_spec(dir, "t", "g", "w", "t", &[], &[]).unwrap();
     increments::lock(dir).unwrap();
     increments::mark_planned(&crate::infra::harness::runtime::actor::capture(), dir).unwrap();
-    let planned = [
-        deliverable("D-1", "T-1", &[]),
-        deliverable("D-2", "T-2", &["D-1"]),
-        deliverable("D-3", "T-3", &["D-2"]),
-        deliverable("D-4", "T-4", &["D-3"]),
-    ];
-    save_deliverables(dir, &planned).unwrap();
+    save_deliverables(dir, planned).unwrap();
 
     let config = AppContext::default().with_native_tools(Arc::new(HarnessTools::default()));
     config.conversation.write().client_runtime = Arc::new(crate::infra::client::InfraClientRuntime);
@@ -273,7 +282,6 @@ fn set_up(dir: &Path, url: String) -> AppContext {
         harness.test_commands = vec!["sh -c".into()];
         harness.ask_before = crate::domain::config::settings::AskBefore::Merge;
         harness.review = false;
-        harness.async_oracle = true;
     }
     config.settings.providers.write().clients = serde_json::from_value(json!([{
         "type": "openai", "name": "fake", "api_base": url, "api_key": "x",
@@ -288,7 +296,7 @@ fn set_up(dir: &Path, url: String) -> AppContext {
 async fn in_its_own_process() {
     let dir = project_harness_dir().unwrap();
     let log = Log::default();
-    let config = set_up(&dir, serve(log.clone()));
+    let config = set_up(&dir, serve(log.clone(), answer));
     let checks = async {
         check_build(&config, &dir, &log).await;
         check_closing(&config, &dir, &log).await;
@@ -317,7 +325,9 @@ async fn check_build(config: &AppContext, dir: &Path, log: &Log) {
         "PenTag starts in the background during Build: {agents:?}"
     );
     let find = |agent: &str, task: &str| -> Vec<&Seen> {
-        let is_asked = |v: &&Seen| v.agent == agent && v.first.contains(&format!("Task {task}"));
+        // Not those that are only told about it.
+        let title = format!("\n\n## Task {task}\n");
+        let is_asked = |v: &&Seen| v.agent == agent && format!("\n\n{}", v.first).contains(&title);
         log.iter().filter(is_asked).collect()
     };
     let traced = find("PenTrace", "T-2");
@@ -328,8 +338,8 @@ async fn check_build(config: &AppContext, dir: &Path, log: &Log) {
         "it did not wait"
     );
 
-    // The check of T-3 failed after T-4 was traced: the code changed, so it is traced again.
-    assert_eq!(find("PenTrace", "T-4").len(), 2);
+    // The check of T-3 failed after T-4 was traced, but its fix changed nothing that T-4 needs.
+    assert_eq!(find("PenTrace", "T-4").len(), 1);
     let outline = run::task_run(dir, "T-4").unwrap().outline.unwrap();
     assert_eq!(
         outline.commit,
