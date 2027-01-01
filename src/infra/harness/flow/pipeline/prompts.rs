@@ -105,6 +105,7 @@ pub(super) async fn ask_plan_timing(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlanGateChoice {
     OpenSpecs,
+    OpenStories,
     Send(Answer, Option<WaitFor>),
     NotYet,
 }
@@ -114,10 +115,16 @@ fn plan_gate_choices(
     exec_busy: bool,
     audit: AuditMode,
 ) -> Vec<(PlanGateChoice, String)> {
-    let mut out = vec![(
-        PlanGateChoice::OpenSpecs,
-        format!("{READ} {}", read_label("specs.toml")),
-    )];
+    let mut out = vec![
+        (
+            PlanGateChoice::OpenSpecs,
+            format!("{READ} {}", read_label("specs.toml")),
+        ),
+        (
+            PlanGateChoice::OpenStories,
+            format!("{READ} {}", read_label("stories.toml")),
+        ),
+    ];
     let push_audit =
         |out: &mut Vec<(PlanGateChoice, String)>, verb: &str, wait: Option<WaitFor>| match audit {
             AuditMode::Ask => {
@@ -188,13 +195,18 @@ fn plan_gate_choices(
     out
 }
 
-fn plan_gate_title(plan_busy: bool, exec_busy: bool, plan_increment: &str) -> String {
+fn plan_gate_title(
+    plan_busy: bool,
+    exec_busy: bool,
+    plan_increment: &str,
+    story_limit: Option<(usize, usize)>,
+) -> String {
     let on = if plan_increment.is_empty() {
         String::new()
     } else {
         format!(" ({plan_increment})")
     };
-    match (plan_busy, exec_busy) {
+    let base = match (plan_busy, exec_busy) {
         (false, false) => {
             "The specs are finished. Lock them and send to the Plan lane?".to_string()
         }
@@ -208,6 +220,12 @@ fn plan_gate_title(plan_busy: bool, exec_busy: bool, plan_increment: &str) -> St
         (true, true) => format!(
             "The specs are finished. Plan{on} and Build are running — when should the specs go to Plan?"
         ),
+    };
+    match story_limit {
+        Some((count, max)) => format!(
+            "{count} user stories (> max_stories {max}) = {count} deliverables in Plan. {base}"
+        ),
+        None => base,
     }
 }
 
@@ -218,11 +236,15 @@ pub(super) async fn ask_plan_gate(
     exec_busy: bool,
 ) -> Result<(Answer, Option<WaitFor>)> {
     let audit = settings.harness.read().audit;
+    let max_stories = settings.harness.read().limits.max_stories;
     let plan_inc = crate::infra::harness::runtime::plan::active_increment().unwrap_or_default();
     loop {
+        let story_limit =
+            crate::infra::harness::board::stories::story_limit_exceeded(dir, max_stories)
+                .unwrap_or(None);
         let choices = plan_gate_choices(plan_busy, exec_busy, audit);
         let labels: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
-        let title = plan_gate_title(plan_busy, exec_busy, &plan_inc);
+        let title = plan_gate_title(plan_busy, exec_busy, &plan_inc, story_limit);
         let picked = spawn_blocking(move || choose(&title, &labels)).await?;
         let Some(index) = picked else {
             return Ok((Answer::NotYet, None));
@@ -234,7 +256,21 @@ pub(super) async fn ask_plan_gate(
                     say!(Warning, "{err:#}");
                 }
             }
-            PlanGateChoice::Send(answer, wait) => return Ok((answer, wait)),
+            PlanGateChoice::OpenStories => {
+                open_document(settings, dir, "stories.toml").await;
+                if let Err(err) = check_document(dir, "stories.toml") {
+                    say!(Warning, "{err:#}");
+                }
+            }
+            PlanGateChoice::Send(answer, wait) => {
+                if let Err(err) =
+                    crate::infra::harness::board::stories::validate_stories_cover_specs(dir)
+                {
+                    say!(Warning, "{err:#}");
+                    continue;
+                }
+                return Ok((answer, wait));
+            }
             PlanGateChoice::NotYet => return Ok((Answer::NotYet, None)),
         }
     }
@@ -296,6 +332,7 @@ mod tests {
             free.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
             [
                 PlanGateChoice::OpenSpecs,
+                PlanGateChoice::OpenStories,
                 PlanGateChoice::Send(Answer::GoOn, None),
                 PlanGateChoice::Send(Answer::SkipAudit, None),
                 PlanGateChoice::NotYet,
@@ -308,6 +345,7 @@ mod tests {
             plan_busy.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
             [
                 PlanGateChoice::OpenSpecs,
+                PlanGateChoice::OpenStories,
                 PlanGateChoice::Send(Answer::GoOn, Some(WaitFor::Plan)),
                 PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Plan)),
                 PlanGateChoice::NotYet,
@@ -320,6 +358,7 @@ mod tests {
             exec_busy.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
             [
                 PlanGateChoice::OpenSpecs,
+                PlanGateChoice::OpenStories,
                 PlanGateChoice::Send(Answer::GoOn, None),
                 PlanGateChoice::Send(Answer::SkipAudit, None),
                 PlanGateChoice::Send(Answer::GoOn, Some(WaitFor::Build)),
@@ -334,6 +373,7 @@ mod tests {
             both_busy.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
             [
                 PlanGateChoice::OpenSpecs,
+                PlanGateChoice::OpenStories,
                 PlanGateChoice::Send(Answer::GoOn, Some(WaitFor::Plan)),
                 PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Plan)),
                 PlanGateChoice::Send(Answer::GoOn, Some(WaitFor::Both)),
@@ -348,11 +388,16 @@ mod tests {
             never.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
             [
                 PlanGateChoice::OpenSpecs,
+                PlanGateChoice::OpenStories,
                 PlanGateChoice::Send(Answer::SkipAudit, None),
                 PlanGateChoice::Send(Answer::SkipAudit, Some(WaitFor::Build)),
                 PlanGateChoice::NotYet,
             ]
         );
+
+        let warned = plan_gate_title(false, false, "", Some((7, 5)));
+        assert!(warned.contains("7 user stories") && warned.contains("max_stories 5"));
+        assert!(warned.contains("7 deliverables"));
     }
 
     #[test]

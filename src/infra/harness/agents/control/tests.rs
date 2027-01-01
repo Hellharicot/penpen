@@ -24,6 +24,19 @@ fn specs_without_an_objective_are_not_finished() {
 }
 
 #[test]
+fn specs_require_user_stories_covering_every_objective_before_finishing() {
+    let dir = temp_dir("finish-stories");
+    let o1 = crate::infra::harness::board::specs::add_spec(&dir, "One", "g", "w", "t", &[], &[])
+        .unwrap();
+    let err = finish_specs(&dir).unwrap_err().to_string();
+    assert!(err.contains("stories.toml"), "{err}");
+
+    crate::infra::harness::board::stories::add_story(&dir, "Story 1", "sum", &[o1]).unwrap();
+    finish_specs(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn repl_prompter_fails_closed_without_tty() {
     if *crate::base::IS_STDIN_TERMINAL {
         return;

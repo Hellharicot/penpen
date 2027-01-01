@@ -12,4 +12,5 @@ pub mod seen;
 pub mod setup;
 pub mod specs;
 pub mod state;
+pub mod stories;
 pub mod transitions;

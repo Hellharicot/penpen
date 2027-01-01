@@ -2,6 +2,7 @@
 use crate::infra::harness::board::lock::WORKTREE;
 use crate::infra::harness::board::specs::ensure_specs_file;
 use crate::infra::harness::board::state::{set_repo_fingerprint, set_state, spec_state};
+use crate::infra::harness::board::stories::ensure_stories_file;
 use crate::infra::harness::workspace::git::{repo_fingerprint, workbench_branch};
 use crate::infra::harness::workspace::project::{self, project_harness_dir};
 use crate::infra::sys::current_branch;
@@ -21,6 +22,7 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     create_dir_all(dir.join("explorations"))
         .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
     ensure_specs_file(dir)?;
+    ensure_stories_file(dir)?;
     set_state(
         dir,
         "specs.toml",

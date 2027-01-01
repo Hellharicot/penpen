@@ -45,6 +45,10 @@ async fn go_on_raw(
         );
         return Ok(None);
     }
+    if let Err(err) = crate::infra::harness::board::stories::validate_stories_cover_specs(&dir) {
+        say!(Failed, "`:plan` blocked — {err:#}");
+        return Ok(None);
+    }
     launch_plan_from_specs(config, &dir, answer)?;
     Ok(None)
 }

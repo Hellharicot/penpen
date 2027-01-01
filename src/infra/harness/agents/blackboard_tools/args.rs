@@ -1,13 +1,18 @@
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-pub(super) const BLACKBOARD_TOOLS: [&str; 31] = [
+pub(super) const BLACKBOARD_TOOLS: [&str; 36] = [
     "read_spec",
     "read_specs",
     "add_spec",
     "add_specs",
     "update_spec",
     "remove_spec",
+    "read_story",
+    "read_stories",
+    "add_story",
+    "update_story",
+    "remove_story",
     "read_audit",
     "read_review",
     "read_exploration",
@@ -58,6 +63,9 @@ pub(super) fn blackboard_file(tool: &str) -> Result<&'static str> {
         }
         "read_spec" | "read_specs" | "add_spec" | "add_specs" | "update_spec" | "remove_spec" => {
             bail!("specs tool handled separately")
+        }
+        "read_story" | "read_stories" | "add_story" | "update_story" | "remove_story" => {
+            bail!("stories tool handled separately")
         }
         "write_outline" => bail!("write_outline handled separately"),
         other => bail!("Not a blackboard tool: {other}"),

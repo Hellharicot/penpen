@@ -104,8 +104,13 @@ pub fn finish(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-const BLACKBOARD_ALIASES: [(&str, &str, &str); 10] = [
+const BLACKBOARD_ALIASES: [(&str, &str, &str); 11] = [
     ("specs", "specs.toml", "Objectives and specifications"),
+    (
+        "stories",
+        "stories.toml",
+        "User stories (one deliverable each)",
+    ),
     ("audit", "audit.md", "Feasibility audit"),
     ("architecture", "architecture.md", "Technical design"),
     ("backlog", "backlog.toml", "Deliverables and tasks"),

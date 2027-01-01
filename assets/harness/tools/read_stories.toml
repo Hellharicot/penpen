@@ -1,0 +1,3 @@
+name = "read_stories"
+description = "Reads all user stories (`US-x`) from `stories.toml`. Each user story groups `OBJ-x` objectives into one deliverable for Plan."
+parameters = { type = "object", properties = {}, required = [], additionalProperties = false }

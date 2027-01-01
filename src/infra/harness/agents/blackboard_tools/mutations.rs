@@ -192,6 +192,104 @@ pub(super) fn eval_specs_tool_in(
     }
 }
 
+pub(super) fn eval_stories_tool_in(
+    dir: &std::path::Path,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
+    use crate::infra::harness::board::stories as hs;
+    let str_arg = |k: &str| -> Result<String> {
+        arguments
+            .get(k)
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| anyhow::anyhow!("`{tool}` requires non-empty string `{k}`"))
+    };
+    let story_json = |s: &hs::UserStory| {
+        json!({
+            "id": s.id,
+            "title": s.title,
+            "summary": s.summary,
+            "objectives": s.objectives,
+        })
+    };
+    let with_limit_info = |mut payload: Value, dir: &std::path::Path| -> Result<Value> {
+        let max_stories = crate::infra::harness::board::attempts::limits().max_stories;
+        let count = hs::read_stories(dir)?.len();
+        payload["story_count"] = json!(count);
+        payload["max_stories"] = json!(max_stories);
+        if max_stories > 0 && count > max_stories {
+            payload["story_limit_warning"] = json!(format!(
+                "{count} user stories exceed `code.limits.max_stories` ({max_stories}); 1 user story = 1 deliverable in Plan. Propose merging stories or confirm the override with the user before calling `finish_specs`."
+            ));
+        }
+        Ok(payload)
+    };
+    match tool {
+        "add_story" => {
+            let title = str_arg("title")?;
+            let summary = opt_str_arg(arguments, "summary").unwrap_or_default();
+            let objectives = opt_strict_str_vec_arg(arguments, tool, "objectives")?
+                .ok_or_else(|| anyhow::anyhow!("`{tool}` requires string array `objectives`"))?;
+            let id = hs::add_story(dir, &title, &summary, &objectives)?;
+            let story = hs::read_story(dir, &id)?;
+            with_limit_info(
+                json!({"tool": tool, "file": hs::STORIES_FILE, "id": id, "story": story_json(&story)}),
+                dir,
+            )
+        }
+        "update_story" => {
+            let id = str_arg("id")?;
+            let title = opt_str_arg(arguments, "title");
+            if let Some(ref t) = title
+                && t.trim().is_empty()
+            {
+                bail!("`{tool}` requires non-empty string `title`");
+            }
+            let summary = opt_str_arg(arguments, "summary");
+            let objectives = opt_strict_str_vec_arg(arguments, tool, "objectives")?;
+            hs::update_story(
+                dir,
+                &id,
+                title.as_deref(),
+                summary.as_deref(),
+                objectives.as_deref(),
+            )?;
+            let story = hs::read_story(dir, &id)?;
+            with_limit_info(
+                json!({"tool": tool, "file": hs::STORIES_FILE, "id": id, "story": story_json(&story)}),
+                dir,
+            )
+        }
+        "remove_story" => {
+            let id = str_arg("id")?;
+            hs::remove_story(dir, &id)?;
+            with_limit_info(
+                json!({"tool": tool, "file": hs::STORIES_FILE, "id": id, "status": "removed"}),
+                dir,
+            )
+        }
+        "read_story" => {
+            let id = str_arg("id")?;
+            let story = hs::read_story(dir, &id)?;
+            Ok(json!({"tool": tool, "file": hs::STORIES_FILE, "story": story_json(&story)}))
+        }
+        "read_stories" => {
+            let stories = hs::read_stories(dir)?;
+            with_limit_info(
+                json!({
+                    "tool": tool,
+                    "file": hs::STORIES_FILE,
+                    "stories": stories.iter().map(story_json).collect::<Vec<_>>(),
+                }),
+                dir,
+            )
+        }
+        other => bail!("Not a stories tool: {other}"),
+    }
+}
+
 fn eval_deliverable_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     use crate::infra::harness::agents::control::{
         architecture_approved, architecture_approved_for_deliverable,

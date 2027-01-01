@@ -76,13 +76,18 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 64] = [
+pub const HARNESS_TOOLS: [&str; 69] = [
     "read_spec",
     "read_specs",
     "add_spec",
     "add_specs",
     "update_spec",
     "remove_spec",
+    "read_story",
+    "read_stories",
+    "add_story",
+    "update_story",
+    "remove_story",
     "read_audit",
     "read_review",
     "read_exploration",
@@ -152,6 +157,11 @@ harness_asset!(TOOL_ADD_SPEC, "tools/add_spec.toml");
 harness_asset!(TOOL_ADD_SPECS, "tools/add_specs.toml");
 harness_asset!(TOOL_UPDATE_SPEC, "tools/update_spec.toml");
 harness_asset!(TOOL_REMOVE_SPEC, "tools/remove_spec.toml");
+harness_asset!(TOOL_READ_STORY, "tools/read_story.toml");
+harness_asset!(TOOL_READ_STORIES, "tools/read_stories.toml");
+harness_asset!(TOOL_ADD_STORY, "tools/add_story.toml");
+harness_asset!(TOOL_UPDATE_STORY, "tools/update_story.toml");
+harness_asset!(TOOL_REMOVE_STORY, "tools/remove_story.toml");
 harness_asset!(TOOL_READ_AUDIT, "tools/read_audit.toml");
 harness_asset!(TOOL_READ_REVIEW, "tools/read_review.toml");
 harness_asset!(TOOL_READ_EXPLORATION, "tools/read_exploration.toml");
@@ -216,6 +226,11 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "add_specs" => Some(TOOL_ADD_SPECS),
         "update_spec" => Some(TOOL_UPDATE_SPEC),
         "remove_spec" => Some(TOOL_REMOVE_SPEC),
+        "read_story" => Some(TOOL_READ_STORY),
+        "read_stories" => Some(TOOL_READ_STORIES),
+        "add_story" => Some(TOOL_ADD_STORY),
+        "update_story" => Some(TOOL_UPDATE_STORY),
+        "remove_story" => Some(TOOL_REMOVE_STORY),
         "read_audit" => Some(TOOL_READ_AUDIT),
         "read_review" => Some(TOOL_READ_REVIEW),
         "read_exploration" => Some(TOOL_READ_EXPLORATION),
@@ -300,6 +315,11 @@ const SPECIFIER_TOOLS: &[&str] = &[
     "add_specs",
     "update_spec",
     "remove_spec",
+    "read_story",
+    "read_stories",
+    "add_story",
+    "update_story",
+    "remove_story",
     "finish_specs",
     "read_audit",
     "read_review",
@@ -316,6 +336,8 @@ const AUDITOR_TOOLS: &[&str] = &[
     "read_increment",
     "read_spec",
     "read_specs",
+    "read_story",
+    "read_stories",
     "read_audit",
     "write_audit",
     "read_exploration",
@@ -354,6 +376,8 @@ const PLANNER_TOOLS: &[&str] = &[
     "read_increment",
     "read_spec",
     "read_specs",
+    "read_story",
+    "read_stories",
     "read_exploration",
     "read_architecture",
     "read_tasks",
@@ -373,6 +397,8 @@ const PLANNER_TOOLS: &[&str] = &[
 const BACKLOGGER_TOOLS: &[&str] = &[
     "read_spec",
     "read_specs",
+    "read_story",
+    "read_stories",
     "read_architecture",
     "read_tasks",
     "read_task",
@@ -385,6 +411,8 @@ const BACKLOGGER_TOOLS: &[&str] = &[
 const LEAD_TOOLS: &[&str] = &[
     "read_spec",
     "read_specs",
+    "read_story",
+    "read_stories",
     "read_exploration",
     "read_fix",
     "read_architecture",
@@ -423,6 +451,8 @@ const FIXER_TOOLS: &[&str] = &[
 const REVIEWER_TOOLS: &[&str] = &[
     "read_spec",
     "read_specs",
+    "read_story",
+    "read_stories",
     "read_audit",
     "read_review",
     "read_architecture",
@@ -550,6 +580,31 @@ mod tests {
             ("add_specs", &["PenSpecs"]),
             ("update_spec", &["PenSpecs"]),
             ("remove_spec", &["PenSpecs"]),
+            (
+                "read_story",
+                &[
+                    "PenSpecs",
+                    "PenCheck",
+                    "PenPlan",
+                    "PenScribe",
+                    "PenBuild",
+                    "PenCare",
+                ],
+            ),
+            (
+                "read_stories",
+                &[
+                    "PenSpecs",
+                    "PenCheck",
+                    "PenPlan",
+                    "PenScribe",
+                    "PenBuild",
+                    "PenCare",
+                ],
+            ),
+            ("add_story", &["PenSpecs"]),
+            ("update_story", &["PenSpecs"]),
+            ("remove_story", &["PenSpecs"]),
             ("finish_specs", &["PenSpecs"]),
             ("read_audit", &["PenSpecs", "PenCheck", "PenCare"]),
             ("read_review", &["PenSpecs", "PenCare"]),

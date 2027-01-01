@@ -2,6 +2,7 @@
 use crate::base::AbortSignal;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::board::specs::Specs;
+use crate::infra::harness::board::stories::Stories;
 use crate::infra::harness::flow::gate::Answer;
 
 use anyhow::{Result, bail};
@@ -48,6 +49,7 @@ pub(super) struct DeferredPlan {
     pub(super) answer: Answer,
     pub(super) dir: PathBuf,
     pub(super) specs: Specs,
+    pub(super) stories: Stories,
     pub(super) wait: WaitFor,
     pub(super) plan_generation: u64,
     pub(super) build_generation: u64,
@@ -103,12 +105,16 @@ pub(super) fn validate_deferred_plan(
     plan: &DeferredPlan,
     current_dir: &Path,
     current_specs: &Specs,
+    current_stories: &Stories,
 ) -> Result<()> {
     if plan.dir != current_dir {
         bail!("the project changed while Build was running");
     }
     if plan.specs != *current_specs {
         bail!("the specs changed while Build was running");
+    }
+    if plan.stories != *current_stories {
+        bail!("the user stories changed while Build was running");
     }
     Ok(())
 }
@@ -208,21 +214,31 @@ mod tests {
             answer: Answer::GoOn,
             dir: dir.clone(),
             specs: Specs::default(),
+            stories: Stories::default(),
             wait: WaitFor::Build,
             plan_generation: 0,
             build_generation: 0,
         };
-        validate_deferred_plan(&plan, &dir, &Specs::default()).unwrap();
+        validate_deferred_plan(&plan, &dir, &Specs::default(), &Stories::default()).unwrap();
 
         let other = PathBuf::from("/tmp/other/.penpen/harness");
-        let err = validate_deferred_plan(&plan, &other, &Specs::default()).unwrap_err();
+        let err = validate_deferred_plan(&plan, &other, &Specs::default(), &Stories::default())
+            .unwrap_err();
         assert!(err.to_string().contains("project changed"), "{err}");
 
         let changed = Specs {
             next_id: 2,
             ..Specs::default()
         };
-        let err = validate_deferred_plan(&plan, &dir, &changed).unwrap_err();
+        let err = validate_deferred_plan(&plan, &dir, &changed, &Stories::default()).unwrap_err();
         assert!(err.to_string().contains("specs changed"), "{err}");
+
+        let changed_stories = Stories {
+            next_id: 2,
+            ..Stories::default()
+        };
+        let err =
+            validate_deferred_plan(&plan, &dir, &Specs::default(), &changed_stories).unwrap_err();
+        assert!(err.to_string().contains("user stories changed"), "{err}");
     }
 }

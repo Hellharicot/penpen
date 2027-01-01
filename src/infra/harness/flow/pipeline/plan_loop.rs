@@ -32,6 +32,7 @@ pub(super) fn defer_plan(
     let _handoff = handoff_lock();
     let dir = project_harness_dir()?;
     let specs = load_specs(&dir)?;
+    let stories = crate::infra::harness::board::stories::load_stories(&dir)?;
     let already_idle = match wait {
         WaitFor::Plan => !crate::infra::harness::runtime::plan::is_running(),
         WaitFor::Build => !crate::infra::harness::runtime::build::is_running(),
@@ -54,6 +55,7 @@ pub(super) fn defer_plan(
         answer,
         dir,
         specs,
+        stories,
         wait,
         plan_generation,
         build_generation,
@@ -102,9 +104,12 @@ fn start_deferred_plan() {
     let started = (|| -> Result<()> {
         let _specs =
             crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
+        let _stories =
+            crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::STORIES);
         let current_dir = project_harness_dir()?;
         let current_specs = load_specs(&plan.dir)?;
-        validate_deferred_plan(&plan, &current_dir, &current_specs)?;
+        let current_stories = crate::infra::harness::board::stories::load_stories(&plan.dir)?;
+        validate_deferred_plan(&plan, &current_dir, &current_specs, &current_stories)?;
         if crate::infra::harness::runtime::plan::is_running() {
             bail!("the Plan lane is already running");
         }
@@ -112,6 +117,7 @@ fn start_deferred_plan() {
         if read_specs(&plan.dir)?.is_empty() {
             bail!("`specs.toml` has no objective yet");
         }
+        crate::infra::harness::board::stories::validate_stories_cover_specs(&plan.dir)?;
         launch_plan_from_specs(&plan.config, &plan.dir, plan.answer)?;
         Ok(())
     })();
@@ -331,13 +337,19 @@ pub(super) fn launch_plan_from_specs(
     // Check if an unplanned increment is paused in the Plan lane with unchanged live specs:
     // `:next` / `:plan` advances or resumes it cleanly instead of discarding its progress.
     let live = crate::infra::harness::board::specs::load_specs(dir)?;
+    let live_stories = crate::infra::harness::board::stories::load_stories(dir)?;
     let same_unplanned = if spec_state(dir)?.status == Some(Status::Locked)
         && let Some(inc) = crate::infra::harness::board::increments::current(dir)?
         && !inc.planned
     {
-        crate::infra::harness::board::increments::specs_of(dir, &inc.id)
+        let inc_dir = crate::infra::harness::board::increments::increment_folder(dir, &inc.id);
+        let same_specs = crate::infra::harness::board::increments::specs_of(dir, &inc.id)
             .map(|s| s.objectives == live.objectives)
-            .unwrap_or(false)
+            .unwrap_or(false);
+        let same_stories = crate::infra::harness::board::stories::load_stories(&inc_dir)
+            .map(|s| s.stories == live_stories.stories)
+            .unwrap_or(false);
+        same_specs && same_stories
     } else {
         false
     };

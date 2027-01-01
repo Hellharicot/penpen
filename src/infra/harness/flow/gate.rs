@@ -7,6 +7,7 @@ use crate::infra::harness::board::backlog::load_backlog;
 use crate::infra::harness::board::folders::execution_file;
 use crate::infra::harness::board::specs::read_specs;
 use crate::infra::harness::board::state::{Phase, changed_files, record_checksum};
+use crate::infra::harness::board::stories::read_stories;
 use crate::infra::sys::edit_file;
 use anyhow::bail;
 
@@ -45,7 +46,7 @@ fn answers(phase: Phase, audit: AuditMode) -> Vec<(Answer, String)> {
 /// What a phase writes on the blackboard.
 pub fn documents(phase: Phase) -> &'static [&'static str] {
     match phase {
-        Phase::Phase1Spec => &["specs.toml"],
+        Phase::Phase1Spec => &["specs.toml", "stories.toml"],
         Phase::Phase2Audit => &["audit.md"],
         Phase::Phase3Plan => &["architecture.md", "backlog.toml"],
         // With the summary of each deliverable, from its folder.
@@ -129,6 +130,7 @@ pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
 pub(crate) fn check_document(dir: &Path, file: &str) -> Result<()> {
     match file {
         "specs.toml" => read_specs(dir).map(|_| ()),
+        "stories.toml" => read_stories(dir).map(|_| ()),
         "backlog.toml" => load_backlog(dir).map(|_| ()),
         _ => Ok(()),
     }
@@ -150,7 +152,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-gate-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         init_blackboard(&dir, "main").unwrap();
-        assert_eq!(existing_documents(&dir, Phase::Phase1Spec), ["specs.toml"]);
+        assert_eq!(
+            existing_documents(&dir, Phase::Phase1Spec),
+            ["specs.toml", "stories.toml"]
+        );
         assert!(existing_documents(&dir, Phase::Phase2Audit).is_empty());
 
         // The editor is only looked for once.

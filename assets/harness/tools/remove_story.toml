@@ -1,0 +1,3 @@
+name = "remove_story"
+description = "Removes a user story (`US-x`) from `stories.toml` (e.g. when merging it into another story). Objectives in `specs.toml` are kept."
+parameters = { type = "object", properties = { id = { type = "string", description = "Story ID to remove, e.g. US-2." } }, required = ["id"], additionalProperties = false }

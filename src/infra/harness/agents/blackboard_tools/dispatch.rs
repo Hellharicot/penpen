@@ -6,7 +6,7 @@ use super::docs::{
 use super::explorations::eval_exploration_tool_in;
 use super::mutations::{
     eval_deliverable_review_in, eval_fix_tool_in, eval_inbox_tool_in, eval_read_execution_in,
-    eval_specs_tool_in, eval_tasks_tool_in,
+    eval_specs_tool_in, eval_stories_tool_in, eval_tasks_tool_in,
 };
 use crate::infra::harness::workspace::project::project_harness_dir;
 use anyhow::{Context, Result, bail};
@@ -35,6 +35,12 @@ pub(super) fn eval_blackboard_tool_in_with_role(
         "read_spec" | "read_specs" | "add_spec" | "add_specs" | "update_spec" | "remove_spec"
     ) {
         return eval_specs_tool_in(dir, tool, arguments);
+    }
+    if matches!(
+        tool,
+        "read_story" | "read_stories" | "add_story" | "update_story" | "remove_story"
+    ) {
+        return eval_stories_tool_in(dir, tool, arguments);
     }
     if matches!(
         tool,
@@ -133,6 +139,7 @@ pub(super) fn eval_versioned_in(
         let folder = crate::infra::harness::board::increments::increment_folder(dir, &increment);
         let file = match tool {
             "read_architecture" | "write_architecture" => "architecture.md",
+            "read_story" | "read_stories" => crate::infra::harness::board::stories::STORIES_FILE,
             _ => crate::infra::harness::board::specs::SPECS_FILE,
         };
         if folder.join(file).is_file() {
@@ -144,6 +151,10 @@ pub(super) fn eval_versioned_in(
             let mut output = eval_blackboard_tool_in_with_role(&folder, tool, arguments, None)?;
             output["increment"] = increment.into();
             return Ok(output);
+        }
+        // Legacy increments created before `stories.toml` existed fall back to live stories.
+        if matches!(tool, "read_story" | "read_stories") {
+            return eval_blackboard_tool_in_with_role(dir, tool, arguments, role);
         }
         if tool == "write_architecture"
             && crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Plan
@@ -183,7 +194,10 @@ pub(super) fn version_read_by(
 ) -> Result<Option<String>> {
     use crate::infra::harness::board::increments::current;
     let role = role.unwrap_or_default();
-    let is_specs = matches!(tool, "read_spec" | "read_specs");
+    let is_specs = matches!(
+        tool,
+        "read_spec" | "read_specs" | "read_story" | "read_stories"
+    );
     let is_architecture = matches!(tool, "read_architecture" | "write_architecture");
     if !is_specs && !is_architecture {
         return Ok(None);

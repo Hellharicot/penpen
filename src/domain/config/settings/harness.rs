@@ -153,6 +153,9 @@ pub struct HarnessLimits {
     pub review_rounds: usize,
     /// Objectives a single task may cover. More than this must be split into smaller tasks.
     pub max_covers_per_task: usize,
+    /// User stories (= deliverables in Plan) before asking the user to regroup or confirm.
+    /// `0` disables the limit.
+    pub max_stories: usize,
 }
 
 impl Default for HarnessLimits {
@@ -163,6 +166,7 @@ impl Default for HarnessLimits {
             fixer_questions: 3,
             review_rounds: 2,
             max_covers_per_task: 5,
+            max_stories: 0,
         }
     }
 }

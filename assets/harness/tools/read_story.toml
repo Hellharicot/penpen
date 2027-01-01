@@ -1,0 +1,3 @@
+name = "read_story"
+description = "Reads one user story (`US-x`) from `stories.toml` by ID."
+parameters = { type = "object", properties = { id = { type = "string", description = "Story ID, e.g. US-1." } }, required = ["id"], additionalProperties = false }

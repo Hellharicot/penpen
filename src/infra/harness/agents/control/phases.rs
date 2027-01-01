@@ -12,6 +12,7 @@ pub fn finish_specs(dir: &Path) -> Result<()> {
     {
         bail!("`finish_specs` rejected: `specs.toml` has no objective yet");
     }
+    crate::infra::harness::board::stories::validate_stories_cover_specs(dir)?;
     crate::infra::harness::runtime::routing::set_specs_finished(true);
     crate::infra::harness::runtime::routing::set_next_prompted(false);
     Ok(())

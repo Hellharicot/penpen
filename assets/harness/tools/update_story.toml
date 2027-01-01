@@ -1,0 +1,3 @@
+name = "update_story"
+description = "Updates a user story (`US-x`) in `stories.toml` — e.g. after the user asks to split, merge, or rename stories."
+parameters = { type = "object", properties = { id = { type = "string", description = "Story ID, e.g. US-1." }, title = { type = "string", description = "New title." }, summary = { type = "string", description = "New summary." }, objectives = { type = "array", items = { type = "string" }, description = "Replacement non-empty list of existing `OBJ-x` IDs." } }, required = ["id"], additionalProperties = false }

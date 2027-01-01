@@ -14,7 +14,7 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
 
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     match phase {
-        "specs" => &["specs.toml"],
+        "specs" => &["specs.toml", "stories.toml"],
         "audit" => &["audit.md"],
         "plan" => &["backlog.toml", "architecture.md", "specs.toml"],
         "review" => &["review.md"],

@@ -6,6 +6,7 @@
 //! An increment is a version of the whole design, not only of what changed: the diff says
 //! what changed. Only the harness writes here.
 use crate::infra::harness::board::specs::{SPECS_FILE, SpecObjective, Specs, load_specs};
+use crate::infra::harness::board::stories::{STORIES_FILE, load_stories};
 use crate::infra::harness::lane::Actor;
 
 use anyhow::{Context, Result, bail};
@@ -242,13 +243,20 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     let specs = load_specs(dir)?;
+    let has_stories = dir.join(STORIES_FILE).is_file();
+    let stories = load_stories(dir)?;
     let last = current(dir)?;
     let before = match &last {
         Some(last) => specs_of(dir, &last.id)?.objectives,
         None => vec![],
     };
+    let before_stories = match &last {
+        Some(last) => load_stories(&increment_folder(dir, &last.id))?.stories,
+        None => vec![],
+    };
     if let Some(last) = &last
         && before == specs.objectives
+        && before_stories == stories.stories
     {
         return Ok(Some(last.id.clone()));
     }
@@ -265,6 +273,19 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
     save(dir, &increment)?;
     let folder = increment_folder(dir, &id);
     copy(dir.join(SPECS_FILE), folder.join(SPECS_FILE)).context("Unable to keep the specs")?;
+    if has_stories {
+        copy(dir.join(STORIES_FILE), folder.join(STORIES_FILE))
+            .context("Unable to keep the stories")?;
+    } else {
+        let empty = crate::domain::harness::document::Document::<
+            crate::infra::harness::board::stories::UserStory,
+        > {
+            next_id: Some(1),
+            items: Vec::new(),
+        };
+        std::fs::write(folder.join(STORIES_FILE), empty.to_toml(None)?)
+            .context("Unable to keep the stories")?;
+    }
     Ok(Some(id))
 }
 
@@ -300,6 +321,15 @@ pub fn create_followup(actor: &Actor, dir: &Path) -> Result<String> {
     save(dir, &increment)?;
     let specs = specs_for(actor, dir, &last.id)?;
     crate::infra::harness::board::specs::persist_specs(&increment_folder(dir, &id), &specs)?;
+    let prev_stories = increment_folder(dir, &last.id).join(STORIES_FILE);
+    let live_stories = dir.join(STORIES_FILE);
+    if prev_stories.is_file() {
+        copy(prev_stories, increment_folder(dir, &id).join(STORIES_FILE))
+            .context("Unable to keep the stories")?;
+    } else if live_stories.is_file() {
+        copy(live_stories, increment_folder(dir, &id).join(STORIES_FILE))
+            .context("Unable to keep the stories")?;
+    }
     ensure_increment_architecture(dir, &id)?;
     Ok(id)
 }

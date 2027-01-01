@@ -32,6 +32,7 @@ fn current_deliverable_text(dir: &Path) -> Result<Option<(String, String)>> {
 fn written_by(tool: &str) -> Option<&'static str> {
     match tool {
         "add_spec" | "add_specs" | "update_spec" | "remove_spec" => Some("specs.toml"),
+        "add_story" | "update_story" | "remove_story" => Some("stories.toml"),
         "write_audit" => Some("audit.md"),
         "write_architecture" => Some("architecture.md"),
         // Otherwise what the backlogger writes would pass for a change of the user.
@@ -46,6 +47,7 @@ fn written_by(tool: &str) -> Option<&'static str> {
 fn read_by(tool: &str) -> Option<&'static str> {
     match tool {
         "read_specs" => Some("specs.toml"),
+        "read_stories" => Some("stories.toml"),
         "read_audit" => Some("audit.md"),
         "read_architecture" => Some("architecture.md"),
         "read_tasks" => Some("backlog.toml"),

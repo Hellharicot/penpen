@@ -37,6 +37,7 @@ outline_gaps = 2                          # Times the outline of a task can be c
 fixer_questions = 3                       # Asked to the lead in one attempt
 review_rounds = 2                         # Reviews that reject the same deliverable
 max_covers_per_task = 5                   # Objectives one task may cover
+max_stories = 0                           # User stories (= deliverables) before asking you. 0: no limit
 
 # ── Lines of test for each line of code ──────────────────
 [tests]                                   # 0: no limit
