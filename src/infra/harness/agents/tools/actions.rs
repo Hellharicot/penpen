@@ -1,4 +1,4 @@
-use super::checks::is_test_run;
+use super::checks::{TESTER_BUILD_LOCK, is_test_run};
 use super::helpers::{
     approval, base_branch, can_use_run_write, current_pilot, danger_banner, error_output,
     log_auto_approved, log_tool_event, print_intervention_banner, rewrite_dotfile_error,
@@ -451,10 +451,6 @@ fn record_shell_copy_output(
     }
     Ok(())
 }
-
-/// Serializes compile checks and oracle runs across concurrent `PenTest` copies so parallel
-/// test authoring never spawns multiple `rustc`/test suites at once.
-pub(super) static TESTER_BUILD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) async fn eval_shell_command(
     context: &AppContext,

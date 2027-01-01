@@ -277,6 +277,10 @@ fn refuse_broken_code(task_id: &str, check: &CodeCheck) -> Value {
     refusal
 }
 
+/// Serializes compile checks and oracle runs across concurrent `PenTest` copies so parallel
+/// test authoring never spawns multiple `rustc`/test suites at once.
+pub(super) static TESTER_BUILD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The tool of the developer before it reports, or of a tester inside its copy before running
 /// its test suite once.
 pub(super) async fn run_check(
@@ -292,7 +296,7 @@ pub(super) async fn run_check(
         })));
     }
     let _tester_build_guard = if copy.is_some() {
-        Some(super::actions::TESTER_BUILD_LOCK.lock().await)
+        Some(TESTER_BUILD_LOCK.lock().await)
     } else {
         None
     };

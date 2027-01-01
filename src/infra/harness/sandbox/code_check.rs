@@ -32,7 +32,7 @@ impl CodeCheck {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub async fn check_code(
     settings: &Settings,
     project: &Path,
