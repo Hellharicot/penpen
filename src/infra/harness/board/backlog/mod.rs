@@ -13,9 +13,9 @@ mod types;
 #[cfg(test)]
 pub use self::checks::check_plan;
 pub use self::checks::{
-    build_task_context, check_increment, check_plan_with_status, describe_deliverable,
-    next_deliverable, next_pending_task, next_task_in, outdated_by, tasks_ahead,
-    validate_dispatch_task, waiting_tasks,
+    build_task_context, check_increment, check_plan_with_status, check_stories_plan,
+    describe_deliverable, next_deliverable, next_pending_task, next_task_in, outdated_by,
+    tasks_ahead, validate_dispatch_task, waiting_tasks,
 };
 pub use self::mutations_deliverable::{
     add_deliverable, add_followup_deliverable, release_deliverable, remove_deliverable,

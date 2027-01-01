@@ -262,7 +262,9 @@ pub fn eval_control_tool_in(
             if deliverable.is_empty() {
                 bail!("`release_deliverable` requires `deliverable`");
             }
+            let actor = crate::infra::harness::runtime::actor::capture();
             crate::infra::harness::board::backlog::release_deliverable(
+                &actor,
                 dir,
                 deliverable,
                 &crate::infra::harness::runtime::build::is_running,

@@ -13,9 +13,13 @@ description = "Short title of what the user gets with it."
 type = "string"
 description = "What it delivers, the components it changes, and its boundaries with the other deliverables."
 
+[parameters.properties.story]
+type = "string"
+description = "US-x user story of stories.toml that this deliverable implements (1 user story = 1 deliverable). Required when stories.toml defines stories, except for pure removal deliverables (empty covers, non-empty removes)."
+
 [parameters.properties.covers]
 type = "array"
-description = "OBJ-x objectives of specs.toml that it delivers in full (e.g. [OBJ-1, OBJ-3]). A deliverable covers objectives, removes some, or both."
+description = "OBJ-x objectives of specs.toml that it delivers in full (e.g. [OBJ-1, OBJ-3]). Must match the linked story's objectives (or, in a later increment updating an already-built story, a subset of its objectives). A deliverable covers objectives, removes some, or both."
 items = { type = "string" }
 
 [parameters.properties.depends_on]

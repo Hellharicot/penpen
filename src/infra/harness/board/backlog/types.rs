@@ -18,6 +18,13 @@ pub struct Deliverable {
     pub increment: String,
     #[serde(default)]
     pub description: String,
+    /// `US-x` user story of `stories.toml` that this deliverable implements (`1 US = 1 D`).
+    /// Empty for legacy plans, pure removal deliverables, or harness-created review follow-ups.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub story: String,
+    /// Harness-created review follow-up deliverable (exempt from `1 US = 1 D` even after defects clear).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub followup: bool,
     /// `OBJ-x` objectives of `specs.toml` that it delivers.
     #[serde(default)]
     pub covers: Vec<String>,
@@ -177,6 +184,7 @@ impl BacklogTask {
 pub struct DeliverableChange {
     pub title: Option<String>,
     pub description: Option<String>,
+    pub story: Option<String>,
     pub covers: Option<Vec<String>>,
     pub depends_on: Option<Vec<String>>,
     pub explorations: Option<Vec<String>>,

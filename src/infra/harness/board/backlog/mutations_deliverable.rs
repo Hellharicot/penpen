@@ -1,4 +1,4 @@
-use super::checks::check_deliverable_ready;
+use super::checks::{StoryLinkTarget, check_deliverable_ready, check_deliverable_story_link};
 use super::store::{load_backlog, load_deliverables, save_deliverables};
 use super::types::{Deliverable, DeliverableChange, clean_exploration_names, default_commit_type};
 use crate::infra::harness::board::run;
@@ -15,6 +15,8 @@ pub(super) fn id_max(prefix: &str, ids: impl Iterator<Item = String>) -> u64 {
 
 pub(super) struct MutationLocks {
     _backlog: crate::infra::harness::board::lock::Guard,
+    _specs: crate::infra::harness::board::lock::Guard,
+    _stories: crate::infra::harness::board::lock::Guard,
     _state: crate::infra::harness::board::lock::Guard,
     _increments: crate::infra::harness::board::lock::Guard,
     _run: crate::infra::harness::board::lock::Guard,
@@ -24,6 +26,10 @@ pub(super) struct MutationLocks {
 pub(super) fn mutation_locks() -> MutationLocks {
     let backlog =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::BACKLOG);
+    let specs =
+        crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
+    let stories =
+        crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::STORIES);
     let state =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::STATE);
     let increments =
@@ -31,6 +37,8 @@ pub(super) fn mutation_locks() -> MutationLocks {
     let run = crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
     MutationLocks {
         _backlog: backlog,
+        _specs: specs,
+        _stories: stories,
         _state: state,
         _increments: increments,
         _run: run,
@@ -197,12 +205,43 @@ fn add_deliverable_inner(
     let deliverable = Deliverable {
         commit_type,
         scope: deliverable.scope.trim().to_string(),
+        story: deliverable.story.trim().to_string(),
+        followup: !check_owner,
         explorations: clean_exploration_names(deliverable.explorations)?,
         increment,
         planned_at: crate::infra::sys::git::head_commit(),
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;
+    if check_owner {
+        let deliverable_runs = run::load_deliverable_runs(dir)?;
+        let stories = crate::infra::harness::board::increments::stories_for(
+            actor,
+            dir,
+            &deliverable.increment,
+        )?;
+        let current_increment = if deliverable.increment.is_empty() {
+            None
+        } else {
+            Some(crate::infra::harness::board::increments::get(
+                dir,
+                &deliverable.increment,
+            )?)
+        };
+        check_deliverable_story_link(
+            StoryLinkTarget {
+                story_id: &deliverable.story,
+                covers: &deliverable.covers,
+                removes: &deliverable.removes,
+                increment: &deliverable.increment,
+                editing_id: None,
+                current_increment: current_increment.as_ref(),
+            },
+            &stories.stories,
+            &deliverables,
+            &deliverable_runs,
+        )?;
+    }
     let id = run::allocate_deliverable_id(
         dir,
         id_max("D-", deliverables.iter().map(|d| d.id.clone())),
@@ -220,6 +259,51 @@ fn add_deliverable_inner(
     Ok(id)
 }
 
+fn validate_deliverable_story_update(
+    actor: &crate::infra::harness::lane::Actor,
+    dir: &Path,
+    id: &str,
+    next_increment: &str,
+    change: &DeliverableChange,
+    deliverables: &[Deliverable],
+    deliverable_runs: &std::collections::BTreeMap<String, run::DeliverableRun>,
+) -> Result<()> {
+    let current = deliverables
+        .iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.toml`"))?;
+    let next_story = change
+        .story
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(current.story.as_str());
+    let next_covers = change.covers.as_deref().unwrap_or(&current.covers);
+    let next_removes = change.removes.as_deref().unwrap_or(&current.removes);
+    let stories =
+        crate::infra::harness::board::increments::stories_for(actor, dir, next_increment)?;
+    let current_increment = if next_increment.is_empty() {
+        None
+    } else {
+        Some(crate::infra::harness::board::increments::get(
+            dir,
+            next_increment,
+        )?)
+    };
+    check_deliverable_story_link(
+        StoryLinkTarget {
+            story_id: next_story,
+            covers: next_covers,
+            removes: next_removes,
+            increment: next_increment,
+            editing_id: Some(id),
+            current_increment: current_increment.as_ref(),
+        },
+        &stories.stories,
+        deliverables,
+        deliverable_runs,
+    )
+}
+
 pub fn update_deliverable(
     actor: &Actor,
     dir: &Path,
@@ -227,11 +311,48 @@ pub fn update_deliverable(
     change: DeliverableChange,
 ) -> Result<()> {
     let _locks = mutation_locks();
-    let status = run::deliverable_run(dir, id)?.status;
+    let deliverable_runs = run::load_deliverable_runs(dir)?;
+    let status = deliverable_runs
+        .get(id)
+        .map(|v| v.status)
+        .unwrap_or_default();
     ensure_plan_target(actor, dir, id, status)?;
     let mut deliverables = load_deliverables(dir)?;
+    let is_followup = deliverables
+        .iter()
+        .find(|d| d.id == id)
+        .is_some_and(|d| d.followup);
     if let Some(depends_on) = &change.depends_on {
         check_deliverable_dependencies(dir, &deliverables, id, depends_on)?;
+    }
+    let replanning = matches!(
+        status,
+        DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) && actor.lane != crate::infra::harness::lane::Lane::Build;
+    let next_increment = if replanning {
+        crate::infra::harness::board::increments::planning_id(actor, dir)?.unwrap_or_default()
+    } else {
+        deliverables
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.increment.clone())
+            .unwrap_or_default()
+    };
+    let should_check_story = (replanning
+        || change.story.is_some()
+        || change.covers.is_some()
+        || change.removes.is_some())
+        && (!is_followup || change.story.is_some());
+    if should_check_story {
+        validate_deliverable_story_update(
+            actor,
+            dir,
+            id,
+            &next_increment,
+            &change,
+            &deliverables,
+            &deliverable_runs,
+        )?;
     }
     let deliverable = deliverable_mut(&mut deliverables, id)?;
     if let Some(title) = change.title.filter(|v| !v.trim().is_empty()) {
@@ -239,6 +360,9 @@ pub fn update_deliverable(
     }
     if let Some(description) = change.description {
         deliverable.description = description;
+    }
+    if let Some(story) = change.story {
+        deliverable.story = story.trim().to_string();
     }
     if let Some(covers) = change.covers {
         deliverable.covers = covers;
@@ -259,13 +383,8 @@ pub fn update_deliverable(
         deliverable.removes = removes;
     }
     // Plan and direct planning callers replan; Build preserves ownership.
-    if matches!(
-        status,
-        DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
-    ) && actor.lane != crate::infra::harness::lane::Lane::Build
-    {
-        let increment = crate::infra::harness::board::increments::planning_id(actor, dir)?;
-        deliverable.increment = increment.unwrap_or_default();
+    if replanning {
+        deliverable.increment = next_increment;
         deliverable.planned_at = crate::infra::sys::git::head_commit();
         if actor.lane == crate::infra::harness::lane::Lane::Plan {
             run::set_deliverable_drafting(dir, id)?;
@@ -291,7 +410,12 @@ pub fn update_deliverable(
 
 /// Releases a drafted deliverable so Build can pick it up immediately without waiting for
 /// the rest of the increment's deliverables.
-pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> bool) -> Result<()> {
+pub fn release_deliverable(
+    actor: &crate::infra::harness::lane::Actor,
+    dir: &Path,
+    id: &str,
+    build_running: &dyn Fn() -> bool,
+) -> Result<()> {
     let _locks = mutation_locks();
     let mut deliverables = load_deliverables(dir)?;
     let deliverable_runs = run::load_deliverable_runs(dir)?;
@@ -304,9 +428,44 @@ pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> boo
         .get(id)
         .map(|v| v.status)
         .unwrap_or_default();
+    let story_error = if deliverable.followup {
+        None
+    } else {
+        let stories = crate::infra::harness::board::increments::stories_for(
+            actor,
+            dir,
+            &deliverable.increment,
+        )?;
+        let current_increment = if deliverable.increment.is_empty() {
+            None
+        } else {
+            Some(crate::infra::harness::board::increments::get(
+                dir,
+                &deliverable.increment,
+            )?)
+        };
+        check_deliverable_story_link(
+            StoryLinkTarget {
+                story_id: &deliverable.story,
+                covers: &deliverable.covers,
+                removes: &deliverable.removes,
+                increment: &deliverable.increment,
+                editing_id: Some(id),
+                current_increment: current_increment.as_ref(),
+            },
+            &stories.stories,
+            &deliverables,
+            &deliverable_runs,
+        )
+        .err()
+        .map(|e| e.to_string())
+    };
     if status == DeliverableStatus::Planned {
-        let errors =
+        let mut errors =
             check_deliverable_ready(&deliverables, deliverable, &deliverable_runs, &task_runs);
+        if let Some(err) = story_error {
+            errors.push(err);
+        }
         if !errors.is_empty() {
             bail!(
                 "`release_deliverable` rejected for `{id}`:\n- {}",
@@ -321,7 +480,11 @@ pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> boo
             status.as_str()
         );
     }
-    let errors = check_deliverable_ready(&deliverables, deliverable, &deliverable_runs, &task_runs);
+    let mut errors =
+        check_deliverable_ready(&deliverables, deliverable, &deliverable_runs, &task_runs);
+    if let Some(err) = story_error {
+        errors.push(err);
+    }
     if !errors.is_empty() {
         bail!(
             "`release_deliverable` rejected for `{id}`:\n- {}",

@@ -17,9 +17,13 @@ description = "New title."
 type = "string"
 description = "New description."
 
+[parameters.properties.story]
+type = "string"
+description = "Linked US-x user story of stories.toml (1 user story = 1 deliverable)."
+
 [parameters.properties.covers]
 type = "array"
-description = "New list of covered OBJ-x objectives (replaces the existing one)."
+description = "New list of covered OBJ-x objectives (replaces the existing one). Must stay aligned with the linked story's objectives."
 items = { type = "string" }
 
 [parameters.properties.depends_on]

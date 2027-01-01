@@ -1,8 +1,10 @@
 use super::store::{load_backlog, load_deliverables};
 use super::types::{BacklogTask, Deliverable};
 use crate::infra::harness::board::attempts;
+use crate::infra::harness::board::increments::Increment;
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::run::{DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
+use crate::infra::harness::board::stories::UserStory;
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -514,10 +516,289 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
     Ok(task.clone())
 }
 
+/// Whether a deliverable status is frozen (started or finished building, or under review).
+pub(super) fn is_frozen_status(status: DeliverableStatus) -> bool {
+    !matches!(
+        status,
+        DeliverableStatus::Drafting
+            | DeliverableStatus::Planned
+            | DeliverableStatus::Stale
+            | DeliverableStatus::Superseded
+    )
+}
+
+fn normalized_set(items: &[String]) -> BTreeSet<&str> {
+    items
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn deliverable_status_in(runs: &BTreeMap<String, DeliverableRun>, id: &str) -> DeliverableStatus {
+    runs.get(id)
+        .map(|r| r.status)
+        .unwrap_or(DeliverableStatus::Planned)
+}
+
+/// Objectives already covered by frozen deliverables from increments other than `increment`.
+fn frozen_covered_outside(
+    deliverables: &[Deliverable],
+    runs: &BTreeMap<String, DeliverableRun>,
+    increment: &str,
+) -> BTreeSet<String> {
+    deliverables
+        .iter()
+        .filter(|d| d.increment != increment)
+        .filter(|d| is_frozen_status(deliverable_status_in(runs, &d.id)))
+        .flat_map(|d| d.covers.iter())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub(super) struct StoryLinkTarget<'a> {
+    pub story_id: &'a str,
+    pub covers: &'a [String],
+    pub removes: &'a [String],
+    pub increment: &'a str,
+    pub editing_id: Option<&'a str>,
+    pub current_increment: Option<&'a Increment>,
+}
+
+/// Whether a storyless deliverable is a valid pure removal of objectives absent from `stories`.
+fn is_valid_pure_removal(
+    story_id: &str,
+    covers: &[String],
+    removes: &[String],
+    stories: &[UserStory],
+    increment: Option<&Increment>,
+) -> bool {
+    if !story_id.is_empty() || !covers.is_empty() || removes.is_empty() {
+        return false;
+    }
+    let active_objs: BTreeSet<&str> = stories
+        .iter()
+        .flat_map(|s| s.objectives.iter())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if removes.iter().any(|r| active_objs.contains(r.trim())) {
+        return false;
+    }
+    if let Some(inc) = increment
+        && !inc.previous.is_empty()
+    {
+        let inc_removed: BTreeSet<&str> = inc.removed.iter().map(|s| s.trim()).collect();
+        return removes.iter().all(|r| inc_removed.contains(r.trim()));
+    }
+    true
+}
+
+/// Checks `covers` against `story.objectives`, allowing a subset when an earlier frozen
+/// deliverable already covers part of the story.
+fn story_coverage_errors(
+    story_id: &str,
+    story: &UserStory,
+    covers: &[String],
+    deliverables: &[Deliverable],
+    runs: &BTreeMap<String, DeliverableRun>,
+    increment: &str,
+) -> Vec<String> {
+    let story_set = normalized_set(&story.objectives);
+    let cover_set = normalized_set(covers);
+    let mut errors = Vec::new();
+    let extra: Vec<&str> = cover_set.difference(&story_set).copied().collect();
+    if !extra.is_empty() {
+        errors.push(format!(
+            "cannot cover objective(s) outside `{story_id}`: {}",
+            extra.join(", ")
+        ));
+    }
+    let frozen = frozen_covered_outside(deliverables, runs, increment);
+    let has_frozen_earlier = story_set.iter().any(|o| frozen.contains(*o));
+    if !has_frozen_earlier {
+        let missing: Vec<&str> = story_set.difference(&cover_set).copied().collect();
+        if !missing.is_empty() {
+            errors.push(format!(
+                "must cover all objectives of `{story_id}` (missing: {})",
+                missing.join(", ")
+            ));
+        }
+    }
+    errors
+}
+
+/// Enforces `1 US = 1 D` for a single deliverable when `stories` is non-empty.
+///
+/// Pure removal deliverables (`story` empty, `covers` empty, `removes` non-empty) are allowed
+/// without a story link because removed objectives are no longer listed in `stories.toml`.
+pub(super) fn check_deliverable_story_link(
+    target: StoryLinkTarget<'_>,
+    stories: &[UserStory],
+    deliverables: &[Deliverable],
+    runs: &BTreeMap<String, DeliverableRun>,
+) -> Result<()> {
+    if stories.is_empty() {
+        return Ok(());
+    }
+    let story_id = target.story_id.trim();
+    if story_id.is_empty() {
+        if is_valid_pure_removal(
+            story_id,
+            target.covers,
+            target.removes,
+            stories,
+            target.current_increment,
+        ) {
+            return Ok(());
+        }
+        bail!(
+            "`story` is required (1 user story = 1 deliverable): pick a `US-x` from `stories.toml`"
+        );
+    }
+    let Some(story) = stories.iter().find(|s| s.id == story_id) else {
+        bail!("Unknown user story `{story_id}` in `stories.toml`");
+    };
+    if let Some(other) = deliverables.iter().find(|d| {
+        Some(d.id.as_str()) != target.editing_id
+            && d.increment == target.increment
+            && d.story == story_id
+            && deliverable_status_in(runs, &d.id) != DeliverableStatus::Superseded
+    }) {
+        bail!(
+            "User story `{story_id}` is already linked to deliverable `{}` in increment `{}` (1 user story = 1 deliverable)",
+            other.id,
+            target.increment
+        );
+    }
+    let errors = story_coverage_errors(
+        story_id,
+        story,
+        target.covers,
+        deliverables,
+        runs,
+        target.increment,
+    );
+    if let Some(first) = errors.first() {
+        bail!("Deliverable for `{story_id}` {first}");
+    }
+    Ok(())
+}
+
+fn check_missing_story_deliverables(
+    deliverables: &[Deliverable],
+    stories: &[UserStory],
+    runs: &BTreeMap<String, DeliverableRun>,
+    increment_id: Option<&str>,
+    increment: Option<&Increment>,
+) -> Vec<String> {
+    let is_initial = increment.is_none_or(|inc| inc.previous.is_empty());
+    let delta: BTreeSet<&str> = increment
+        .map(|inc| {
+            inc.added
+                .iter()
+                .chain(inc.changed.iter())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    stories
+        .iter()
+        .filter(|story| is_initial || story.objectives.iter().any(|o| delta.contains(o.trim())))
+        .filter(|story| {
+            !deliverables.iter().any(|d| {
+                deliverable_status_in(runs, &d.id) != DeliverableStatus::Superseded
+                    && d.story == story.id
+                    && (is_initial || increment_id.is_none_or(|inc| d.increment == inc))
+            })
+        })
+        .map(|story| {
+            format!(
+                "user story `{}` has no deliverable (1 user story = 1 deliverable)",
+                story.id
+            )
+        })
+        .collect()
+}
+
+/// Validates the `1 US = 1 D` mapping for `finish_backlog` when `stories` is non-empty.
+pub fn check_stories_plan(
+    deliverables: &[Deliverable],
+    stories: &[UserStory],
+    runs: &BTreeMap<String, DeliverableRun>,
+    increment_id: Option<&str>,
+    increment: Option<&Increment>,
+) -> Vec<String> {
+    if stories.is_empty() {
+        return Vec::new();
+    }
+    let mut errors = Vec::new();
+    let mut seen: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+    let story_map: BTreeMap<&str, &UserStory> =
+        stories.iter().map(|s| (s.id.as_str(), s)).collect();
+
+    for d in deliverables {
+        let status = deliverable_status_in(runs, &d.id);
+        let is_pure_remove =
+            is_valid_pure_removal(&d.story, &d.covers, &d.removes, stories, increment);
+        let is_legacy_frozen =
+            increment_id.is_some_and(|inc| d.increment != inc) && is_frozen_status(status);
+        if status == DeliverableStatus::Superseded
+            || d.followup
+            || is_pure_remove
+            || is_legacy_frozen
+        {
+            continue;
+        }
+        let story_id = d.story.trim();
+        if story_id.is_empty() {
+            errors.push(format!(
+                "{} has no `story` (1 user story = 1 deliverable)",
+                d.id
+            ));
+            continue;
+        }
+        let Some(story) = story_map.get(story_id) else {
+            errors.push(format!(
+                "{} links unknown user story `{story_id}` in `stories.toml`",
+                d.id
+            ));
+            continue;
+        };
+        if let Some(first) = seen.insert((d.increment.as_str(), story_id), d.id.as_str()) {
+            errors.push(format!(
+                "user story `{story_id}` is linked to both {first} and {} in increment `{}` (1 user story = 1 deliverable)",
+                d.id, d.increment
+            ));
+            continue;
+        }
+        for err in
+            story_coverage_errors(story_id, story, &d.covers, deliverables, runs, &d.increment)
+        {
+            errors.push(format!("{} {err}", d.id));
+        }
+    }
+
+    errors.extend(check_missing_story_deliverables(
+        deliverables,
+        stories,
+        runs,
+        increment_id,
+        increment,
+    ));
+    errors
+}
+
 /// What the backlogger is given: the deliverable it works on, and the tasks it already has.
 pub fn describe_deliverable(deliverable: &Deliverable, tasks: &[BacklogTask]) -> String {
     let id = &deliverable.id;
     let mut text = format!("## Deliverable {id}: {}\n", deliverable.title);
+    if !deliverable.story.is_empty() {
+        text += &format!("\n**Story**: {}\n", deliverable.story);
+    }
     if !deliverable.description.trim().is_empty() {
         text += &format!("\n{}\n", deliverable.description.trim());
     }

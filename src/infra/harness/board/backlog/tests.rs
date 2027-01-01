@@ -289,6 +289,7 @@ fn plan_cannot_mutate_active_exec_work_and_supersession_retains_ids() {
     run::approve_deliverable(&dir, "D-1").unwrap();
     assert!(next_deliverable(&dir).unwrap().is_none(), "D-3 is drafting");
     release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-3",
         &crate::infra::harness::runtime::build::is_running,
@@ -343,6 +344,7 @@ fn drafting_deliverables_wait_for_release_then_start_while_plan_continues() {
     assert!(has_pending_plan_deliverables(&dir).unwrap());
     assert!(
         release_deliverable(
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             &crate::infra::harness::runtime::build::is_running
@@ -358,6 +360,7 @@ fn drafting_deliverables_wait_for_release_then_start_while_plan_continues() {
     )
     .unwrap();
     release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-1",
         &crate::infra::harness::runtime::build::is_running,
@@ -401,6 +404,7 @@ fn drafting_deliverables_wait_for_release_then_start_while_plan_continues() {
     )
     .unwrap();
     release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-2",
         &crate::infra::harness::runtime::build::is_running,
@@ -458,6 +462,7 @@ fn replanning_or_editing_a_released_deliverable_in_plan_returns_it_to_drafting()
     assert!(next_deliverable(&dir).unwrap().is_none());
 
     release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-1",
         &crate::infra::harness::runtime::build::is_running,
@@ -837,6 +842,7 @@ fn release_deliverable_rejects_unknown_id_and_try_start_skips_reclaimed_work() {
     )
     .unwrap();
     let err = release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-999",
         &crate::infra::harness::runtime::build::is_running,
@@ -1291,15 +1297,26 @@ fn release_deliverable_rechecks_already_planned_deliverable() {
     let actor = crate::infra::harness::runtime::actor::capture();
     add_deliverable(&actor, &dir, deliverable("feature", &["OBJ-1"], &[])).unwrap();
     add_task(&actor, &dir, "D-1", covering("task one", &["OBJ-1"], &[])).unwrap();
-    release_deliverable(&dir, "D-1", &|| false).unwrap();
+    release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
+        &dir,
+        "D-1",
+        &|| false,
+    )
+    .unwrap();
 
     let mut deliverables = super::store::load_deliverables(&dir).unwrap();
     deliverables[0].tasks[0].covers.clear();
     super::store::save_deliverables(&dir, &deliverables).unwrap();
 
-    let err = release_deliverable(&dir, "D-1", &|| false)
-        .unwrap_err()
-        .to_string();
+    let err = release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
+        &dir,
+        "D-1",
+        &|| false,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(err.contains("T-1 covers no objective"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1371,4 +1388,445 @@ fn the_tasks_ahead_follow_the_order_of_the_build() {
     assert_eq!(ahead(1, false), ["T-2", "T-3"]);
     assert!(ahead(0, true).is_empty());
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn seed_story_fixture(tag: &str) -> (PathBuf, crate::infra::harness::lane::Actor) {
+    use crate::infra::harness::board::specs::add_spec;
+    use crate::infra::harness::board::stories::add_story;
+    let dir = tmp_dir(tag);
+    let actor = crate::infra::harness::runtime::actor::capture();
+    add_spec(&dir, "One", "g", "w", "t", &[], &[]).unwrap();
+    add_spec(&dir, "Two", "g", "w", "t", &[], &[]).unwrap();
+    add_spec(&dir, "Three", "g", "w", "t", &[], &[]).unwrap();
+    add_story(
+        &dir,
+        "Auth",
+        "Login and logout",
+        &["OBJ-1".into(), "OBJ-2".into()],
+    )
+    .unwrap();
+    add_story(&dir, "Billing", "Invoices", &["OBJ-3".into()]).unwrap();
+    (dir, actor)
+}
+
+#[test]
+fn add_deliverable_enforces_story_lock() {
+    let (dir, actor) = seed_story_fixture("story-lock-add");
+
+    let err = add_deliverable(&actor, &dir, deliverable("auth", &["OBJ-1", "OBJ-2"], &[]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("`story` is required"), "{err}");
+
+    let err = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-99".into(),
+            ..deliverable("auth", &["OBJ-1", "OBJ-2"], &[])
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("Unknown user story `US-99`"), "{err}");
+
+    let err = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-1".into(),
+            ..deliverable("auth", &["OBJ-1"], &[])
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("missing: OBJ-2"), "{err}");
+
+    let err = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-1".into(),
+            ..deliverable("auth", &["OBJ-1", "OBJ-2", "OBJ-3"], &[])
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("outside `US-1`: OBJ-3"), "{err}");
+
+    add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-1".into(),
+            ..deliverable("auth", &["OBJ-1", "OBJ-2"], &[])
+        },
+    )
+    .unwrap();
+    let err = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-1".into(),
+            ..deliverable("auth duplicate", &["OBJ-1", "OBJ-2"], &[])
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("already linked to deliverable `D-1`"), "{err}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pure_removal_and_followup_exemptions() {
+    let (dir, actor) = seed_story_fixture("story-lock-exemptions");
+
+    // Pure removal of an active story objective is rejected.
+    let err = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            title: "bad removal".into(),
+            removes: vec!["OBJ-1".into()],
+            acceptance: "true".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("`story` is required"), "{err}");
+
+    // Pure removal of a deleted objective and harness review follow-ups may omit `story`.
+    add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            title: "remove legacy".into(),
+            removes: vec!["OBJ-9".into()],
+            acceptance: "true".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let followup_id = super::add_followup_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            title: "fix review defect".into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "true".into(),
+            commit_type: "fix".into(),
+            ..Default::default()
+        },
+        String::new(),
+    )
+    .unwrap();
+    let saved_followup = super::store::load_deliverables(&dir)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.id == followup_id)
+        .unwrap();
+    assert!(saved_followup.followup);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn story_validation_ignores_transient_defects_and_requires_active_snapshot() {
+    use crate::infra::harness::board::run::DeliverableStatus;
+    use std::collections::BTreeMap;
+
+    let (dir, actor) = seed_story_fixture("story-lock-defects");
+    let stories = crate::infra::harness::board::stories::load_stories(&dir)
+        .unwrap()
+        .stories;
+    let deliverables = vec![
+        // Ordinary deliverable with defects must still be validated.
+        Deliverable {
+            id: "D-1".into(),
+            covers: vec!["OBJ-1".into(), "OBJ-2".into()],
+            ..Default::default()
+        },
+        // Explicit follow-up remains exempt even when defects are empty.
+        Deliverable {
+            id: "D-2".into(),
+            followup: true,
+            covers: vec!["OBJ-1".into()],
+            ..Default::default()
+        },
+    ];
+    let mut runs = BTreeMap::new();
+    runs.insert(
+        "D-1".into(),
+        run::DeliverableRun {
+            status: DeliverableStatus::Planned,
+            defects: vec!["reopened".into()],
+            ..Default::default()
+        },
+    );
+    let errors = super::check_stories_plan(&deliverables, &stories, &runs, None, None);
+    assert!(errors.iter().any(|e| e.contains("D-1 has no `story`")));
+    assert!(!errors.iter().any(|e| e.contains("D-2")));
+
+    // Missing snapshot for an active planning increment must error.
+    let planning_actor = crate::infra::harness::lane::Actor {
+        planning: Some("I-7".into()),
+        ..actor
+    };
+    let err = crate::infra::harness::board::increments::stories_for(&planning_actor, &dir, "I-7")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Approved stories snapshot is missing for `I-7`"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn update_and_release_enforce_story_lock() {
+    let (dir, actor) = seed_story_fixture("story-lock-update");
+    let d1 = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-1".into(),
+            ..deliverable("auth", &["OBJ-1", "OBJ-2"], &[])
+        },
+    )
+    .unwrap();
+    let d2 = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-2".into(),
+            ..deliverable("billing", &["OBJ-3"], &[])
+        },
+    )
+    .unwrap();
+
+    // Invalid update rejected and leaves deliverable untouched.
+    let err = update_deliverable(
+        &actor,
+        &dir,
+        &d1,
+        super::DeliverableChange {
+            covers: Some(vec!["OBJ-1".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("missing: OBJ-2"), "{err}");
+    let kept = super::store::load_deliverables(&dir)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.id == d1)
+        .unwrap();
+    assert_eq!(kept.covers, vec!["OBJ-1", "OBJ-2"]);
+
+    let err = update_deliverable(
+        &actor,
+        &dir,
+        &d2,
+        super::DeliverableChange {
+            story: Some("US-1".into()),
+            covers: Some(vec!["OBJ-1".into(), "OBJ-2".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("already linked to deliverable `D-1`"), "{err}");
+
+    // Superseding frees the story for a replacement deliverable.
+    remove_deliverable(&actor, &dir, &d2).unwrap();
+    let d2_new = add_deliverable(
+        &actor,
+        &dir,
+        Deliverable {
+            story: "US-2".into(),
+            ..deliverable("billing v2", &["OBJ-3"], &[])
+        },
+    )
+    .unwrap();
+    add_task(
+        &actor,
+        &dir,
+        &d2_new,
+        covering("billing task", &["OBJ-3"], &[]),
+    )
+    .unwrap();
+
+    let mut deliverables = super::store::load_deliverables(&dir).unwrap();
+    deliverables
+        .iter_mut()
+        .find(|d| d.id == d2_new)
+        .unwrap()
+        .story
+        .clear();
+    super::store::save_deliverables(&dir, &deliverables).unwrap();
+    let err = release_deliverable(&actor, &dir, &d2_new, &|| false)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("`story` is required"), "{err}");
+
+    deliverables
+        .iter_mut()
+        .find(|d| d.id == d2_new)
+        .unwrap()
+        .story = "US-2".into();
+    super::store::save_deliverables(&dir, &deliverables).unwrap();
+    release_deliverable(&actor, &dir, &d2_new, &|| false).unwrap();
+
+    let stories = crate::infra::harness::board::stories::load_stories(&dir)
+        .unwrap()
+        .stories;
+    let runs = run::load_deliverable_runs(&dir).unwrap();
+    let errors = super::check_stories_plan(&deliverables, &stories, &runs, None, None);
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_stories_plan_allows_partial_update_of_frozen_story_in_next_increment() {
+    use crate::infra::harness::board::increments::Increment;
+    use crate::infra::harness::board::run::DeliverableStatus;
+    use crate::infra::harness::board::stories::UserStory;
+    use std::collections::BTreeMap;
+
+    let stories = vec![
+        UserStory {
+            id: "US-1".into(),
+            title: "Auth".into(),
+            summary: String::new(),
+            objectives: vec!["OBJ-1".into(), "OBJ-2".into()],
+        },
+        UserStory {
+            id: "US-2".into(),
+            title: "Billing".into(),
+            summary: String::new(),
+            objectives: vec!["OBJ-3".into()],
+        },
+    ];
+    let deliverables = vec![
+        Deliverable {
+            id: "D-1".into(),
+            increment: "I-1".into(),
+            story: "US-1".into(),
+            covers: vec!["OBJ-1".into(), "OBJ-2".into()],
+            ..Default::default()
+        },
+        Deliverable {
+            id: "D-2".into(),
+            increment: "I-1".into(),
+            story: "US-2".into(),
+            covers: vec!["OBJ-3".into()],
+            ..Default::default()
+        },
+        Deliverable {
+            id: "D-3".into(),
+            increment: "I-2".into(),
+            story: "US-1".into(),
+            covers: vec!["OBJ-2".into()],
+            ..Default::default()
+        },
+    ];
+    let mut runs = BTreeMap::new();
+    runs.insert(
+        "D-1".into(),
+        run::DeliverableRun {
+            status: DeliverableStatus::Built,
+            ..Default::default()
+        },
+    );
+    runs.insert(
+        "D-2".into(),
+        run::DeliverableRun {
+            status: DeliverableStatus::Built,
+            ..Default::default()
+        },
+    );
+    runs.insert(
+        "D-3".into(),
+        run::DeliverableRun {
+            status: DeliverableStatus::Planned,
+            ..Default::default()
+        },
+    );
+    let inc = Increment {
+        id: "I-2".into(),
+        previous: "I-1".into(),
+        changed: vec!["OBJ-2".into()],
+        ..Default::default()
+    };
+    let errors = super::check_stories_plan(&deliverables, &stories, &runs, Some("I-2"), Some(&inc));
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+    // Without D-3, I-2 must fail because US-1 has changed objective OBJ-2.
+    let missing_update = &deliverables[..2];
+    let errors =
+        super::check_stories_plan(missing_update, &stories, &runs, Some("I-2"), Some(&inc));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("user story `US-1` has no deliverable")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn check_stories_plan_skips_legacy_frozen_deliverables_and_catches_duplicates() {
+    use crate::infra::harness::board::increments::Increment;
+    use crate::infra::harness::board::run::DeliverableStatus;
+    use crate::infra::harness::board::stories::UserStory;
+    use std::collections::BTreeMap;
+
+    let stories = vec![UserStory {
+        id: "US-1".into(),
+        title: "Auth".into(),
+        summary: String::new(),
+        objectives: vec!["OBJ-1".into()],
+    }];
+    let deliverables = vec![
+        // Legacy frozen deliverable from I-1 with empty story is ignored when planning I-2.
+        Deliverable {
+            id: "D-1".into(),
+            increment: "I-1".into(),
+            covers: vec!["OBJ-1".into()],
+            ..Default::default()
+        },
+        // Two deliverables claiming US-1 in I-2 must fail.
+        Deliverable {
+            id: "D-2".into(),
+            increment: "I-2".into(),
+            story: "US-1".into(),
+            covers: vec!["OBJ-1".into()],
+            ..Default::default()
+        },
+        Deliverable {
+            id: "D-3".into(),
+            increment: "I-2".into(),
+            story: "US-1".into(),
+            covers: vec!["OBJ-1".into()],
+            ..Default::default()
+        },
+    ];
+    let mut runs = BTreeMap::new();
+    runs.insert(
+        "D-1".into(),
+        run::DeliverableRun {
+            status: DeliverableStatus::Built,
+            ..Default::default()
+        },
+    );
+    let inc = Increment {
+        id: "I-2".into(),
+        previous: "I-1".into(),
+        changed: vec!["OBJ-1".into()],
+        ..Default::default()
+    };
+    let errors = super::check_stories_plan(&deliverables, &stories, &runs, Some("I-2"), Some(&inc));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("both D-2 and D-3"), "{errors:?}");
 }

@@ -305,6 +305,7 @@ fn eval_deliverable_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
         let deliverable = hb::Deliverable {
             title: opt_str_arg(arguments, "title").unwrap_or_default(),
             description: opt_str_arg(arguments, "description").unwrap_or_default(),
+            story: opt_str_arg(arguments, "story").unwrap_or_default(),
             covers: opt_vec_arg(arguments, "covers").unwrap_or_default(),
             depends_on: opt_vec_arg(arguments, "depends_on").unwrap_or_default(),
             explorations: opt_strict_str_vec_arg(arguments, tool, "explorations")?
@@ -335,6 +336,7 @@ fn eval_deliverable_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
     let change = hb::DeliverableChange {
         title: opt_str_arg(arguments, "title"),
         description: opt_str_arg(arguments, "description"),
+        story: opt_str_arg(arguments, "story"),
         covers: opt_vec_arg(arguments, "covers"),
         depends_on: opt_vec_arg(arguments, "depends_on"),
         explorations: opt_strict_str_vec_arg(arguments, tool, "explorations")?,

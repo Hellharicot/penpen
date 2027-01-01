@@ -151,53 +151,72 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::BACKLOG);
     let _specs =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::SPECS);
-    let spec = crate::infra::harness::board::state::spec_state(dir)?;
-    if spec.status != Some(Status::Locked) {
-        bail!("`finish_backlog` locked: requires `specs: LOCKED` in `state.json`");
-    }
-    let audit = crate::infra::harness::board::state::audit_state(dir)?;
-    if !audit.gate.is_some_and(|v| v.is_passed()) {
-        bail!(
-            "`finish_backlog` locked: requires `gate: APPROVED` or `SKIPPED` in `state.json` (never `audit: APPROVED` — audit GO+APPROVED is not enough)"
+    let _stories =
+        crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::STORIES);
+    let errors = {
+        let _state =
+            crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::STATE);
+        let _increments = crate::infra::harness::board::lock::hold(
+            &crate::infra::harness::board::lock::INCREMENTS,
         );
-    }
-    if !architecture_approved(dir)? {
-        bail!(
-            "`finish_backlog` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
-        );
-    }
-    let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
-    let specs = crate::infra::harness::board::increments::current_specs(
-        &crate::infra::harness::runtime::actor::capture(),
-        dir,
-    )?;
-    let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
-    let approval_id = crate::infra::harness::board::increments::planning_id(
-        &crate::infra::harness::runtime::actor::capture(),
-        dir,
-    )?;
-    let deliverable_runs = crate::infra::harness::board::run::load_deliverable_runs(dir)?;
-    let task_runs = crate::infra::harness::board::run::load_runs(dir)?;
-    let mut errors = crate::infra::harness::board::backlog::check_plan_with_status(
-        &deliverables,
-        &objectives,
-        &deliverable_runs,
-        &task_runs,
-    );
-    if let Some(id) = approval_id.as_deref() {
-        let increment = crate::infra::harness::board::increments::get(dir, id)?;
-        if increment.planned {
+        let _run =
+            crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::RUN);
+        let spec = crate::infra::harness::board::state::spec_state(dir)?;
+        if spec.status != Some(Status::Locked) {
+            bail!("`finish_backlog` locked: requires `specs: LOCKED` in `state.json`");
+        }
+        let audit = crate::infra::harness::board::state::audit_state(dir)?;
+        if !audit.gate.is_some_and(|v| v.is_passed()) {
             bail!(
-                "Increment `{}` is already approved and frozen",
-                increment.id
+                "`finish_backlog` locked: requires `gate: APPROVED` or `SKIPPED` in `state.json` (never `audit: APPROVED` — audit GO+APPROVED is not enough)"
             );
         }
-        errors.extend(crate::infra::harness::board::backlog::check_increment(
+        if !architecture_approved(dir)? {
+            bail!(
+                "`finish_backlog` locked: requires `architecture: APPROVED` in `state.json` (call `finish_architecture` after `write_architecture`)"
+            );
+        }
+        let actor = crate::infra::harness::runtime::actor::capture();
+        let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
+        let specs = crate::infra::harness::board::increments::current_specs(&actor, dir)?;
+        let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
+        let approval_id = crate::infra::harness::board::increments::planning_id(&actor, dir)?;
+        let deliverable_runs = crate::infra::harness::board::run::load_deliverable_runs(dir)?;
+        let task_runs = crate::infra::harness::board::run::load_runs(dir)?;
+        let mut errors = crate::infra::harness::board::backlog::check_plan_with_status(
             &deliverables,
-            &increment,
+            &objectives,
             &deliverable_runs,
+            &task_runs,
+        );
+        let current_increment = match approval_id.as_deref() {
+            Some(id) => {
+                let increment = crate::infra::harness::board::increments::get(dir, id)?;
+                if increment.planned {
+                    bail!(
+                        "Increment `{}` is already approved and frozen",
+                        increment.id
+                    );
+                }
+                errors.extend(crate::infra::harness::board::backlog::check_increment(
+                    &deliverables,
+                    &increment,
+                    &deliverable_runs,
+                ));
+                Some(increment)
+            }
+            None => None,
+        };
+        let stories = crate::infra::harness::board::increments::current_stories(&actor, dir)?;
+        errors.extend(crate::infra::harness::board::backlog::check_stories_plan(
+            &deliverables,
+            &stories.stories,
+            &deliverable_runs,
+            approval_id.as_deref(),
+            current_increment.as_ref(),
         ));
-    }
+        errors
+    };
     if !errors.is_empty() {
         bail!(
             "`finish_backlog` rejected, the plan in `backlog.toml` is not complete:\n- {}",

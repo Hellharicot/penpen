@@ -191,6 +191,40 @@ pub fn current_specs(actor: &Actor, dir: &Path) -> Result<Specs> {
     specs_for(actor, dir, &id)
 }
 
+/// The user stories of `id` when it has a snapshot, or else the live ones.
+///
+/// Mirrors [`specs_for`]: an active increment (approved or currently being planned) must have
+/// its locked `stories.toml` snapshot so planning cannot drift against live edits.
+pub fn stories_for(
+    actor: &Actor,
+    dir: &Path,
+    id: &str,
+) -> Result<crate::infra::harness::board::stories::Stories> {
+    if !id.is_empty() {
+        let folder = increment_folder(dir, id);
+        let path = folder.join(crate::infra::harness::board::stories::STORIES_FILE);
+        if path.is_file() {
+            return crate::infra::harness::board::stories::load_stories(&folder);
+        }
+        if is_active_increment(actor, dir, id)? {
+            bail!(
+                "Approved stories snapshot is missing for `{id}` at `{}`",
+                path.display()
+            );
+        }
+    }
+    crate::infra::harness::board::stories::load_stories(dir)
+}
+
+/// The user stories of the increment being designed, or the live ones before the first lock.
+pub fn current_stories(
+    actor: &Actor,
+    dir: &Path,
+) -> Result<crate::infra::harness::board::stories::Stories> {
+    let id = planning_id(actor, dir)?.unwrap_or_default();
+    stories_for(actor, dir, &id)
+}
+
 /// The last increment planned: what the branch is built from.
 pub fn last_planned(dir: &Path) -> Result<Option<Increment>> {
     Ok(load_increments(dir)?.into_iter().rev().find(|v| v.planned))

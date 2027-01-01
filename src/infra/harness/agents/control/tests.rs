@@ -371,6 +371,7 @@ fn finish_backlog_rejects_drafting_or_superseded_coverage() {
     assert!(err.to_string().contains("still drafting"), "{err}");
 
     crate::infra::harness::board::backlog::release_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-1",
         &crate::infra::harness::runtime::build::is_running,

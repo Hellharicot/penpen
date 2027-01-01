@@ -1,5 +1,5 @@
 name = "release_deliverable"
-description = "Marks a drafting deliverable as ready for execution (`planned`) once its tasks and acceptance command are complete. Call this right after `dispatch_penscribe` for each deliverable so Build can start on it immediately without waiting for later deliverables."
+description = "Marks a drafting deliverable as ready for execution (`planned`) once its tasks, acceptance command, and story mapping (1 US = 1 D) are complete. Call this right after `dispatch_penscribe` for each deliverable so Build can start on it immediately without waiting for later deliverables."
 
 [parameters]
 type = "object"
