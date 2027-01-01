@@ -305,6 +305,14 @@ pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> boo
         .map(|v| v.status)
         .unwrap_or_default();
     if status == DeliverableStatus::Planned {
+        let errors =
+            check_deliverable_ready(&deliverables, deliverable, &deliverable_runs, &task_runs);
+        if !errors.is_empty() {
+            bail!(
+                "`release_deliverable` rejected for `{id}`:\n- {}",
+                errors.join("\n- ")
+            );
+        }
         return Ok(());
     }
     if status != DeliverableStatus::Drafting {

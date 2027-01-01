@@ -256,6 +256,9 @@ async fn eval_tool(
         Ok(Some(refusal)) => return Some(refusal),
         Err(err) => return Some(error_output(&err)),
     }
+    if is_control_tool(&call.name) || is_blackboard_tool(&call.name) {
+        crate::infra::harness::board::attempts::use_limits(&context.settings.harness_limits());
+    }
     if is_control_tool(&call.name) {
         return Some(eval_control_tool(context, call, abort_signal).await);
     }

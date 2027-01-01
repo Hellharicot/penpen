@@ -1,5 +1,6 @@
 use super::store::{load_backlog, load_deliverables};
-use super::types::{BacklogTask, Deliverable, MAX_COVERS_PER_TASK};
+use super::types::{BacklogTask, Deliverable};
+use crate::infra::harness::board::attempts;
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::run::{DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
 use anyhow::{Result, bail};
@@ -131,12 +132,56 @@ pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<St
     check_plan_with_status(deliverables, objectives, &BTreeMap::new(), &BTreeMap::new())
 }
 
+/// Validates a task's `covers` against its deliverable and `code.limits.max_covers_per_task`.
+pub(super) fn check_task_covers(
+    deliverable: &Deliverable,
+    covers: &[String],
+    max_covers_per_task: usize,
+    task_label: &str,
+) -> Vec<String> {
+    let id = &deliverable.id;
+    let mut errors = Vec::new();
+    if covers.is_empty() {
+        errors.push(format!(
+            "{task_label} covers no objective: set `covers` to 1..={max_covers_per_task} OBJ-x from {id}"
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let unique: Vec<&str> = covers
+        .iter()
+        .map(String::as_str)
+        .filter(|v| seen.insert(*v))
+        .collect();
+    if unique.len() > max_covers_per_task {
+        errors.push(format!(
+            "{task_label} covers {} objectives ({}), exceeding `code.limits.max_covers_per_task` ({max_covers_per_task}): split it into smaller tasks",
+            unique.len(),
+            unique.join(", "),
+        ));
+    }
+    let outside: Vec<&str> = unique
+        .into_iter()
+        .filter(|v| {
+            !deliverable.covers.iter().any(|d| d == v)
+                && !deliverable.removes.iter().any(|d| d == v)
+        })
+        .collect();
+    if !outside.is_empty() {
+        errors.push(format!(
+            "{task_label} covers {}, which {id} does not",
+            outside.join(", ")
+        ));
+    }
+    errors
+}
+
 /// As `check_plan`, with execution statuses so superseded work does not count as coverage.
 fn check_deliverable_fields(
     deliverable: &Deliverable,
     known: &BTreeSet<&str>,
     deliverable_runs: &BTreeMap<String, DeliverableRun>,
     task_runs: &BTreeMap<String, TaskRun>,
+    max_covers_per_task: usize,
     errors: &mut Vec<String>,
 ) {
     let id = &deliverable.id;
@@ -184,19 +229,12 @@ fn check_deliverable_fields(
                 errors.push(format!("{} depends on superseded `{dep}`", task.id));
             }
         }
-        let outside: Vec<&str> = task
-            .covers
-            .iter()
-            .filter(|v| !deliverable.covers.contains(v) && !deliverable.removes.contains(v))
-            .map(String::as_str)
-            .collect();
-        if !outside.is_empty() {
-            errors.push(format!(
-                "{} covers {}, which {id} does not",
-                task.id,
-                outside.join(", ")
-            ));
-        }
+        errors.extend(check_task_covers(
+            deliverable,
+            &task.covers,
+            max_covers_per_task,
+            &task.id,
+        ));
     }
     for objective in deliverable.covers.iter().chain(&deliverable.removes) {
         let is_covered = deliverable.tasks.iter().any(|t| {
@@ -204,7 +242,6 @@ fn check_deliverable_fields(
                 .get(&t.id)
                 .is_some_and(|run| run.status.is_superseded())
                 && t.covers.contains(objective)
-                && t.covers.len() <= MAX_COVERS_PER_TASK
         });
         if !is_covered {
             errors.push(format!("no task of {id} covers {objective}"));
@@ -219,12 +256,14 @@ pub(super) fn check_deliverable_ready(
     task_runs: &BTreeMap<String, TaskRun>,
 ) -> Vec<String> {
     let known: BTreeSet<&str> = deliverables.iter().map(|d| d.id.as_str()).collect();
+    let max_covers_per_task = attempts::limits().max_covers_per_task;
     let mut errors = Vec::new();
     check_deliverable_fields(
         deliverable,
         &known,
         deliverable_runs,
         task_runs,
+        max_covers_per_task,
         &mut errors,
     );
     if let Some(cycle) = dependency_cycle(deliverables) {
@@ -253,12 +292,14 @@ pub fn check_plan_with_status(
         errors.push("there is no deliverable: add them with `add_deliverable`".to_string());
     }
     let known: BTreeSet<&str> = deliverables.iter().map(|d| d.id.as_str()).collect();
+    let max_covers_per_task = attempts::limits().max_covers_per_task;
     for deliverable in &active {
         check_deliverable_fields(
             deliverable,
             &known,
             deliverable_runs,
             task_runs,
+            max_covers_per_task,
             &mut errors,
         );
     }

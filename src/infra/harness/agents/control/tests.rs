@@ -659,8 +659,12 @@ fn coverage_rejects_cover_all_task_over_five_objectives() {
         );
     }
     assert!(
-        err.to_string().contains("no task of D-1 covers"),
-        "expected a clear message: {err}"
+        err.to_string().contains("code.limits.max_covers_per_task"),
+        "expected a clear limit message: {err}"
+    );
+    assert!(
+        err.to_string().contains("covers 6 objectives"),
+        "expected objective count: {err}"
     );
     assert!(!backlog_approved(&dir).unwrap());
     let _ = fs::remove_dir_all(&dir);
@@ -702,7 +706,8 @@ fn add_task_stays_unlocked_for_planned_increment_after_open_next_increment() {
     assert!(architecture_approved_for_deliverable(&dir, &d_id).unwrap());
 
     // Build-lane backlogger can still add a task to I-1's deliverable.
-    let task = crate::infra::harness::board::backlog::planned("", "follow-up task", &[]);
+    let mut task = crate::infra::harness::board::backlog::planned("", "follow-up task", &[]);
+    task.covers = vec!["OBJ-1".into()];
     let t_id = add_task(&dir, &d_id, task).unwrap();
     assert!(architecture_approved_for_task(&dir, &t_id).unwrap());
 
@@ -846,11 +851,30 @@ fn add_task_rejects_non_boolean_validation_only() {
     .to_string();
     assert!(err.contains("must be a boolean"), "{err}");
 
+    let bad_covers = super::eval_control_tool_in(
+        &dir,
+        &mut prompter,
+        "add_task",
+        &serde_json::json!({
+            "deliverable": "D-1",
+            "title": "check",
+            "covers": ["OBJ-1", 42]
+        }),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(bad_covers.contains("array of strings"), "{bad_covers}");
+
     let ok = super::eval_control_tool_in(
         &dir,
         &mut prompter,
         "add_task",
-        &serde_json::json!({"deliverable": "D-1", "title": "check", "validation_only": true}),
+        &serde_json::json!({
+            "deliverable": "D-1",
+            "title": "check",
+            "covers": ["OBJ-1"],
+            "validation_only": true
+        }),
     )
     .unwrap();
     let id = ok["task_id"].as_str().unwrap();
@@ -876,6 +900,7 @@ fn add_task_warns_on_regression_or_test_only_tasks() {
         &serde_json::json!({
             "deliverable": "D-1",
             "title": "Add cursor shape tracking",
+            "covers": ["OBJ-1"],
             "oracle": "cargo test ui::tui::"
         }),
     )
@@ -889,6 +914,7 @@ fn add_task_warns_on_regression_or_test_only_tasks() {
         &serde_json::json!({
             "deliverable": "D-1",
             "title": "Add terminal cursor regression coverage",
+            "covers": ["OBJ-1"],
             "oracle": "cargo test terminal_cursor_shape_regressions"
         }),
     )
@@ -907,6 +933,7 @@ fn add_task_warns_on_regression_or_test_only_tasks() {
         &serde_json::json!({
             "deliverable": "D-1",
             "title": "Add regression test check",
+            "covers": ["OBJ-1"],
             "oracle": "cargo test foo_regressions",
             "validation_only": true
         }),

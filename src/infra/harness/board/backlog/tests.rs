@@ -1146,3 +1146,117 @@ fn deliverable_rejects_test_commit_type() {
     assert!(err.contains("cannot be `test`"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn task_covers_checks_empty_limit_and_deliverable_scope() {
+    let dir = tmp_dir("task-covers-checks");
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let d = deliverable(
+        "feature",
+        &["OBJ-1", "OBJ-2", "OBJ-3", "OBJ-4", "OBJ-5", "OBJ-6"],
+        &[],
+    );
+    add_deliverable(&actor, &dir, d.clone()).unwrap();
+
+    let empty = planned("", "missing covers", &[]);
+    let err = add_task(&actor, &dir, "D-1", empty)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("covers no objective"), "{err}");
+
+    let six = ["OBJ-1", "OBJ-2", "OBJ-3", "OBJ-4", "OBJ-5", "OBJ-6"];
+    let err = add_task(&actor, &dir, "D-1", covering("too broad", &six, &[]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("code.limits.max_covers_per_task"), "{err}");
+    assert!(err.contains("covers 6 objectives"), "{err}");
+
+    let err = add_task(&actor, &dir, "D-1", covering("foreign", &["OBJ-99"], &[]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("OBJ-99"), "{err}");
+
+    // Rejected calls never allocate a task ID.
+    let id = add_task(&actor, &dir, "D-1", covering("valid", &["OBJ-1"], &[])).unwrap();
+    assert_eq!(id, "T-1");
+
+    let err = update_task(
+        &actor,
+        &dir,
+        "T-1",
+        super::TaskChange {
+            covers: Some(Vec::new()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("covers no objective"), "{err}");
+
+    let err = update_task(
+        &actor,
+        &dir,
+        "T-1",
+        super::TaskChange {
+            covers: Some(six.iter().map(|s| (*s).to_string()).collect()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("code.limits.max_covers_per_task"), "{err}");
+
+    let err = update_task(
+        &actor,
+        &dir,
+        "T-1",
+        super::TaskChange {
+            covers: Some(vec!["OBJ-99".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("OBJ-99"), "{err}");
+
+    let d_check = Deliverable {
+        id: "D-1".into(),
+        ..d
+    };
+    let custom = super::checks::check_task_covers(
+        &d_check,
+        &["OBJ-1".into(), "OBJ-2".into(), "OBJ-3".into()],
+        2,
+        "T-1",
+    );
+    assert_eq!(custom.len(), 1, "{custom:?}");
+    assert!(custom[0].contains("(2)"), "{custom:?}");
+
+    let dupes = super::checks::check_task_covers(
+        &d_check,
+        &["OBJ-1".into(), "OBJ-1".into(), "OBJ-2".into()],
+        2,
+        "T-1",
+    );
+    assert!(dupes.is_empty(), "{dupes:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn release_deliverable_rechecks_already_planned_deliverable() {
+    let dir = tmp_dir("release-planned-recheck");
+    let actor = crate::infra::harness::runtime::actor::capture();
+    add_deliverable(&actor, &dir, deliverable("feature", &["OBJ-1"], &[])).unwrap();
+    add_task(&actor, &dir, "D-1", covering("task one", &["OBJ-1"], &[])).unwrap();
+    release_deliverable(&dir, "D-1", &|| false).unwrap();
+
+    let mut deliverables = super::store::load_deliverables(&dir).unwrap();
+    deliverables[0].tasks[0].covers.clear();
+    super::store::save_deliverables(&dir, &deliverables).unwrap();
+
+    let err = release_deliverable(&dir, "D-1", &|| false)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("T-1 covers no objective"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}

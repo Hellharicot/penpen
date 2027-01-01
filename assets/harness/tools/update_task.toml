@@ -24,7 +24,7 @@ items = { type = "string" }
 
 [parameters.properties.covers]
 type = "array"
-description = "New list of covered OBJ-x objectives (replaces the existing one)."
+description = "New non-empty list of covered OBJ-x objectives of its deliverable (replaces the existing one), capped by code.limits.max_covers_per_task (default 5)."
 items = { type = "string" }
 
 [parameters.properties.oracle]

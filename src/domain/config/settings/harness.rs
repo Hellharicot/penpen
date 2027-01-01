@@ -149,6 +149,8 @@ pub struct HarnessLimits {
     pub fixer_questions: usize,
     /// Reviews that reject the same deliverable before the user decides.
     pub review_rounds: usize,
+    /// Objectives a single task may cover. More than this must be split into smaller tasks.
+    pub max_covers_per_task: usize,
 }
 
 impl Default for HarnessLimits {
@@ -158,6 +160,7 @@ impl Default for HarnessLimits {
             outline_gaps: 2,
             fixer_questions: 3,
             review_rounds: 2,
+            max_covers_per_task: 5,
         }
     }
 }
@@ -169,6 +172,7 @@ impl HarnessLimits {
             ("outline_gaps", self.outline_gaps),
             ("fixer_questions", self.fixer_questions),
             ("review_rounds", self.review_rounds),
+            ("max_covers_per_task", self.max_covers_per_task),
         ] {
             if value == 0 {
                 bail!("`code.limits.{name}` must be 1 or more");

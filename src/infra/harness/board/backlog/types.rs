@@ -5,9 +5,6 @@ use std::ops::Deref;
 
 pub const BACKLOG_FILE: &str = "backlog.toml";
 
-/// A task covering more objectives is a catch-all, and does not count as coverage.
-pub const MAX_COVERS_PER_TASK: usize = 5;
-
 /// A slice of the feature that can be tested and reviewed on its own: the objectives it
 /// covers, the tasks that build them, and the command that accepts it as a whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

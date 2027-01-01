@@ -3,7 +3,7 @@ description = "Adds an atomic task to a deliverable of the backlog (backlog.toml
 
 [parameters]
 type = "object"
-required = ["deliverable", "title"]
+required = ["deliverable", "title", "covers"]
 
 [parameters.properties.deliverable]
 type = "string"
@@ -36,5 +36,5 @@ description = "Set to true when the task only checks existing behavior via its o
 
 [parameters.properties.covers]
 type = "array"
-description = "OBJ-x objectives of its deliverable covered by this task (e.g. [OBJ-1, OBJ-2])."
+description = "Non-empty list of OBJ-x objectives of its deliverable covered by this task (e.g. [OBJ-1, OBJ-2]), capped by code.limits.max_covers_per_task (default 5). Group multiple objectives only when they share the same files/symbol and targeted oracle."
 items = { type = "string" }

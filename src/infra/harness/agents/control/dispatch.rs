@@ -138,9 +138,21 @@ pub(super) fn task_test_warning(
 
 fn eval_add_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
     let text = |key: &str| arguments[key].as_str().unwrap_or_default().to_string();
-    let list = |key: &str| -> Vec<String> {
-        let items = arguments[key].as_array().into_iter().flatten();
-        items.filter_map(|v| v.as_str().map(String::from)).collect()
+    let list = |key: &str| -> Result<Vec<String>> {
+        match arguments.get(key) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|v| {
+                    v.as_str().map(String::from).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Parameter `{key}` for `add_task` must be an array of strings"
+                        )
+                    })
+                })
+                .collect(),
+            Some(_) => bail!("Parameter `{key}` for `add_task` must be an array of strings"),
+        }
     };
     let deliverable = text("deliverable");
     if deliverable.trim().is_empty() {
@@ -155,8 +167,8 @@ fn eval_add_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
         title: text("title"),
         description: text("description"),
         oracle: text("oracle"),
-        depends_on: list("depends_on"),
-        covers: list("covers"),
+        depends_on: list("depends_on")?,
+        covers: list("covers")?,
         notes: text("notes"),
         validation_only,
         ..Default::default()

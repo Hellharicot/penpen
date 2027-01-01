@@ -1,8 +1,10 @@
+use super::checks::check_task_covers;
 use super::mutations_deliverable::{
     deliverable_mut, ensure_plan_target, ensure_supersensible, id_max, mutation_locks,
 };
 use super::store::{load_deliverables, read_task, save_deliverables};
 use super::types::{Deliverable, PlannedTask, TaskChange};
+use crate::infra::harness::board::attempts;
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::run::{DeliverableStatus, TaskStatus};
 use crate::infra::harness::lane::Actor;
@@ -69,6 +71,15 @@ pub fn add_task(
         .flat_map(|d| d.tasks.iter().map(|t| t.id.clone()));
     let minimum = id_max("T-", all_ids);
     let deliverable = deliverable_mut(&mut deliverables, deliverable_id)?;
+    let cover_errors = check_task_covers(
+        deliverable,
+        &task.covers,
+        attempts::limits().max_covers_per_task,
+        &format!("`add_task` for `{deliverable_id}`"),
+    );
+    if !cover_errors.is_empty() {
+        bail!("{}", cover_errors.join("; "));
+    }
     let id = run::allocate_task_id(dir, minimum, |id| {
         check_task_dependencies(dir, deliverable, id, &task.depends_on)
     })?;
@@ -166,6 +177,17 @@ pub fn update_task(
         && *depends_on != deliverables[d].tasks[t].depends_on
     {
         check_task_dependencies(dir, &deliverables[d], task_id, depends_on)?;
+    }
+    if let Some(covers) = &change.covers {
+        let cover_errors = check_task_covers(
+            &deliverables[d],
+            covers,
+            attempts::limits().max_covers_per_task,
+            &format!("Task `{task_id}`"),
+        );
+        if !cover_errors.is_empty() {
+            bail!("{}", cover_errors.join("; "));
+        }
     }
     let task_entry = &mut deliverables[d].tasks[t];
     let mut changed = Vec::new();

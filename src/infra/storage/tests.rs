@@ -668,12 +668,20 @@ fn code_split_parses_deduplicates_and_rejects_empty_or_unknown() {
 fn limits_are_one_or_more() {
     let code = load(ConfigPart::Code, "[limits]\ntask_failures = 5\n");
     let limits = code.harness_limits();
-    assert_eq!((limits.task_failures, limits.outline_gaps), (5, 2));
+    assert_eq!(
+        (
+            limits.task_failures,
+            limits.outline_gaps,
+            limits.max_covers_per_task
+        ),
+        (5, 2, 5)
+    );
     for name in [
         "task_failures",
         "outline_gaps",
         "fixer_questions",
         "review_rounds",
+        "max_covers_per_task",
     ] {
         let err = error(ConfigPart::Code, &format!("[limits]\n{name} = 0\n"));
         assert!(err.contains(name), "{err}");
