@@ -3,6 +3,7 @@
 
 mod acceptance;
 mod async_oracle;
+mod author_tests;
 mod build_checks;
 mod build_loop;
 mod close_flow;

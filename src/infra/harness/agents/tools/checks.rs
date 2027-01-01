@@ -285,6 +285,12 @@ pub(super) async fn run_check(
     abort_signal: Option<AbortSignal>,
 ) -> Result<Option<Value>> {
     let copy = crate::infra::harness::agents::tester_turn::current_copy(context)?;
+    if copy.as_ref().is_some_and(|v| v.author_only()) {
+        return Ok(Some(json!({
+            "exit_code": 1,
+            "error": "Author-only pass: do not compile or run tests during Build. Finish writing your tests and report what you wrote."
+        })));
+    }
     let _tester_build_guard = if copy.is_some() {
         Some(super::actions::TESTER_BUILD_LOCK.lock().await)
     } else {

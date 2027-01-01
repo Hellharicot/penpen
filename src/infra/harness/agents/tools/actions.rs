@@ -99,6 +99,11 @@ fn edit_copy(copy: &TesterCopy, call: &ToolCall) -> Result<Value> {
     let warning = tester_rust_harness_warning(copy, &edit);
     print_diff(&edit.describe()?, MAX_DIFF_LINES);
     let mut output = json!({"output": edit.apply()?});
+    if matches!(call.name.as_str(), "write_file" | "edit_file")
+        && let Some(path) = call.arguments.get("path").and_then(Value::as_str)
+    {
+        copy.record_authored_path(Path::new(path));
+    }
     if let Some(warning) = warning {
         output["warning"] = warning.into();
     }
@@ -366,6 +371,39 @@ pub(super) async fn delegate(
     output
 }
 
+fn author_only_shell_refusal(
+    context: &AppContext,
+    call: &ToolCall,
+    copy: Option<&TesterCopy>,
+    line: &str,
+) -> Option<Value> {
+    if !copy.is_some_and(TesterCopy::author_only) {
+        return None;
+    }
+    if call.name != "run_oracle"
+        && !matches_configured_test_command(&context.settings.harness.read().test_commands, line)
+    {
+        return None;
+    }
+    Some(json!({
+        "exit_code": 1,
+        "error": "Author-only pass: do not compile or run tests during Build. Finish writing your tests and report what you wrote."
+    }))
+}
+
+fn matches_configured_test_command(test_commands: &[String], line: &str) -> bool {
+    let trimmed = line.trim();
+    test_commands.iter().any(|cmd| {
+        let prefix = cmd.trim();
+        !prefix.is_empty()
+            && (trimmed == prefix
+                || trimmed.starts_with(&format!("{prefix} "))
+                || trimmed.contains(&format!("&& {prefix}"))
+                || trimmed.contains(&format!("|| {prefix}"))
+                || trimmed.contains(&format!("; {prefix}")))
+    })
+}
+
 fn undo_tester_copy_changes(
     context: &AppContext,
     call: &ToolCall,
@@ -425,6 +463,9 @@ pub(super) async fn eval_shell_command(
 ) -> Result<Value> {
     let line = str_argument(call, "command").to_string();
     let copy = current_copy(context)?;
+    if let Some(refusal) = author_only_shell_refusal(context, call, copy.as_deref(), &line) {
+        return Ok(refusal);
+    }
     let project = context.project()?;
     let cwd = match &copy {
         Some(copy) => copy.root().to_path_buf(),

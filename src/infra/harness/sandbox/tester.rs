@@ -13,7 +13,7 @@ use crate::infra::tools::snapshot::{Snapshot, git_in};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Read;
@@ -80,6 +80,8 @@ impl EntryStamp {
     }
 }
 
+pub(in crate::infra::harness) type ExtractedAdditions = (Vec<(PathBuf, Vec<u8>)>, String);
+
 /// Cleaned when dropped, however the tester ends. Reusable `work-{id}` directories keep their
 /// path and unchanged file `mtime`s across calls so Cargo can reuse incremental artifacts.
 #[derive(Debug)]
@@ -94,6 +96,12 @@ pub struct TesterCopy {
     original_entries: HashMap<PathBuf, EntryStamp>,
     /// Kept from one copy to the next, or each would build all the dependencies again.
     build_dir: PathBuf,
+    /// When `true`, this copy is only for writing tests alongside Build: compiling and running
+    /// tests are refused so it never contends with Build or `async_oracle`.
+    author_only: bool,
+    /// Relative paths written by `write_file`/`edit_file` during this session, so newly created
+    /// test files that happen to match `.gitignore` are still captured cleanly.
+    authored_paths: Mutex<BTreeSet<PathBuf>>,
     runs: Mutex<Vec<Value>>,
 }
 
@@ -113,31 +121,77 @@ impl TesterCopy {
             .collect();
         let (root, lock, build_dir) = acquire_work_dir(&base, &id)?;
         let reusable = lock.is_some();
-        let filled = Self::fill(&project, &root, reusable);
-        let (original, original_entries) = match filled {
-            Ok(pair) => pair,
-            Err(err) => {
-                let _ = fs::remove_dir_all(&root);
-                return Err(err.context("Unable to copy the branch for the tester"));
-            }
-        };
+        let branch = Snapshot::take(&project)?;
+        let (original, original_entries) =
+            match Self::fill_from_tree(&project, &branch.tree, &root, reusable) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&root);
+                    return Err(err.context("Unable to copy the branch for the tester"));
+                }
+            };
         Ok(Self {
             root,
             lock,
             original,
             original_entries,
             build_dir,
+            author_only: false,
+            authored_paths: Default::default(),
             runs: Default::default(),
         })
     }
 
-    fn fill(
+    /// Exports one exact immutable Git commit into an isolated slot for background test authoring
+    /// while Build continues on the live working tree.
+    pub(in crate::infra::harness) fn create_at_commit(
         project: &Path,
+        commit: &str,
+        author_only: bool,
+    ) -> Result<Self> {
+        let base = tester_dir();
+        fs::create_dir_all(&base)
+            .with_context(|| format!("Unable to create `{}`", base.display()))?;
+        let (base, project) = (base.canonicalize()?, project.canonicalize()?);
+        if base.starts_with(&project) {
+            bail!("The cache of PenPen is in the project: the tester needs a folder outside of it");
+        }
+        let id: String = sha256(&project.to_string_lossy())
+            .chars()
+            .take(12)
+            .collect();
+        let (root, lock) = acquire_named_dir(&base, "author", "author-copy", &id)?;
+        let reusable = lock.is_some();
+        let build_dir = base.join(format!("author-build-{id}"));
+        let (original, original_entries) =
+            match Self::fill_from_tree(&project, commit, &root, reusable) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&root);
+                    return Err(
+                        err.context("Unable to export commit for background test authoring")
+                    );
+                }
+            };
+        Ok(Self {
+            root,
+            lock,
+            original,
+            original_entries,
+            build_dir,
+            author_only,
+            authored_paths: Default::default(),
+            runs: Default::default(),
+        })
+    }
+
+    fn fill_from_tree(
+        project: &Path,
+        tree: &str,
         root: &Path,
         reusable: bool,
     ) -> Result<(Snapshot, HashMap<PathBuf, EntryStamp>)> {
-        let branch = Snapshot::take(project)?;
-        sync_from_tree(project, &branch.tree, root, reusable)?;
+        sync_from_tree(project, tree, root, reusable)?;
         let mut original_entries = HashMap::new();
         if reusable {
             collect_entries(root, Path::new(""), &mut original_entries)?;
@@ -147,6 +201,68 @@ impl TesterCopy {
         git_in(root, &["add", "-A", "-f"], None)?;
         git_in(root, &COMMIT, None)?;
         Ok((Snapshot::of_commit(root, "HEAD")?, original_entries))
+    }
+
+    pub fn author_only(&self) -> bool {
+        self.author_only
+    }
+
+    pub fn record_authored_path(&self, rel: &Path) {
+        if !rel.is_absolute() && !rel.as_os_str().is_empty() {
+            self.authored_paths
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(rel.to_path_buf());
+        }
+    }
+
+    /// Extracts newly created regular test files (including ones matching `.gitignore` that were
+    /// written in this session, while rejecting symlinks) and a unified diff patch of add-only
+    /// edits to existing files so they can be persisted in the temporary suite overlay.
+    pub(in crate::infra::harness) fn extract_additions(&self) -> Result<ExtractedAdditions> {
+        let untracked = git_in(
+            &self.root,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+            None,
+        )?;
+        let mut candidates: BTreeSet<PathBuf> = untracked
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        let authored: Vec<PathBuf> = self
+            .authored_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect();
+        for rel in authored {
+            if candidates.contains(&rel) {
+                continue;
+            }
+            let rel_str = rel.to_string_lossy();
+            if git_in(&self.root, &["ls-files", "--error-unmatch", &rel_str], None).is_err() {
+                candidates.insert(rel);
+            }
+        }
+        let mut added_files = Vec::new();
+        for rel in candidates {
+            if rel.starts_with(".git") {
+                continue;
+            }
+            let full = self.root.join(&rel);
+            let Ok(meta) = fs::symlink_metadata(&full) else {
+                continue;
+            };
+            if !meta.file_type().is_file() || meta.len() > 2 * 1024 * 1024 {
+                continue;
+            }
+            let bytes = fs::read(&full)?;
+            added_files.push((rel, bytes));
+        }
+        let patch = git_in(&self.root, &["diff", "--no-color", "HEAD"], None)?;
+        Ok((added_files, patch))
     }
 
     pub fn root(&self) -> &Path {

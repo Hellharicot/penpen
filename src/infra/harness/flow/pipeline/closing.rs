@@ -2,6 +2,7 @@
 //! is deferred (`merge_after = "feature"`), `PenTag` starts read-only in the background right
 //! after acceptance while Build continues; summaries wait for the end of Build, where both join
 //! before the review and the final branch trim.
+use super::author_tests::author_deliverable_tests;
 use super::journal::note;
 use super::tag::tag_deliverable;
 use super::turn::run_pilot_turn;
@@ -27,6 +28,9 @@ use std::sync::{LazyLock, Mutex};
 static TAG_TASKS: LazyLock<Mutex<HashMap<String, JoinHandle<Result<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static TAG_DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static AUTHOR_TASKS: LazyLock<Mutex<HashMap<String, JoinHandle<Result<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static AUTHOR_DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Starts read-only `PenTag` in the background for a built deliverable whose closing is deferred.
 /// Must be called after `finish_deliverable` so `run.head` and `run.closing` are already stored.
@@ -55,17 +59,50 @@ pub(super) fn spawn_tag(
     }
 }
 
+/// Starts an author-only `PenTest` pass in the background for a built deliverable when branch
+/// review is enabled (`review = true` with `merge_after = "feature"`). Must be called after
+/// `finish_deliverable` so `run.head` is already stored.
+pub(super) fn spawn_author_tests(
+    config: &AppContext,
+    dir: &Path,
+    deliverable: &Deliverable,
+    abort_signal: &AbortSignal,
+) {
+    let id = deliverable.id.clone();
+    let done_id = id.clone();
+    AUTHOR_DONE.lock().unwrap().remove(&id);
+    let authoring = lane_context(config);
+    let dir = dir.to_path_buf();
+    let deliverable = deliverable.clone();
+    let abort_signal = abort_signal.clone();
+    let handle = tokio::spawn(async move {
+        let result = author_deliverable_tests(&authoring, &dir, &deliverable, &abort_signal).await;
+        if result.is_ok() {
+            AUTHOR_DONE.lock().unwrap().insert(done_id);
+        }
+        result
+    });
+    if let Some(previous) = AUTHOR_TASKS.lock().unwrap().insert(id, handle) {
+        previous.abort();
+    }
+}
+
 fn take_tag_handle(id: &str) -> Option<JoinHandle<Result<()>>> {
     TAG_TASKS.lock().unwrap().remove(id)
 }
 
-/// Aborts and clears any in-flight background `PenTag` tasks before the Build runtime drops.
-/// Completed IDs stay in `TAG_DONE` so `:resume` does not re-tag deliverables already finished.
+fn take_author_handle(id: &str) -> Option<JoinHandle<Result<()>>> {
+    AUTHOR_TASKS.lock().unwrap().remove(id)
+}
+
+/// Aborts and clears any in-flight background `PenTag` and author-only `PenTest` tasks before
+/// the Build runtime drops. Completed IDs stay marked so `:resume` does not re-run them.
 pub(super) fn abort_background_tags() {
     let handles: Vec<JoinHandle<Result<()>>> = TAG_TASKS
         .lock()
         .unwrap()
         .drain()
+        .chain(AUTHOR_TASKS.lock().unwrap().drain())
         .map(|(_, handle)| handle)
         .collect();
     for handle in handles {
@@ -73,10 +110,11 @@ pub(super) fn abort_background_tags() {
     }
 }
 
-/// Aborts in-flight background `PenTag` tasks and clears completed markers (full reset).
+/// Aborts in-flight background tasks and clears completed markers (full reset).
 pub(super) fn reset_tags() {
     abort_background_tags();
     TAG_DONE.lock().unwrap().clear();
+    AUTHOR_DONE.lock().unwrap().clear();
 }
 
 /// Whether a built deliverable should go through a per-deliverable review.
@@ -132,6 +170,8 @@ async fn close(
 ) -> Result<()> {
     let id = &deliverable.id;
     let tag_handle = take_tag_handle(id);
+    let author_handle = take_author_handle(id);
+    let reviews_branch = config.settings.harness.read().reviews_branch();
     // Each agent is the pilot of its own context.
     let summarizing = lane_context(config);
     let tag_future = async {
@@ -154,17 +194,42 @@ async fn close(
             }
         }
     };
-    let (tagged, summarized) = tokio::join!(
+    let author_future = async {
+        if !reviews_branch {
+            return Ok(());
+        }
+        match author_handle {
+            Some(handle) => match handle.await {
+                Ok(result) => result,
+                Err(err) if err.is_cancelled() => {
+                    let authoring = lane_context(config);
+                    author_deliverable_tests(&authoring, dir, deliverable, abort_signal).await
+                }
+                Err(err) => Err(anyhow::anyhow!(
+                    "background PenTest author task failed for {id}: {err}"
+                )),
+            },
+            None if AUTHOR_DONE.lock().unwrap().contains(id) => Ok(()),
+            None => {
+                let authoring = lane_context(config);
+                author_deliverable_tests(&authoring, dir, deliverable, abort_signal).await
+            }
+        }
+    };
+    let (tagged, authored, summarized) = tokio::join!(
         tag_future,
+        author_future,
         with_subject(
             id.clone(),
             summarize(&summarizing, dir, deliverable, abort_signal)
         ),
     );
     tagged?;
+    authored?;
     summarized?;
     run::set_closing(dir, id, false)?;
     TAG_DONE.lock().unwrap().remove(id);
+    AUTHOR_DONE.lock().unwrap().remove(id);
     Ok(())
 }
 

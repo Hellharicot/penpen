@@ -60,6 +60,13 @@ pub async fn eval_delegate_tool(
                 user_message = format!("Answer to your question:\n\n{}", answer.trim());
                 (session_name, tester) = (session, Some(turn));
             }
+            _ if config.settings.harness.read().reviews_branch() => {
+                let (turn, suite_report) = TesterTurn::start_with_suite(config)?;
+                if !suite_report.is_empty() {
+                    user_message = format!("{user_message}\n\n{}", suite_report.describe());
+                }
+                tester = Some(turn);
+            }
             _ => tester = Some(TesterTurn::start(config)?),
         }
         // In RAM, so that it can be resumed if it asks the reviewer.
@@ -106,6 +113,9 @@ pub async fn eval_delegate_tool(
     }
     let mut output = output?;
     turn.report(&mut output)?;
+    if config.settings.harness.read().reviews_branch() {
+        let _ = turn.save_review_files();
+    }
     Ok(Some(output))
 }
 

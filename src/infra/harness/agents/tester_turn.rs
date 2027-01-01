@@ -4,7 +4,8 @@ use crate::domain::ui_port::say;
 use crate::infra::chat::AppContext;
 use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
 use crate::infra::harness::runtime::lanes::lane_context;
-use crate::infra::harness::sandbox::tester::TesterCopy;
+use crate::infra::harness::sandbox::suite::{self, SuiteApplyReport, SuiteBaseline};
+use crate::infra::harness::sandbox::tester::{ExtractedAdditions, TesterCopy};
 use crate::infra::harness::workspace::project::project_root;
 use crate::infra::tools::snapshot::{Snapshot, git_in};
 
@@ -20,6 +21,7 @@ pub struct TesterTurn {
     copy: Arc<TesterCopy>,
     project: PathBuf,
     before: String,
+    suite_baseline: Option<SuiteBaseline>,
 }
 
 impl TesterTurn {
@@ -35,12 +37,71 @@ impl TesterTurn {
             copy,
             project,
             before,
+            suite_baseline: None,
         })
+    }
+
+    /// Starts an author-only copy at an immutable commit while Build continues on the live tree.
+    pub(in crate::infra::harness) fn start_author(
+        config: &AppContext,
+        commit: &str,
+    ) -> Result<Self> {
+        let project = project_root()?;
+        let copy = Arc::new(TesterCopy::create_at_commit(&project, commit, true)?);
+        let config = lane_context(config);
+        dev_state_mut(&mut config.conversation.write()).tester_copy = Some(copy.clone());
+        Ok(Self {
+            config,
+            copy,
+            project,
+            before: String::new(),
+            suite_baseline: None,
+        })
+    }
+
+    /// Starts a normal copy of the current branch and applies any pre-authored temporary suite
+    /// tests after recording the baseline snapshot, so those tests stay editable while branch
+    /// lines stay immutable.
+    pub(in crate::infra::harness) fn start_with_suite(
+        config: &AppContext,
+    ) -> Result<(Self, SuiteApplyReport)> {
+        let project = project_root()?;
+        let copy = Arc::new(TesterCopy::create(&project)?);
+        let (report, baseline) = suite::apply_to_copy(&project, copy.root())?;
+        let before = state_of(&project)?;
+        let config = lane_context(config);
+        dev_state_mut(&mut config.conversation.write()).tester_copy = Some(copy.clone());
+        Ok((
+            Self {
+                config,
+                copy,
+                project,
+                before,
+                suite_baseline: Some(baseline),
+            },
+            report,
+        ))
     }
 
     /// Where its conversation and its copy are.
     pub fn context(&self) -> AppContext {
         self.config.clone()
+    }
+
+    pub(in crate::infra::harness) fn project(&self) -> &Path {
+        &self.project
+    }
+
+    pub(in crate::infra::harness) fn extract_additions(&self) -> Result<ExtractedAdditions> {
+        self.copy.extract_additions()
+    }
+
+    pub(in crate::infra::harness) fn save_review_files(&self) -> Result<()> {
+        let Some(baseline) = &self.suite_baseline else {
+            return Ok(());
+        };
+        let (current_files, current_patch) = self.copy.extract_additions()?;
+        suite::save_review_updates(&self.project, baseline, current_files, &current_patch)
     }
 
     pub fn bound_output(&self, output: &mut Value) {
@@ -55,9 +116,16 @@ impl TesterTurn {
         let (runs, tests) = self.copy.evidence(max_chars)?;
         output["tests_run"] = runs;
         output["tests_added"] = tests.into();
-        output["thrown_away"] =
+        if self.copy.author_only() {
+            output["suite_saved"] = true.into();
+            return Ok(());
+        }
+        output["thrown_away"] = if self.suite_baseline.is_some() {
+            "These tests are not on the branch (kept in the temporary suite until the feature closes): quote in `review.md` those that show a defect"
+        } else {
             "These tests are not on the branch: quote in `review.md` those that show a defect"
-                .into();
+        }
+        .into();
         // Nothing stops a program from writing elsewhere with an absolute path.
         if state_of(&self.project)? != self.before {
             let warning = "the project changed while the tester worked in its copy";

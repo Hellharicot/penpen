@@ -110,6 +110,22 @@ async fn run_single_deliverable(
     Ok(true)
 }
 
+fn spawn_deferred_background(
+    config: &AppContext,
+    dir: &Path,
+    deliverable: &crate::infra::harness::board::backlog::Deliverable,
+    deferred: bool,
+    abort_signal: &AbortSignal,
+) {
+    if !deferred {
+        return;
+    }
+    closing::spawn_tag(config, dir, deliverable, abort_signal);
+    if config.settings.harness.read().reviews_branch() {
+        closing::spawn_author_tests(config, dir, deliverable, abort_signal);
+    }
+}
+
 fn finish_deliverable_without_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::finish_without_review(dir, id)?;
     note(config, "review_skipped", id);
@@ -267,9 +283,7 @@ async fn build_deliverable(
                 summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
             }
             finish_deliverable(dir, id, false)?;
-            if deferred {
-                closing::spawn_tag(config, dir, &deliverable, abort_signal);
-            }
+            spawn_deferred_background(config, dir, &deliverable, deferred, abort_signal);
             note(
                 config,
                 "deliverable_built",

@@ -90,6 +90,12 @@ pub(super) fn reset_deferred_work() {
     clear_deferred_plan();
     clear_pending_build_wake();
     super::closing::reset_tags();
+    if let Ok(project) = crate::infra::harness::workspace::project::project_root()
+        && let Err(err) = crate::infra::harness::sandbox::suite::clear_suite(&project)
+    {
+        log::warn!("Unable to clear temporary PenTest suite: {err}");
+        crate::domain::ui_port::say!(Warning, "Unable to clear temporary PenTest suite: {err}");
+    }
     set_build_finished(false);
 }
 

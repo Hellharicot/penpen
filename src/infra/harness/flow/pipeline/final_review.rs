@@ -198,6 +198,12 @@ pub async fn final_review(
     if crate::infra::harness::board::increments::current(dir)?.is_some_and(|v| !v.planned) {
         message += " A newer increment is being designed meanwhile: review what was built.";
     }
+    if let Ok(project) = crate::infra::harness::workspace::project::project_root()
+        && let Ok(Some(suite_summary)) =
+            crate::infra::harness::sandbox::suite::describe_suite(&project)
+    {
+        message = format!("{message}\n\n{suite_summary}");
+    }
     loop {
         crate::infra::harness::runtime::pilot::set_dev_pilot(config, "PenCare");
         let signal = abort_signal.clone();
