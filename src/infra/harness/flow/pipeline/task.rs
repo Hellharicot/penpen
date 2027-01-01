@@ -403,7 +403,16 @@ fn reopen_if_done(dir: &Path, task_id: &str) -> Result<bool> {
     Ok(false)
 }
 
-async fn handle_limit_failure(
+/// The output of the command is often enough for the first new try. From this failure on,
+/// `PenBuild` chooses who goes on, such as `PenFix` to find the cause.
+const FIRST_ROUTED_FAILURE: usize = 2;
+
+fn is_routed(failures: usize, limit: usize) -> bool {
+    failures >= limit.min(FIRST_ROUTED_FAILURE)
+}
+
+/// Returns whether to go on, and whether the task is open again.
+async fn route_oracle_failure(
     config: &AppContext,
     dir: &Path,
     failure: &super::async_oracle::AsyncOracleFailure,
@@ -411,11 +420,13 @@ async fn handle_limit_failure(
     abort_signal: &AbortSignal,
 ) -> Result<(bool, bool)> {
     let task_id = &failure.task.id;
-    let subject = lead::Subject::task(&failure.task);
+    // First, as neither a helper nor the user can do anything with a task that is done.
+    reopen_if_done(dir, task_id)?;
+    let task = read_task(dir, task_id)?;
+    let subject = lead::Subject::task(&task);
     let route = choose_route(config, &subject, count, abort_signal).await?;
     let next = follow_route(config, dir, &subject, count, route, abort_signal).await?;
-    let keep_going = settle(config, dir, &failure.task, next, abort_signal).await?;
-    reopen_if_done(dir, task_id)?;
+    let keep_going = settle(config, dir, &task, next, abort_signal).await?;
     let reopened = !read_task(dir, task_id)?.status().is_closed();
     Ok((keep_going, reopened))
 }
@@ -429,9 +440,9 @@ async fn reopen_failed_oracles(
 ) -> Result<bool> {
     let limit = config.settings.harness_limits().task_failures;
     let all_ids: Vec<String> = failures.iter().map(|f| f.task.id.clone()).collect();
-    // Reopen tasks below the retry limit before escalating tasks at the limit so a `Stop`
-    // decision never leaves another failed task marked `Done`.
-    failures.sort_by_key(|f| attempts::failure_count(&f.task.id).saturating_add(1) >= limit);
+    // Reopen the tasks that are simply tried again before those that someone decides on, so that
+    // a `Stop` never leaves another failed task marked `Done`.
+    failures.sort_by_key(|f| is_routed(attempts::failure_count(&f.task.id) + 1, limit));
     let mut reopened = Vec::new();
     let mut paused = false;
     for failure in failures {
@@ -452,9 +463,9 @@ async fn reopen_failed_oracles(
             }
             continue;
         }
-        if count >= limit {
+        if is_routed(count, limit) {
             let (keep_going, did_reopen) =
-                handle_limit_failure(config, dir, &failure, count, abort_signal).await?;
+                route_oracle_failure(config, dir, &failure, count, abort_signal).await?;
             if did_reopen {
                 reopened.push(task_id.clone());
             }
@@ -582,6 +593,14 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_lead_routes_from_the_second_failure_or_the_last_one() {
+        let routed = |limit| (1..=4).map(|v| is_routed(v, limit)).collect::<Vec<_>>();
+        assert_eq!(routed(1), [true, true, true, true]);
+        assert_eq!(routed(2), [false, true, true, true]);
+        assert_eq!(routed(3), [false, true, true, true]);
     }
 
     #[test]

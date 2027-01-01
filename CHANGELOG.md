@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- With `async_oracle`, a task whose success command kept failing went back to PenDev until you had to decide. PenBuild now chooses who goes on from the second failure, so PenFix or PenSearch can find the cause first. Accepting such a task as done no longer fails.
 - A PenTest that started while another one waited for an answer lost its copy of the branch, and could do nothing.
 - A mistake in a configuration file is shown in the pane you look at, with its line. In CHAT mode, it was only in the log.
 
